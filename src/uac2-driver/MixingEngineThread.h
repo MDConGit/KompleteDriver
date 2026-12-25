@@ -98,6 +98,10 @@ class MixingEngineThread : public WorkerThread
     PAGED_CODE_SEG
     virtual void ThreadMain();
 
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    void Ka6SetTimer(_In_ LONGLONG dueUs);
+
     StreamObject * m_streamObject{nullptr};
     const ULONG    m_newTimerResolution;
     ULONG          m_currentTimerResolution{0};

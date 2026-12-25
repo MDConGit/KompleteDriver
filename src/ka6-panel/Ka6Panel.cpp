@@ -100,7 +100,7 @@ bool IsChecked(int id) { return IsDlgButtonChecked(g_Panel.Window, id) == BST_CH
 
 void EnableAll(bool enable)
 {
-    for (int id : {IDC_RATE, IDC_BUFFER, IDC_USB, IDC_EARLY, IDC_FAST, IDC_CLOCK, IDC_MONITOR, IDC_MONITOR_12, IDC_MONITOR_34, IDC_WINDOWS, IDC_LOWDELAY, IDC_RESET})
+    for (int id : {IDC_RATE, IDC_BUFFER, IDC_USB, IDC_EARLY, IDC_FAST, IDC_CLOCK, IDC_MONITOR, IDC_MONITOR_12, IDC_MONITOR_34, IDC_WINDOWS, IDC_LOWDELAY, IDC_INPUT_RAW, IDC_RESET})
     {
         EnableWindow(GetDlgItem(g_Panel.Window, id), enable);
     }
@@ -250,6 +250,7 @@ void Refresh()
 
     SelectItem(IDC_WINDOWS, options.WindowsBuffering);
     CheckDlgButton(panel.Window, IDC_LOWDELAY, IsLowDelayOn() ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(panel.Window, IDC_INPUT_RAW, IsInputProcessingOn() ? BST_UNCHECKED : BST_CHECKED);
     SetText(IDC_WINDOWS_NOTE, info.AsioInUse ? L"Not used now: an ASIO app is open, so its settings apply." : L"");
 
     buffer *= BufferFactor(audio.SampleRate);
@@ -365,6 +366,13 @@ void OnCommand(int id, int code)
             ShowError(L"The setting could not be saved.", GetLastError());
         }
     }
+    else if ((id == IDC_INPUT_RAW) && clicked)
+    {
+        if (!SetInputProcessing(!IsChecked(IDC_INPUT_RAW)))
+        {
+            ShowError(L"The setting could not be changed.", GetLastError());
+        }
+    }
     else if ((id == IDC_RESET) && clicked)
     {
         g_Panel.StatsBase = g_Panel.Stats;
@@ -451,6 +459,10 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR comm
     if (wcsstr(commandLine, L"/lowdelay") != nullptr)
     {
         return RunLowDelay();
+    }
+    if (wcsstr(commandLine, L"/inputprocessing") != nullptr) // on or off, for the uninstaller and tests
+    {
+        return SetInputProcessing(wcsstr(commandLine, L"off") == nullptr) ? 0 : 1;
     }
     // One window is enough: bring an open one to the front.
     HANDLE single = CreateMutexW(nullptr, FALSE, L"Local\\Ka6Panel");

@@ -10,5 +10,10 @@ int RunLowDelay();
 bool IsLowDelayOn();
 bool SetLowDelay(bool on);
 
+// Windows' own processing of the KA6's inputs (voice clean-up and the like), the same setting as "Audio enhancements" in Windows.
+// It adds 25 ms or more in programs that do not ask for unprocessed sound.
+bool IsInputProcessingOn();
+bool SetInputProcessing(bool on);
+
 // Starts it if it should be running and is not.
 void StartLowDelay();

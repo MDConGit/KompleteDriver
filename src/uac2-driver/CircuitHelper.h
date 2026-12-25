@@ -152,5 +152,9 @@ NTSTATUS ConvertWaveFormatExToWaveFormatExtensible(
     _Out_ ACXDATAFORMAT & DataFormatExtensible
 );
 
-extern const DSP_DEVPROPERTY c_InterfaceProperties[];
-extern const ULONG           c_InterfacePropertiesCount;
+// Tells Windows the smallest block its mixer may use with this WindowsBuffering setting. Streams that are already open keep theirs.
+PAGED_CODE_SEG
+NTSTATUS Ka6AdvertiseBlocks(
+    _In_ ACXCIRCUIT Circuit,
+    _In_ ULONG      WindowsBuffering
+);

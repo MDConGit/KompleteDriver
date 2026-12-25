@@ -156,15 +156,9 @@ void MixingEngineThread::ThreadMain()
     status = KeWaitForMultipleObjects(ARRAYSIZE(m_startEvents), m_startEvents, WaitAny, Executive, KernelMode, FALSE, nullptr, nullptr);
     IF_TRUE_JUMP((!NT_SUCCESS(status) || (status == STATUS_WAIT_0)), ThreadMain_Exit);
 
-    LONGLONG duetime = 0ll - (LONGLONG)m_classicFramesPerIrp * 10000LL;
-    LONGLONG period = (LONGLONG)m_wakeUpIntervalUs * 10LL;
-
-    EXT_SET_PARAMETERS setParameters;
-
-    ExInitializeSetTimerParameters(&setParameters);
-    setParameters.NoWakeTolerance = 10LL * 10LL;
-
-    ExSetTimer(exTimer, duetime, period, &setParameters);
+    // One shot, set again by Wait. A repeating timer was measured to expire only once per millisecond, however short its period. Setting it
+    // each time gives one expiry per clock tick, 0.5 ms.
+    Ka6SetTimer(static_cast<LONGLONG>(m_classicFramesPerIrp) * 1000);
 
     // ======================================================================
     ASSERT(m_workerThreadFunction != nullptr);
@@ -173,6 +167,19 @@ void MixingEngineThread::ThreadMain()
 ThreadMain_Exit:
 
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! exit instance.");
+}
+
+_Use_decl_annotations_
+PAGED_CODE_SEG
+void MixingEngineThread::Ka6SetTimer(LONGLONG dueUs)
+{
+    EXT_SET_PARAMETERS parameters;
+
+    PAGED_CODE();
+
+    ExInitializeSetTimerParameters(&parameters);
+    parameters.NoWakeTolerance = 10LL * 10LL;
+    ExSetTimer(static_cast<PEX_TIMER>(m_waitEvents[toInt(MixingEngineWaitEventsNumber::TimerEvent)]), -dueUs * 10, 0, &parameters);
 }
 
 _Use_decl_annotations_
@@ -195,6 +202,10 @@ NTSTATUS MixingEngineThread::Wait()
         &waitTimeout,
         m_waitBlock
     );
+    if ((wakeUpReason == STATUS_WAIT_0 + toInt(MixingEngineWaitEventsNumber::TimerEvent)) || (wakeUpReason == STATUS_TIMEOUT))
+    {
+        Ka6SetTimer(m_wakeUpIntervalUs);
+    }
 
     return wakeUpReason;
 }

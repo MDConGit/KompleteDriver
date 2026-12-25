@@ -2649,6 +2649,23 @@ StreamGetCurrentPacket_Exit:
 
 PAGED_CODE_SEG
 _Use_decl_annotations_
+void AudioIsochronousEngine::Ka6AdvertiseBlocks()
+{
+    PAGED_CODE();
+
+    // Failing here only leaves the previous block size on offer.
+    if (m_renderCircuit != nullptr)
+    {
+        (void)::Ka6AdvertiseBlocks(m_renderCircuit, m_deviceContext->Ka6WindowsBuffering);
+    }
+    if (m_captureCircuit != nullptr)
+    {
+        (void)::Ka6AdvertiseBlocks(m_captureCircuit, m_deviceContext->Ka6WindowsBuffering);
+    }
+}
+
+PAGED_CODE_SEG
+_Use_decl_annotations_
 void AudioIsochronousEngine::Ka6StreamSetWrittenPacket(ULONG deviceIndex, ULONG packet)
 {
     PAGED_CODE();

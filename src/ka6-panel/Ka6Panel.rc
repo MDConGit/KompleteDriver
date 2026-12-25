@@ -4,7 +4,7 @@
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_UK
 1 RT_MANIFEST "Ka6Panel.manifest"
 
-IDD_PANEL DIALOGEX 0, 0, 268, 320
+IDD_PANEL DIALOGEX 0, 0, 268, 334
 STYLE DS_SHELLFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
 EXSTYLE WS_EX_APPWINDOW
 CAPTION "Komplete Audio 6 control panel"
@@ -31,19 +31,20 @@ BEGIN
     AUTOCHECKBOX    "To outputs &3 and 4", IDC_MONITOR_34, 158, 137, 90, 10
     LTEXT           "", IDC_MONITOR_NOTE, 16, 152, 238, 10
 
-    GROUPBOX        "Windows audio", -1, 8, 172, 252, 62
+    GROUPBOX        "Windows audio", -1, 8, 172, 252, 76
     LTEXT           "&Delay", -1, 16, 187, 74, 10
     COMBOBOX        IDC_WINDOWS, 94, 185, 156, 60, CBS_DROPDOWNLIST | WS_TABSTOP
     AUTOCHECKBOX    "&Low delay in every program that plays straight to the KA6", IDC_LOWDELAY, 16, 203, 238, 10
-    LTEXT           "", IDC_WINDOWS_NOTE, 16, 218, 238, 10
+    AUTOCHECKBOX    "&Skip Windows' own processing on the inputs (voice clean-up)", IDC_INPUT_RAW, 16, 217, 238, 10
+    LTEXT           "", IDC_WINDOWS_NOTE, 16, 232, 238, 10
 
-    GROUPBOX        "Status", -1, 8, 238, 252, 56
-    LTEXT           "", IDC_LATENCY, 16, 251, 238, 10
-    LTEXT           "", IDC_ERRORS, 16, 264, 176, 10
-    PUSHBUTTON      "Re&set", IDC_RESET, 206, 261, 46, 14
-    LTEXT           "", IDC_MIDI, 16, 278, 238, 10
+    GROUPBOX        "Status", -1, 8, 252, 252, 56
+    LTEXT           "", IDC_LATENCY, 16, 265, 238, 10
+    LTEXT           "", IDC_ERRORS, 16, 278, 176, 10
+    PUSHBUTTON      "Re&set", IDC_RESET, 206, 275, 46, 14
+    LTEXT           "", IDC_MIDI, 16, 292, 238, 10
 
-    DEFPUSHBUTTON   "Close", IDCANCEL, 206, 300, 54, 14
+    DEFPUSHBUTTON   "Close", IDCANCEL, 206, 314, 54, 14
 END
 
 1 VERSIONINFO

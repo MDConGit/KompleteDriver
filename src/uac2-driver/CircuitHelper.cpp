@@ -25,6 +25,7 @@ Environment:
 #include "Private.h"
 #include "Public.h"
 #include "CircuitHelper.h"
+#include "Ka6_User.h"
 #include "DeviceLayout.h"
 
 #ifndef __INTELLISENSE__
@@ -39,40 +40,11 @@ const ULONG c_SampleRateCount = SIZEOF_ARRAY(c_SampleRateList);
 
 #define HNSTIME_PER_MILLISECOND 10000
 
-static struct
+struct KA6_BLOCK_CONSTRAINTS
 {
-    KSAUDIO_PACKETSIZE_CONSTRAINTS2              TransportPacketConstraints;         // 1
-    KSAUDIO_PACKETSIZE_PROCESSINGMODE_CONSTRAINT AdditionalProcessingConstraints[1]; // 1 + 1 = 2
-} s_PacketSizeConstraints = {
-    {ULONG(2.0 * (double)HNSTIME_PER_MILLISECOND),                                   // 2 ms minimum processing interval
-     FILE_LONG_ALIGNMENT,                                                            // 4 byte packet size alignment
-     0,                                                                              // no maximum packet size constraint
-     2,                                                                              // 2 processing constraints follow
-     {
-         STATIC_AUDIO_SIGNALPROCESSINGMODE_RAW,                                      // constraint for raw processing mode
-         0,                                                                          // NA samples per processing frame
-         ULONG(2.0 * (double)HNSTIME_PER_MILLISECOND),                               // 20000 hns (2ms) per processing frame
-     }
-    },
-    {{
-        STATIC_AUDIO_SIGNALPROCESSINGMODE_DEFAULT,    // constraint for default processing mode
-        0,                                            // NA samples per processing frame
-        ULONG(2.0 * (double)HNSTIME_PER_MILLISECOND), // 20000 hns (2ms) per processing frame
-    }
-    }
+    KSAUDIO_PACKETSIZE_CONSTRAINTS2              Raw; // holds the constraint for the raw mode
+    KSAUDIO_PACKETSIZE_PROCESSINGMODE_CONSTRAINT Default;
 };
-
-const DSP_DEVPROPERTY c_InterfaceProperties[] =
-    {
-        {
-            &DEVPKEY_KsAudio_PacketSize_Constraints2, // Key
-            DEVPROP_TYPE_BINARY,                      // Type
-            sizeof(s_PacketSizeConstraints),          // BufferSize
-            &s_PacketSizeConstraints,                 // Buffer
-        },
-};
-
-const ULONG c_InterfacePropertiesCount = ARRAYSIZE(c_InterfaceProperties);
 
 PAGED_CODE_SEG
 NTSTATUS AllocateFormat(
@@ -456,6 +428,32 @@ NTSTATUS AddPropertyToCircuitInterface(
     }
 
     return STATUS_SUCCESS;
+}
+
+_Use_decl_annotations_
+PAGED_CODE_SEG
+NTSTATUS Ka6AdvertiseBlocks(
+    ACXCIRCUIT Circuit,
+    ULONG      WindowsBuffering
+)
+{
+    PAGED_CODE();
+
+    // The safer settings send in bursts that are too far apart for 1 ms blocks: a test tone broke up with them.
+    const ULONG           smallest = ((WindowsBuffering == KA6_WINDOWS_BUFFERING_LEAD) ? 1 : 2) * HNSTIME_PER_MILLISECOND;
+    KA6_BLOCK_CONSTRAINTS constraints{};
+
+    constraints.Raw.MinPacketPeriodInHns = smallest;
+    constraints.Raw.PacketSizeFileAlignment = FILE_LONG_ALIGNMENT;
+    constraints.Raw.MaxPacketSizeInBytes = 0; // no limit
+    constraints.Raw.NumProcessingModeConstraints = 2;
+    constraints.Raw.ProcessingModeConstraints[0].ProcessingMode = AUDIO_SIGNALPROCESSINGMODE_RAW;
+    constraints.Raw.ProcessingModeConstraints[0].ProcessingPacketDurationInHns = smallest;
+    constraints.Default.ProcessingMode = AUDIO_SIGNALPROCESSINGMODE_DEFAULT;
+    constraints.Default.ProcessingPacketDurationInHns = smallest;
+
+    const DSP_DEVPROPERTY property{&DEVPKEY_KsAudio_PacketSize_Constraints2, DEVPROP_TYPE_BINARY, sizeof(constraints), &constraints};
+    return AddPropertyToCircuitInterface(Circuit, 1, &property);
 }
 
 PAGED_CODE_SEG

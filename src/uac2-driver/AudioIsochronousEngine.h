@@ -305,6 +305,10 @@ class AudioIsochronousEngine
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
+    void Ka6AdvertiseBlocks();
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
     void Ka6StreamSetWrittenPacket(_In_ ULONG deviceIndex, _In_ ULONG packet);
 
     __drv_maxIRQL(PASSIVE_LEVEL)

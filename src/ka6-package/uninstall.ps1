@@ -5,6 +5,8 @@ $app=Join-Path $env:ProgramFiles 'KompleteDriver'
 # An open panel can keep the old files in use.
 Remove-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run Ka6LowDelay -ErrorAction SilentlyContinue
 Get-Process Ka6Panel -ErrorAction SilentlyContinue | Where-Object Path -eq "$app\Ka6Panel.exe" | Stop-Process
+# Windows' own processing on the inputs goes back on.
+if(Test-Path "$app\Ka6Panel.exe"){ Start-Process "$app\Ka6Panel.exe" -ArgumentList '/inputprocessing','on' -Wait }
 if(Test-Path "$app\Ka6Asio.dll"){ Start-Process "$env:SystemRoot\System32\regsvr32.exe" -ArgumentList '/s','/u',"`"$app\Ka6Asio.dll`"" -Wait }
 Get-WindowsDriver -Online | Where-Object { (Split-Path $_.OriginalFileName -Leaf) -eq 'ka6audio.inf' } | Sort-Object { [version]$_.Version } | ForEach-Object { pnputil.exe /delete-driver $_.Driver /uninstall }
 Remove-Item "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Komplete Audio 6 control panel.lnk" -ErrorAction SilentlyContinue

@@ -661,7 +661,7 @@ CodecR_EvtCircuitPowerUp(
     PAGED_CODE();
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Entry");
 
-    NTSTATUS status = AddPropertyToCircuitInterface(Circuit, c_InterfacePropertiesCount, c_InterfaceProperties);
+    NTSTATUS status = Ka6AdvertiseBlocks(Circuit, GetDeviceContext(AcxCircuitGetWdfDevice(Circuit))->Ka6WindowsBuffering);
 
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Exit %!STATUS!", status);
 

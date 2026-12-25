@@ -750,6 +750,10 @@ VOID Ka6EvtOptionsProcessRequest(
             deviceContext->Ka6EarlyOption = options.EarlyInput;
             deviceContext->Ka6FastOutputOption = options.FastOutput;
             Ka6RefreshSendSettings(deviceContext);
+            if (deviceContext->AudioEngine != nullptr)
+            {
+                deviceContext->AudioEngine->Ka6AdvertiseBlocks();
+            }
         }
     }
 

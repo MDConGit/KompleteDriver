@@ -19,3 +19,4 @@
 #define IDC_FAST             1019
 #define IDC_WINDOWS_NOTE     1020
 #define IDC_LOWDELAY         1021
+#define IDC_INPUT_RAW        1022
