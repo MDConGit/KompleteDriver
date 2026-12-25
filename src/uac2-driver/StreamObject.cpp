@@ -2052,6 +2052,7 @@ void StreamObject::MixingEngineThreadMain(
                     ULONGLONG outAdjustedBuffersCount = (outBuffersTotalCount << (outputInterval - 1));
 
                     ULONG safetyOffsetFrame = m_audioIsochronousEngine->GetAsioBufferObject() != nullptr ? (m_audioIsochronousEngine->GetUsbLatency().OutputOffsetFrame) : (outputPacketsPerIrp + m_audioIsochronousEngine->GetUsbLatency().OutputOffsetFrame);
+                    safetyOffsetFrame += Ka6UnevenPackets(m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SampleRate, deviceContext->Ka6SendInUse.LeadEighths);
                     // The buffer has not yet been processed by this thread.
                     ULONG dpcOffset = inputLag;
 

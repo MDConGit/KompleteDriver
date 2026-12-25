@@ -575,7 +575,7 @@ AudioIsochronousEngine::CalculateUsbLatency(
         usbLatency->OutputOffsetFrame = lead * m_deviceContext->FramesPerMs / 8;
         usbLatency->OutputOffsetMs = usbLatency->OutputOffsetFrame / m_deviceContext->FramesPerMs;
         usbLatency->OutputMinOffsetFrame = 1;
-        usbLatency->OutputDriverBuffer = static_cast<ULONG>(static_cast<ULONGLONG>(sampleRate) * lead / 8000);
+        usbLatency->OutputDriverBuffer = static_cast<ULONG>(static_cast<ULONGLONG>(sampleRate) * (lead + Ka6UnevenPackets(sampleRate, lead)) / 8000);
         usbLatency->OutputLatency = usbLatency->OutputDriverBuffer;
         if (m_deviceContext->Ka6SendInUse.EarlyInput != 0)
         {

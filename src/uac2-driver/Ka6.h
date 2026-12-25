@@ -92,6 +92,13 @@ constexpr ULONG Ka6EarlyGap(ULONG earlyInput)
     return (earlyInput == 2) ? 1 : 2;
 }
 
+// Extra packets kept ready at 44.1 kHz. A packet holds 5 or 6 samples there, so a reserve counted in samples
+// is sometimes a packet short of the wanted lead. At the other rates the packets are (nearly) all the same size.
+constexpr ULONG Ka6UnevenPackets(ULONG sampleRate, ULONG leadEighths)
+{
+    return ((leadEighths != 0) && (sampleRate == 44100)) ? 1 : 0;
+}
+
 // Notes how long before it is due a block was written into a queued transfer.
 PAGED_CODE_SEG
 void Ka6RecordWrite(_In_ PDEVICE_CONTEXT deviceContext, _In_ ULONG startFrame, _In_ ULONG packet, _In_ bool waitedForApp, _In_ ULONG wakeGapUs);
