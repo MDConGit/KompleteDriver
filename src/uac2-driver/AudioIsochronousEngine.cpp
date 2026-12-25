@@ -2666,13 +2666,33 @@ void AudioIsochronousEngine::Ka6AdvertiseBlocks()
 
 PAGED_CODE_SEG
 _Use_decl_annotations_
-void AudioIsochronousEngine::Ka6StreamSetWrittenPacket(ULONG deviceIndex, ULONG packet)
+void AudioIsochronousEngine::Ka6StreamFade(ULONG deviceIndex, bool out)
+{
+    PAGED_CODE();
+
+    if (m_rtPacketObject == nullptr)
+    {
+        return;
+    }
+    m_rtPacketObject->Ka6SetStopping(deviceIndex, out);
+    if (out && (m_deviceContext->Ka6SendInUse.LeadEighths != 0))
+    {
+        // Long enough for the fade itself, a late wake-up and the lead to reach the device. The other modes queue far more than this.
+        LARGE_INTEGER interval;
+        interval.QuadPart = -6LL * 10000;
+        KeDelayExecutionThread(KernelMode, FALSE, &interval);
+    }
+}
+
+PAGED_CODE_SEG
+_Use_decl_annotations_
+void AudioIsochronousEngine::Ka6StreamSetWrittenPacket(ULONG deviceIndex, ULONG packet, ULONG flags, ULONG endLength)
 {
     PAGED_CODE();
 
     if (m_rtPacketObject != nullptr)
     {
-        m_rtPacketObject->Ka6SetWrittenPacket(deviceIndex, packet);
+        m_rtPacketObject->Ka6SetWrittenPacket(deviceIndex, packet, flags, endLength);
     }
 }
 

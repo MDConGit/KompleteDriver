@@ -327,6 +327,9 @@ typedef struct _DEVICE_CONTEXT
     LONG            Ka6LateLastAhead;
     LONG            Ka6LateLastFrames;
     volatile LONG   Ka6WindowsLate;
+    volatile LONG   Ka6RepeatedBlocks;
+    volatile LONG   Ka6BlockFlags;
+    volatile LONG   Ka6BlockEndLength;
     LONGLONG        Ka6WriteStartUs;     // first write of this stream
     ULONG           Ka6EarlyOption;      // KA6_OPTIONS::EarlyInput
     ULONG           Ka6FastOutputOption; // KA6_OPTIONS::FastOutput

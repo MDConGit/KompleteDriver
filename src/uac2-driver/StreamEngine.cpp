@@ -353,6 +353,11 @@ CStreamEngine::Pause()
         goto exit;
     }
 
+    if (!m_input)
+    {
+        m_audioIsochronousEngine->Ka6StreamFade(m_deviceIndex, true);
+    }
+
     m_currentState = AcxStreamStatePause;
 
     status = m_audioIsochronousEngine->StreamPause(m_input, m_deviceIndex);
@@ -387,6 +392,10 @@ CStreamEngine::Run()
 
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CIRCUIT, "this = %p, m_streamFormat = %p", this, m_streamFormat);
 
+    if (!m_input)
+    {
+        m_audioIsochronousEngine->Ka6StreamFade(m_deviceIndex, false);
+    }
     status = m_audioIsochronousEngine->StreamRun(m_input, m_deviceIndex, m_streamFormat);
     IF_FAILED_JUMP(status, exit);
 
@@ -591,7 +600,7 @@ CRenderStreamEngine::SetRenderPacket(
 
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, " - currentPacket = %u", currentPacket);
 
-    m_audioIsochronousEngine->Ka6StreamSetWrittenPacket(m_deviceIndex, Packet);
+    m_audioIsochronousEngine->Ka6StreamSetWrittenPacket(m_deviceIndex, Packet, Flags, EosPacketLength);
 
     if (Packet <= currentPacket)
     {

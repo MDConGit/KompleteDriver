@@ -509,6 +509,9 @@ VOID Ka6EvtStreamStatsProcessRequest(
         stats.LateLastAhead = deviceContext->Ka6LateLastAhead;
         stats.LateLastFrames = deviceContext->Ka6LateLastFrames;
         stats.LateConfirmed = deviceContext->Ka6LateConfirmed;
+        stats.RepeatedBlocks = static_cast<ULONG>(deviceContext->Ka6RepeatedBlocks);
+        stats.BlockFlags = static_cast<ULONG>(deviceContext->Ka6BlockFlags);
+        stats.BlockEndLength = static_cast<ULONG>(deviceContext->Ka6BlockEndLength);
 
         RtlCopyMemory(params.Parameters.Property.Value, &stats, sizeof(stats));
         outDataCb = sizeof(stats);
@@ -848,11 +851,13 @@ NONPAGED_CODE_SEG
 _Use_decl_annotations_
 void Ka6FillTransfer(PDEVICE_CONTEXT deviceContext, PUCHAR buffer, ULONG length, ULONG bytesPerBlock, ULONG bytesPerSample, ULONG sampleRate)
 {
+    // Also when the mixing thread writes into queued transfers: whatever it does not get to, as when a stream stops, must be silent and not
+    // the sound of the previous round.
+    RtlZeroMemory(buffer, length);
     if (!deviceContext->Ka6FillBeforeSend || (length == 0) || (bytesPerBlock == 0))
     {
         return;
     }
-    RtlZeroMemory(buffer, length);
 
     const ULONGLONG bytesPerSecond = static_cast<ULONGLONG>(sampleRate) * bytesPerBlock;
     if (bytesPerSecond == 0)

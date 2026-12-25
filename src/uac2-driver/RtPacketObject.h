@@ -185,11 +185,15 @@ class RtPacketObject
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    void Ka6SetWrittenPacket(_In_ ULONG deviceIndex, _In_ ULONG packet);
+    void Ka6SetWrittenPacket(_In_ ULONG deviceIndex, _In_ ULONG packet, _In_ ULONG flags, _In_ ULONG endLength);
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    void Ka6SetStopping(_In_ ULONG deviceIndex, _In_ bool stopping);
 
   private:
     static constexpr ULONG KA6_MAX_NOTIFICATIONS = 8;
-    static constexpr ULONG KA6_FADE_FRAMES = 32;
+    static constexpr ULONG KA6_FADE_FRAMES = 96;
 
     typedef struct _RT_PACKET_INFO
     {
@@ -207,7 +211,8 @@ class RtPacketObject
         // Output only. Windows says which packets it has written. One that is not there when it is due holds old audio.
         volatile LONG LastWritten{-1}; // -1: it has not said anything yet, so nothing can be missing
         bool      Missing{false};      // the packet being read now
-        ULONG     Gain{KA6_FADE_FRAMES};
+        volatile bool Stopping{false}; // fade out and stay silent
+        ULONG     Gain{0};
         LONG      Held[2]{};
         ULONGLONG NotifyPacket[KA6_MAX_NOTIFICATIONS]{};
         ULONGLONG NotifyQpc[KA6_MAX_NOTIFICATIONS]{};
@@ -216,6 +221,10 @@ class RtPacketObject
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     bool Ka6IsMissing(_In_ const RT_PACKET_INFO * rtPacketInfo, _In_ LONG packet) const;
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    bool Ka6IsRepeated(_In_ const RT_PACKET_INFO * rtPacketInfo, _In_ LONG packet) const;
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG

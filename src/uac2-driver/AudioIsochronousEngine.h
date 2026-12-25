@@ -309,7 +309,11 @@ class AudioIsochronousEngine
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    void Ka6StreamSetWrittenPacket(_In_ ULONG deviceIndex, _In_ ULONG packet);
+    void Ka6StreamSetWrittenPacket(_In_ ULONG deviceIndex, _In_ ULONG packet, _In_ ULONG flags, _In_ ULONG endLength);
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    void Ka6StreamFade(_In_ ULONG deviceIndex, _In_ bool out);
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG

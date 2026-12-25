@@ -143,4 +143,7 @@ typedef struct KA6_STREAM_STATS_
     LONG  LateLastAhead;    // and how many packets it was ahead of the input that had arrived by then. Above 0: it was not late
     LONG  LateLastFrames;   // and by how many ms the output transfers start after the input transfers of the same number
     ULONG LateConfirmed;    // late writes that the input agrees with
+    ULONG RepeatedBlocks;   // blocks in which Windows' mixer handed over its last scrap of sound again. Silenced
+    ULONG BlockFlags;       // all the flags Windows has ever sent with a block
+    ULONG BlockEndLength;   // and the latest end-of-stream length that was not 0
 } KA6_STREAM_STATS, *PKA6_STREAM_STATS;

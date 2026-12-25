@@ -296,7 +296,8 @@ RtPacketObject::SetRtPackets(
     rtPacketInfo[deviceIndex].RtPacketSize = rtPacketSize;
     rtPacketInfo[deviceIndex].Notifications = 0;
     rtPacketInfo[deviceIndex].Missing = false;
-    rtPacketInfo[deviceIndex].Gain = KA6_FADE_FRAMES;
+    rtPacketInfo[deviceIndex].Gain = 0;
+    rtPacketInfo[deviceIndex].Stopping = false;
     RtlZeroMemory(rtPacketInfo[deviceIndex].Held, sizeof(rtPacketInfo[deviceIndex].Held));
     rtPacketInfo[deviceIndex].UsbChannel = channel;
     rtPacketInfo[deviceIndex].Channels = numOfChannelsPerDevice;
@@ -356,13 +357,31 @@ void RtPacketObject::UnsetRtPackets(
 
 _Use_decl_annotations_
 PAGED_CODE_SEG
-void RtPacketObject::Ka6SetWrittenPacket(ULONG deviceIndex, ULONG packet)
+void RtPacketObject::Ka6SetWrittenPacket(ULONG deviceIndex, ULONG packet, ULONG flags, ULONG endLength)
+{
+    PAGED_CODE();
+
+    InterlockedOr(&m_deviceContext->Ka6BlockFlags, static_cast<LONG>(flags));
+    if (endLength != 0)
+    {
+        InterlockedExchange(&m_deviceContext->Ka6BlockEndLength, static_cast<LONG>(endLength));
+    }
+
+    if (deviceIndex < m_numOfOutputDevices)
+    {
+        InterlockedExchange(&m_outputRtPacketInfo[deviceIndex].LastWritten, static_cast<LONG>(packet));
+    }
+}
+
+_Use_decl_annotations_
+PAGED_CODE_SEG
+void RtPacketObject::Ka6SetStopping(ULONG deviceIndex, bool stopping)
 {
     PAGED_CODE();
 
     if (deviceIndex < m_numOfOutputDevices)
     {
-        InterlockedExchange(&m_outputRtPacketInfo[deviceIndex].LastWritten, static_cast<LONG>(packet));
+        m_outputRtPacketInfo[deviceIndex].Stopping = stopping;
     }
 }
 
@@ -375,10 +394,53 @@ bool RtPacketObject::Ka6IsMissing(const RT_PACKET_INFO * rtPacketInfo, LONG pack
     const LONG written = rtPacketInfo->LastWritten;
     if ((written < 0) || (packet - written <= 0))
     {
+        return Ka6IsRepeated(rtPacketInfo, packet);
+    }
+    if (!rtPacketInfo->Stopping) // nothing more is due then
+    {
+        InterlockedIncrement(&m_deviceContext->Ka6WindowsLate);
+    }
+    return true;
+}
+
+// When a program's sound ends within a small block, Windows' mixer was seen to hand over that last, partly filled block again and again until the
+// program closed its stream, although its own loopback copy was silent. That buzzes. Such a block equals the one before it and ends in
+// silence. A steady tone can repeat exactly too, but it does not stop at zero for two frames at the end of every block.
+_Use_decl_annotations_
+PAGED_CODE_SEG
+bool RtPacketObject::Ka6IsRepeated(const RT_PACKET_INFO * rtPacketInfo, LONG packet) const
+{
+    PAGED_CODE();
+
+    const ULONG size = rtPacketInfo->RtPacketSize;
+    const ULONG tail = 2 * rtPacketInfo->Channels;
+    if ((rtPacketInfo->RtPacketsCount != 2) || (packet <= 0) || (size < tail * sizeof(LONG)))
+    {
         return false;
     }
-    InterlockedIncrement(&m_deviceContext->Ka6WindowsLate);
-    return true;
+    const UCHAR * block = static_cast<const UCHAR *>(rtPacketInfo->RtPackets[packet % 2]);
+    const UCHAR * before = static_cast<const UCHAR *>(rtPacketInfo->RtPackets[(packet + 1) % 2]);
+    const LONG *  end = reinterpret_cast<const LONG *>(block + size) - tail;
+    for (ULONG i = 0; i < tail; ++i)
+    {
+        if (end[i] != 0)
+        {
+            return false;
+        }
+    }
+    if (RtlCompareMemory(block, before, size) != size)
+    {
+        return false;
+    }
+    for (ULONG i = 0; i < size / sizeof(LONG); ++i)
+    {
+        if (reinterpret_cast<const LONG *>(block)[i] != 0)
+        {
+            InterlockedIncrement(&m_deviceContext->Ka6RepeatedBlocks);
+            return true;
+        }
+    }
+    return false; // plain silence
 }
 
 _Use_decl_annotations_
@@ -506,6 +568,7 @@ RtPacketObject::CopyFromRtPacketToOutputData(
         rtPacketInfo->Missing = Ka6IsMissing(rtPacketInfo, packetNow);
     }
     const bool  missingNow = rtPacketInfo->Missing;
+    const bool  stopping = rtPacketInfo->Stopping;
     const bool  crosses = positionInPacket + frames * blockAlign > rtPacketInfo->RtPacketSize;
     const bool  missingNext = crosses && Ka6IsMissing(rtPacketInfo, packetNow + 1);
     const ULONG gainBefore = rtPacketInfo->Gain;
@@ -534,13 +597,16 @@ RtPacketObject::CopyFromRtPacketToOutputData(
             {
                 PUCHAR          outSample = (PUCHAR)(dstData + dstIndex);
                 volatile BYTE * wdmSample = (volatile BYTE *)(srcData + srcIndexInRtPacket);
-                if (missing)
+                if (!missing)
+                {
+                    held = *((volatile LONG *)wdmSample);
+                }
+                if (missing || stopping)
                 {
                     gain -= (gain != 0) ? 1 : 0;
                 }
                 else
                 {
-                    held = *((volatile LONG *)wdmSample);
                     gain += (gain < KA6_FADE_FRAMES) ? 1 : 0;
                 }
                 const LONGLONG  windowsSample = (gain == KA6_FADE_FRAMES) ? held : (static_cast<LONGLONG>(held) * gain / KA6_FADE_FRAMES);
