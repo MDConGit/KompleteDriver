@@ -177,15 +177,6 @@ ThreadMain_Exit:
 
 _Use_decl_annotations_
 PAGED_CODE_SEG
-ULONG MixingEngineThread::GetCurrentTimerResolution()
-{
-    PAGED_CODE();
-
-    return m_currentTimerResolution;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
 NTSTATUS MixingEngineThread::Wait()
 {
     LARGE_INTEGER waitTimeout;

@@ -243,7 +243,7 @@ AsioBufferObject::SetBuffer(
     RETURN_NTSTATUS_IF_TRUE_ACTION(playBufferHeader.PeriodSamples > UAC_MAX_ASIO_PERIOD_SAMPLES, status = STATUS_INVALID_PARAMETER, status);
     RETURN_NTSTATUS_IF_TRUE_ACTION(playBufferHeader.PeriodSamples < UAC_MIN_ASIO_PERIOD_SAMPLES, status = STATUS_INVALID_PARAMETER, status);
     RETURN_NTSTATUS_IF_TRUE_ACTION((playBufferHeader.RecChannels > m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.InputAsioChannels) || (playBufferHeader.PlayChannels > m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.OutputAsioChannels), status = STATUS_INVALID_PARAMETER, status);
-    RETURN_NTSTATUS_IF_TRUE_ACTION((m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.CurrentSampleFormat != UACSampleFormat::UAC_SAMPLE_FORMAT_PCM && m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.CurrentSampleFormat != UACSampleFormat::UAC_SAMPLE_FORMAT_IEEE_FLOAT), status = STATUS_NO_MATCH, status);
+    RETURN_NTSTATUS_IF_TRUE_ACTION((m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.CurrentSampleFormat != UACSampleFormat::UAC_SAMPLE_FORMAT_PCM), status = STATUS_NO_MATCH, status);
 
     systemAddress = nullptr;
     status = LockAndGetSystemAddress(true, recBuffer + recBufferOffset, actualRecBufferLength, m_recMdl, m_recMdlLocked, systemAddress);
@@ -671,42 +671,6 @@ AsioBufferObject::CopyFromAsioToOutputData(
         }
     }
     break;
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_IEEE_FLOAT: {
-        ASSERT(usbBytesPerSample == 4);
-        ASSERT(asioSampleSize == 4);
-        if ((usbBytesPerSample != 4) || (asioSampleSize != 4))
-        {
-            break;
-        }
-        for (ULONG asioCh = 0; asioCh < m_playChannels; ++asioCh)
-        {
-            ULONG usbCh = asioCh;
-            if (usbCh >= usbChannels)
-            {
-                // TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_ASIO, "ASIO OUT channel %u is not mapped", asioCh);
-                continue;
-            }
-            ULONG samplesFirst = samples;
-            if (asioReadStartIndex > asioReadEndIndex)
-            {
-                samplesFirst = m_bufferLength - asioReadStartIndex;
-            }
-
-            if ((m_playChannelsMap & (1ULL << asioCh)) != 0)
-            {
-                volatile BYTE * asioBuffer = m_playBuffer + (m_bufferLength * asioSampleSize * asioCh);
-                for (ULONG index = 0; index < samplesFirst; ++index)
-                {
-                    *(float *)&(outBuffer[index * bytesPerBlock + usbCh * usbBytesPerSample]) = *(float *)&(asioBuffer[(asioReadStartIndex + index) * asioSampleSize + asioByteOffset]);
-                }
-                for (ULONG index = samplesFirst; index < samples; ++index)
-                {
-                    *(float *)&(outBuffer[index * bytesPerBlock + usbCh * usbBytesPerSample]) = *(float *)&(asioBuffer[(index - samplesFirst) * asioSampleSize + asioByteOffset]);
-                }
-            }
-        }
-    }
-    break;
     default:
         break;
     }
@@ -856,45 +820,6 @@ AsioBufferObject::CopyToAsioFromInputData(
                     break;
                 default:
                     break; // max 32bit
-                }
-            }
-        }
-    }
-    break;
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_IEEE_FLOAT: {
-        ASSERT(usbBytesPerSample == 4);
-        ASSERT(asioSampleSize == 4);
-        if ((usbBytesPerSample != 4) || (asioSampleSize != 4))
-        {
-            break;
-        }
-        for (ULONG asioCh = 0; asioCh < m_recChannels; ++asioCh)
-        {
-            ULONG usbCh = asioCh;
-            if (usbCh >= usbChannels)
-            {
-                // TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_ASIO, "ASIO IN channel %u is not mapped", asioCh);
-                continue;
-            }
-            if ((m_recChannelsMap & (1ULL << asioCh)) != 0)
-            {
-                ULONG samplesFirst = samples;
-                PBYTE asioBuffer = (PBYTE)m_recBuffer + (m_bufferLength * asioSampleSize * asioCh);
-
-                if (asioWriteStartIndex > asioWriteEndIndex)
-                {
-                    samplesFirst = m_bufferLength - asioWriteStartIndex;
-                }
-                if (usbBytesPerSample == 4)
-                {
-                    for (ULONG index = 0; index < samplesFirst; ++index)
-                    {
-                        *(float *)&(asioBuffer[(asioWriteStartIndex + index) * asioSampleSize + asioByteOffset]) = *(float *)&(inBuffer[index * bytesPerBlock + usbCh * usbBytesPerSample]);
-                    }
-                    for (ULONG index = samplesFirst; index < samples; ++index)
-                    {
-                        *(float *)&(asioBuffer[(index - samplesFirst) * asioSampleSize + asioByteOffset]) = *(float *)&(inBuffer[index * bytesPerBlock + usbCh * usbBytesPerSample]);
-                    }
                 }
             }
         }

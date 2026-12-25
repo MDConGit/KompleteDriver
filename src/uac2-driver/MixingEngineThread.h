@@ -71,10 +71,6 @@ class MixingEngineThread : public WorkerThread
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    ULONG GetCurrentTimerResolution();
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
     NTSTATUS Wait();
 
     __drv_maxIRQL(PASSIVE_LEVEL)

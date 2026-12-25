@@ -116,12 +116,6 @@ class TransferObject
 
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
-    void DumpUrbPacket(
-        _In_ LPCSTR Label
-    );
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
     NTSTATUS
     SendIsochronousRequest(
         _In_ IsoDirection                       direction,
@@ -243,11 +237,6 @@ class TransferObject
     ULONG
     GetNumPackets();
 
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    NONPAGED_CODE_SEG
-    PUCHAR
-    GetDataBuffer();
-
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
     ULONG GetTransferredBytesInThisIrp();
@@ -305,10 +294,6 @@ class TransferObject
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
     bool DecrementLockDelayCount();
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    void DebugReport();
 
     static __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG

@@ -84,13 +84,6 @@ EvtStreamPause(
 );
 
 NTSTATUS
-EvtStreamAssignDrmContentId(
-    _In_ ACXSTREAM     Stream,
-    _In_ ULONG         DrmContentId,
-    _In_ PACXDRMRIGHTS DrmRights
-);
-
-NTSTATUS
 EvtStreamGetCurrentPacket(
     _In_ ACXSTREAM Stream,
     _Out_ PULONG   CurrentPacket
@@ -178,11 +171,6 @@ class CStreamEngine
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    PDEVICE_CONTEXT
-    GetDeviceContext();
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
     CStreamEngine(
         _In_ BOOLEAN                  Input,
         _In_ PDEVICE_CONTEXT          DeviceContext,
@@ -199,22 +187,10 @@ class CStreamEngine
     PAGED_CODE_SEG
     ~CStreamEngine();
 
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    ULONGLONG
-    GetCurrentTime(
-        _Out_opt_ PULONGLONG QPCPosition
-    );
-
     __drv_maxIRQL(PASSIVE_LEVEL)
     NONPAGED_CODE_SEG
     ACXSTREAM
     GetACXStream();
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    NONPAGED_CODE_SEG
-    ACXDATAFORMAT
-    GetACXDataFormat();
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG

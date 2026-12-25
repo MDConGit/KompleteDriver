@@ -262,14 +262,6 @@ class AudioIsochronousEngine
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    NTSTATUS GetCurrentTerminalName(
-        _In_ bool         isInput,
-        _Out_ WDFMEMORY & memory,
-        _Out_ PWSTR &     channelName
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
     NTSTATUS
     _Success_(NT_SUCCESS(return))
     GetInformationForHostPin(
@@ -515,14 +507,6 @@ class AudioIsochronousEngine
     PAGED_CODE_SEG
     NTSTATUS
     StreamResetCurrentPacket(
-        _In_ bool  isInput,
-        _In_ ULONG deviceIndex
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    StreamResetInternal(
         _In_ bool  isInput,
         _In_ ULONG deviceIndex
     );
@@ -802,10 +786,6 @@ class AudioIsochronousEngine
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
     RtPacketObject * GetRtPacketObject() const noexcept;
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    StreamObject * GetStreamObject() const noexcept;
 
     // Caller must hold m_streamEngineWaitLock while calling this method and while dereferencing the returned pointer.
     __drv_maxIRQL(DISPATCH_LEVEL)

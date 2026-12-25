@@ -141,15 +141,6 @@ ControlRequestGetAudioDataFormat(
 
 __drv_maxIRQL(PASSIVE_LEVEL)
 PAGED_CODE_SEG
-NTSTATUS
-ControlRequestSetAudioDataFormat(
-    _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ UCHAR           interfaceNumber,
-    _Inout_ ULONG        audioDataFormat
-);
-
-__drv_maxIRQL(PASSIVE_LEVEL)
-PAGED_CODE_SEG
 NTSTATUS ControlRequestGetMute(
     _In_ PDEVICE_CONTEXT deviceContext,
     _In_ UCHAR           interfaceNumber,
@@ -238,26 +229,5 @@ NTSTATUS ControlRequestGetCurrentConnectorState(
     _Out_ NS_USBAudio::AUDIO_CHANNEL_CLUSTER_DESCRIPTOR & connectorState
 );
 
-#if 0
-// UAC 1.0 only
-__drv_maxIRQL(PASSIVE_LEVEL)
-PAGED_CODE_SEG
-NTSTATUS
-ControlRequestSetSampleRate(
-    _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ UCHAR           endpointAddress,
-    _In_ ULONG           desiredSampleRate
-);
-
-// UAC 1.0 only
-__drv_maxIRQL(PASSIVE_LEVEL)
-PAGED_CODE_SEG
-NTSTATUS
-ControlRequestGetSampleRate(
-    _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ UCHAR           endpointAddress,
-    _Inout_ ULONG &      currentSampleRate
-);
-#endif
 
 #endif

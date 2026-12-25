@@ -165,37 +165,6 @@ VOID USBAudioAcxDriverEvtInterruptDataMessageCompletionRoutine(
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "%!FUNC! Exit %!STATUS!", status);
 }
 
-NONPAGED_CODE_SEG
-_Use_decl_annotations_
-BOOLEAN
-USBAudioAcxDriverEvtInterruptDataMessageCompletionRoutineFailed(
-    _In_             WDFUSBPIPE /* Pipe */,
-    _In_ NTSTATUS    Status,
-    _In_ USBD_STATUS UsbdStatus
-)
-{
-    // WDFDEVICE device = WdfIoTargetGetDevice(WdfUsbTargetPipeGetIoTarget(Pipe));
-    // PDEVICE_CONTEXT pDeviceContext = GetDeviceContext(device);
-
-    // UNREFERENCED_PARAMETER(UsbdStatus);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "%!FUNC! Entry, status %08x, usbd status %08x!", Status, UsbdStatus);
-
-    //
-    // Clear the current switch state.
-    //
-    // pDeviceContext->CurrentSwitchState = 0;
-
-    //
-    // Service the pending interrupt switch change request
-    //
-    // OsrUsbIoctlGetInterruptMessage(device, Status);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "%!FUNC! Exit!");
-
-    return TRUE;
-}
-
 _Use_decl_annotations_
 PAGED_CODE_SEG
 void InterruptMessageWorkerThreadFunction(

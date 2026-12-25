@@ -870,41 +870,11 @@ CCaptureStreamEngine::GetCapturePacket(
 }
 
 _Use_decl_annotations_
-PDEVICE_CONTEXT
-CStreamEngine::GetDeviceContext()
-{
-    PAGED_CODE();
-    return m_deviceContext;
-}
-
-_Use_decl_annotations_
-NONPAGED_CODE_SEG
-ULONGLONG
-CStreamEngine::GetCurrentTime(
-    PULONGLONG QPCPosition
-)
-{
-    ULONGLONG currentTime = USBAudioAcxDriverStreamGetCurrentTime(GetDeviceContext(), QPCPosition);
-
-    return currentTime;
-}
-
-_Use_decl_annotations_
 NONPAGED_CODE_SEG
 ACXSTREAM
 CStreamEngine::GetACXStream()
 {
     return m_stream;
-}
-
-_Use_decl_annotations_
-NONPAGED_CODE_SEG
-ACXDATAFORMAT
-CStreamEngine::GetACXDataFormat()
-{
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CIRCUIT, "this = %p, m_streamFormat = %p", this, m_streamFormat);
-
-    return m_streamFormat;
 }
 
 _Use_decl_annotations_
@@ -1015,7 +985,6 @@ EvtStreamPrepareHardware(
 {
     PSTREAMENGINE_CONTEXT context;
     CStreamEngine *       streamEngine = nullptr;
-    PDEVICE_CONTEXT       deviceContext = nullptr;
     NTSTATUS              status = STATUS_SUCCESS;
 
     PAGED_CODE();
@@ -1024,8 +993,6 @@ EvtStreamPrepareHardware(
     context = GetStreamEngineContext(Stream);
 
     streamEngine = (CStreamEngine *)context->StreamEngine;
-
-    deviceContext = streamEngine->GetDeviceContext();
 
     status = streamEngine->PrepareHardware();
 
@@ -1100,31 +1067,6 @@ EvtStreamPause(
     streamEngine = (CStreamEngine *)context->StreamEngine;
 
     NTSTATUS status = streamEngine->Pause();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
-
-    return status;
-}
-
-PAGED_CODE_SEG
-NTSTATUS
-EvtStreamAssignDrmContentId(
-    _In_ ACXSTREAM     Stream,
-    _In_ ULONG         DrmContentId,
-    _In_ PACXDRMRIGHTS DrmRights
-)
-{
-    PSTREAMENGINE_CONTEXT context;
-    CStreamEngine *       streamEngine = nullptr;
-
-    PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
-
-    context = GetStreamEngineContext(Stream);
-
-    streamEngine = (CStreamEngine *)context->StreamEngine;
-
-    NTSTATUS status = streamEngine->AssignDrmContentId(DrmContentId, DrmRights);
 
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
 

@@ -277,23 +277,6 @@ ContiguousMemory::GetSize(
 }
 
 _Use_decl_annotations_
-NONPAGED_CODE_SEG
-ULONG
-ContiguousMemory::GetTotalSize(
-    IsoDirection direction
-)
-{
-    ULONG size = 0;
-
-    if (IsValid(0, direction))
-    {
-        size = m_contiguousMemorySize[static_cast<ULONG>(direction)] * c_maxIrpNumber;
-    }
-
-    return size;
-}
-
-_Use_decl_annotations_
 PAGED_CODE_SEG
 ULONG
 ContiguousMemory::GetMaxPacketSize(

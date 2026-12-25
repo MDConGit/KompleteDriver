@@ -320,10 +320,6 @@ class StreamObject
 
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
-    void SetInputStable();
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
     void SetOutputStable();
 
     __drv_maxIRQL(DISPATCH_LEVEL)
@@ -406,10 +402,6 @@ class StreamObject
     __drv_maxIRQL(PASSIVE_LEVEL)
     NONPAGED_CODE_SEG
     StreamStatuses GetStreamStatuses();
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    void ClearWakeUpCount();
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
@@ -556,24 +548,6 @@ class StreamObject
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     void MixingEngineThreadMain(
-        _In_ PDEVICE_CONTEXT deviceContext
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    void MixingEngineThreadMainWithoutASIO(
-        _In_ PDEVICE_CONTEXT deviceContext
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    void MixingEngineInputThreadMainWithoutASIO(
-        _In_ PDEVICE_CONTEXT deviceContext
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    void MixingEngineOutputThreadMainWithoutASIO(
         _In_ PDEVICE_CONTEXT deviceContext
     );
 

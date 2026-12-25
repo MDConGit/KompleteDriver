@@ -254,21 +254,6 @@ bool USBAudioDataFormat::IsSupportedFormat(
             }
             break;
         case NS_USBAudio0200::FORMAT_TYPE_III:
-#if 0
-            switch (format & formatMask)
-            {
-            case NS_USBAudio0200::IEC61937_AC_3:
-            case NS_USBAudio0200::IEC61937_MPEG_2_AAC_ADTS:
-            case NS_USBAudio0200::IEC61937_DTS_I:
-            case NS_USBAudio0200::IEC61937_DTS_II:
-            case NS_USBAudio0200::IEC61937_DTS_III:
-            case NS_USBAudio0200::TYPE_III_WMA:
-                isSupportedFormat = true;
-                break;
-            default:
-                break;
-            }
-#else
             switch (format & formatMask)
             {
             case NS_USBAudio0200::IEC61937_AC_3:
@@ -282,7 +267,6 @@ bool USBAudioDataFormat::IsSupportedFormat(
             default:
                 break;
             }
-#endif
         }
     }
 
@@ -523,16 +507,6 @@ USBAudioDataFormat::ConvertSampleTypeToBytesPerSample(
     }
 
     return bytesPerSample;
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
-ULONG USBAudioDataFormat::GetSampleFormatsTypeI()
-{
-    PAGED_CODE();
-
-    return (1UL << toULong(UACSampleFormat::UAC_SAMPLE_FORMAT_PCM)) |
-           (1UL << toULong(UACSampleFormat::UAC_SAMPLE_FORMAT_IEEE_FLOAT));
 }
 
 PAGED_CODE_SEG

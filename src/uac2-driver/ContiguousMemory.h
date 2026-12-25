@@ -81,13 +81,6 @@ class ContiguousMemory
         _In_ IsoDirection direction
     );
 
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    ULONG
-    GetTotalSize(
-        _In_ IsoDirection direction
-    );
-
     static __drv_maxIRQL(DISPATCH_LEVEL)
     PAGED_CODE_SEG
     ContiguousMemory * Create(

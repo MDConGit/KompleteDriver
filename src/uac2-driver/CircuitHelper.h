@@ -70,43 +70,15 @@ NTSTATUS AllocateFormat(
 );
 
 PAGED_CODE_SEG
-NTSTATUS CreateAudioJack(
-    _In_ ULONG                    ChannelMapping,
-    _In_ ULONG                    Color,
-    _In_ ACX_JACK_CONNECTION_TYPE ConnectionType,
-    _In_ ACX_JACK_GEO_LOCATION    GeoLocation,
-    _In_ ACX_JACK_GEN_LOCATION    GenLocation,
-    _In_ ACX_JACK_PORT_CONNECTION PortConnection,
-    _In_ ULONG                    Flags,
-    _In_ ACXPIN                   RenderBridgePin
-);
-
-PAGED_CODE_SEG
 NTSTATUS EvtJackRetrievePresence(
     _In_ ACXJACK  Jack,
     _In_ PBOOLEAN IsConnected
 );
 
 PAGED_CODE_SEG
-VOID CpuResourcesCallbackHelper(
-    _In_ WDFOBJECT  Object,
-    _In_ WDFREQUEST Request,
-    _In_ ACXELEMENT Element
-);
-
-PAGED_CODE_SEG
 _Success_(NT_SUCCESS(return))
 NTSTATUS
 ProcessRequestHandler_BasicSupport(
-    _In_ PACX_REQUEST_PARAMETERS Params,
-    _In_ ULONG                   Flags,
-    _In_ DWORD                   PropTypeSetId
-);
-
-PAGED_CODE_SEG
-_Success_(NT_SUCCESS(return))
-NTSTATUS
-ProcessRequestHandler_BasicSupportAgc(
     _In_ PACX_REQUEST_PARAMETERS Params,
     _In_ ULONG                   Flags,
     _In_ DWORD                   PropTypeSetId

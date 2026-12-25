@@ -53,10 +53,6 @@ __drv_maxIRQL(DISPATCH_LEVEL)
 NONPAGED_CODE_SEG
 EVT_WDF_USB_READER_COMPLETION_ROUTINE USBAudioAcxDriverEvtInterruptDataMessageCompletionRoutine;
 
-__drv_maxIRQL(DISPATCH_LEVEL)
-NONPAGED_CODE_SEG
-EVT_WDF_USB_READERS_FAILED USBAudioAcxDriverEvtInterruptDataMessageCompletionRoutineFailed;
-
 EXTERN_C_END
 
 #endif // #ifndef _INTERRUPT_DATA_MESSAGE_H_

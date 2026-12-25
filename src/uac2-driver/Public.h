@@ -135,7 +135,6 @@ EXTERN_C_START
 // EVT_WDF_DEVICE_RELEASE_HARDWARE Codec_EvtDeviceReleaseHardware;
 // EVT_WDF_DEVICE_D0_ENTRY         Codec_EvtDeviceD0Entry;
 // EVT_WDF_DEVICE_D0_EXIT          Codec_EvtDeviceD0Exit;
-// EVT_WDF_DEVICE_CONTEXT_CLEANUP  Codec_EvtDeviceContextCleanup;
 
 // WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(CODEC_DEVICE_CONTEXT, GetCodecDeviceContext)
 

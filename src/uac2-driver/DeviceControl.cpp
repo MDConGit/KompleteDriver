@@ -1131,31 +1131,6 @@ NTSTATUS ControlRequestGetAudioDataFormat(
 
 PAGED_CODE_SEG
 _Use_decl_annotations_
-NTSTATUS ControlRequestSetAudioDataFormat(
-    PDEVICE_CONTEXT deviceContext,
-    UCHAR           interfaceNumber,
-    ULONG           audioDataFormat
-)
-{
-    PAGED_CODE();
-
-    RETURN_NTSTATUS_IF_TRUE(!deviceContext->UsbAudioConfiguration->IsUSBAudio2(), STATUS_NOT_SUPPORTED);
-
-    NTSTATUS status = SetCurrentSetting(
-        deviceContext,
-        interfaceNumber,
-        0,
-        NS_USBAudio0200::AS_AUDIO_DATA_FORMAT_CONTROL,
-        0,
-        audioDataFormat
-    );
-
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, "%!FUNC! %!STATUS!", status);
-    return status;
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
 NTSTATUS ControlRequestGetMute(
     PDEVICE_CONTEXT deviceContext,
     UCHAR           interfaceNumber,
@@ -1423,72 +1398,3 @@ NTSTATUS ControlRequestGetCurrentConnectorState(
     return status;
 }
 
-#if 0
-// UAC 1.0 only
-PAGED_CODE_SEG
-_Use_decl_annotations_
-NTSTATUS
-ControlRequestSetSampleRate(
-    PDEVICE_CONTEXT deviceContext,
-    UCHAR           endpointAddress,
-    ULONG           desiredSampleRate
-)
-{
-    PAGED_CODE();
-
-    RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-    RETURN_NTSTATUS_IF_TRUE(deviceContext->UsbAudioConfiguration->IsUSBAudio2(), STATUS_NOT_SUPPORTED);
-
-    NTSTATUS status = ControlRequest(
-        deviceContext,
-        UsbMakeBmRequestType(BMREQUEST_HOST_TO_DEVICE, BMREQUEST_CLASS, BMREQUEST_TO_ENDPOINT),
-        NS_USBAudio::SET_CUR,
-        NS_USBAudio0100::SAMPLING_FREQ_CONTROL << 8,
-        endpointAddress,
-        &desiredSampleRate,
-        3,
-        nullptr,
-        100
-    );
-    if (NT_SUCCESS(status))
-    {
-        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, " - SET_CUR SAMPLING_FREQ_CONTROL : %d", desiredSampleRate);
-    }
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, "%!FUNC! %!STATUS!", status);
-    return status;
-}
-
-// UAC 1.0 only
-PAGED_CODE_SEG
-_Use_decl_annotations_
-NTSTATUS
-ControlRequestGetSampleRate(
-    PDEVICE_CONTEXT deviceContext,
-    UCHAR           endpointAddress,
-    ULONG &         currentSampleRate
-)
-{
-    PAGED_CODE();
-
-    RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-    RETURN_NTSTATUS_IF_TRUE(deviceContext->UsbAudioConfiguration->IsUSBAudio2(), STATUS_NOT_SUPPORTED);
-
-    NTSTATUS status = ControlRequest(
-        deviceContext,
-        UsbMakeBmRequestType(BMREQUEST_DEVICE_TO_HOST, BMREQUEST_CLASS, BMREQUEST_TO_ENDPOINT),
-        NS_USBAudio::GET_CUR,
-        NS_USBAudio0100::SAMPLING_FREQ_CONTROL << 8,
-        endpointAddress,
-        &currentSampleRate,
-        3,
-        nullptr,
-        100
-    );
-    if (NT_SUCCESS(status))
-    {
-        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, " - GET_CUR SAMPLING_FREQ_CONTROL : %0d", currentSampleRate);
-    }
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, "%!FUNC! %!STATUS!", status);
-    return status;
-}
-#endif

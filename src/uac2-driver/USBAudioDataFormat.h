@@ -145,10 +145,6 @@ class USBAudioDataFormat
 
     static __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    ULONG GetSampleFormatsTypeI();
-
-    static __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
     ULONG GetSampleFormatsTypeIII();
 
     static __drv_maxIRQL(PASSIVE_LEVEL)

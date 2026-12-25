@@ -878,30 +878,6 @@ TransferObject::FreeRequest()
 
 _Use_decl_annotations_
 NONPAGED_CODE_SEG
-void TransferObject::DumpUrbPacket(
-    LPCSTR label
-)
-{
-
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%s", label);
-
-    WdfSpinLockAcquire(m_spinLock);
-    if (m_urb != nullptr)
-    {
-        ULONG numberOfPackets = m_urb->UrbIsochronousTransfer.NumberOfPackets;
-        // ULONG numberOfPackets = 1;
-        for (ULONG i = 0; i < numberOfPackets; i++)
-        {
-            CHAR outputString[100] = "";
-            sprintf_s(outputString, sizeof(outputString), "[%d] Urb IsoPacket [%d] Offset %d", m_index, i, m_urb->UrbIsochronousTransfer.IsoPacket[i].Offset);
-            DumpByteArray(outputString, (UCHAR *)&(m_dataBuffer[m_urb->UrbIsochronousTransfer.IsoPacket[i].Offset]), m_urb->UrbIsochronousTransfer.IsoPacket[i].Length);
-        }
-    }
-    WdfSpinLockRelease(m_spinLock);
-}
-
-_Use_decl_annotations_
-NONPAGED_CODE_SEG
 NTSTATUS
 TransferObject::SendIsochronousRequest(
     IsoDirection                       direction,
@@ -1612,17 +1588,6 @@ TransferObject::GetNumPackets(
 
 _Use_decl_annotations_
 NONPAGED_CODE_SEG
-PUCHAR
-TransferObject::GetDataBuffer()
-{
-    WdfSpinLockAcquire(m_spinLock);
-    PUCHAR DataBuffer = m_dataBuffer;
-    WdfSpinLockRelease(m_spinLock);
-    return DataBuffer;
-}
-
-_Use_decl_annotations_
-NONPAGED_CODE_SEG
 ULONG
 TransferObject::GetTransferredBytesInThisIrp()
 {
@@ -1790,45 +1755,6 @@ bool TransferObject::DecrementLockDelayCount()
         isLockDelay = true;
     }
     return isLockDelay;
-}
-
-_Use_decl_annotations_
-NONPAGED_CODE_SEG
-void TransferObject::DebugReport()
-{
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
-    // WdfSpinLockAcquire(m_spinLock);
-
-    if (m_urb != nullptr)
-    {
-        USBD_STATUS usbdStatus = m_urb->UrbHeader.Status;
-        if (!USBD_SUCCESS(usbdStatus))
-        {
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - [%u] UrbIsochronousTransfer.Hdr.Length           = %u", m_index, m_urb->UrbIsochronousTransfer.Hdr.Length);
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - [%u] UrbIsochronousTransfer.Hdr.Function         = %u", m_index, m_urb->UrbIsochronousTransfer.Hdr.Function);
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - [%u] UrbIsochronousTransfer.Hdr.Status           = 0x%x (%!STATUS!)", m_index, m_urb->UrbIsochronousTransfer.Hdr.Status, m_urb->UrbIsochronousTransfer.Hdr.Status);
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - [%u] UrbIsochronousTransfer.Hdr.UsbdDeviceHandle = %p", m_index, m_urb->UrbIsochronousTransfer.Hdr.UsbdDeviceHandle);
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - [%u] UrbIsochronousTransfer.Hdr.UsbdFlags        = 0x%x", m_index, m_urb->UrbIsochronousTransfer.Hdr.UsbdFlags);
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - [%u] UrbIsochronousTransfer.PipeHandle           = %p", m_index, m_urb->UrbIsochronousTransfer.PipeHandle);
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - [%u] UrbIsochronousTransfer.TransferFlags        = 0x%x", m_index, m_urb->UrbIsochronousTransfer.TransferFlags);
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - [%u] UrbIsochronousTransfer.TransferBufferLength = %u", m_index, m_urb->UrbIsochronousTransfer.TransferBufferLength);
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - [%u] UrbIsochronousTransfer.TransferBuffer       = %p", m_index, m_urb->UrbIsochronousTransfer.TransferBuffer);
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - [%u] UrbIsochronousTransfer.TransferBufferMDL    = %p", m_index, m_urb->UrbIsochronousTransfer.TransferBufferMDL);
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - [%u] UrbIsochronousTransfer.UrbLink              = %p", m_index, m_urb->UrbIsochronousTransfer.UrbLink);
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - [%u] UrbIsochronousTransfer.StartFrame           = %u", m_index, m_urb->UrbIsochronousTransfer.StartFrame);
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - [%u] UrbIsochronousTransfer.NumberOfPackets      = %u", m_index, m_urb->UrbIsochronousTransfer.NumberOfPackets);
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - [%u] UrbIsochronousTransfer.ErrorCount           = %u", m_index, m_urb->UrbIsochronousTransfer.ErrorCount);
-
-            for (ULONG i = 0; i < m_urb->UrbIsochronousTransfer.NumberOfPackets; ++i)
-            {
-                TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - [%u] UrbIsochronousTransfer.IsoPacket[%d].Offset = %u", m_index, i, m_urb->UrbIsochronousTransfer.IsoPacket[i].Offset);
-                TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - [%u] UrbIsochronousTransfer.IsoPacket[%d].Length = %u", m_index, i, m_urb->UrbIsochronousTransfer.IsoPacket[i].Length);
-                TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - [%u] UrbIsochronousTransfer.IsoPacket[%d].Status = 0x%x (%!STATUS!)", m_index, i, m_urb->UrbIsochronousTransfer.IsoPacket[i].Status, m_urb->UrbIsochronousTransfer.IsoPacket[i].Status);
-            }
-        }
-    }
-    // WdfSpinLockRelease(m_spinLock);
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
 }
 
 _Use_decl_annotations_

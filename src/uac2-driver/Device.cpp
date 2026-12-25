@@ -212,39 +212,6 @@ NTSTATUS - SUCCESS if able to configure the framework
     return STATUS_SUCCESS;
 }
 
-NONPAGED_CODE_SEG
-_Use_decl_annotations_
-void DumpByteArray(
-    LPCSTR  label,
-    UCHAR * buffer,
-    ULONG   length
-)
-{
-    CHAR outputString[100] = "";
-    CHAR oneByte[10] = "";
-
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "<<%s %u bytes>>", label, length);
-
-    ULONG i;
-    for (i = 0; i < length; ++i)
-    {
-        if (i % 16 == 0)
-        {
-            sprintf_s(outputString, sizeof(outputString), "%04x: ", i);
-        }
-        sprintf_s(oneByte, sizeof(oneByte), "%02x ", buffer[i]);
-        strcat_s(outputString, sizeof(outputString), oneByte);
-        if (i % 16 == 15)
-        {
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%s", outputString);
-        }
-    }
-    if (i % 16 != 0)
-    {
-        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%s", outputString);
-    }
-}
-
 PAGED_CODE_SEG
 _Use_decl_annotations_
 NTSTATUS
@@ -1076,40 +1043,6 @@ RetrieveDeviceInformation(
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
 
     return STATUS_SUCCESS;
-}
-
-NONPAGED_CODE_SEG
-_Use_decl_annotations_
-VOID Codec_EvtDeviceContextCleanup(
-    WDFOBJECT wdfDevice
-)
-/*++
-
-Routine Description:
-
-    In this callback, it cleans up device context.
-
-Arguments:
-
-    wdfDevice - WDF device object
-
-Return Value:
-
-    nullptr
-
---*/
-{
-    WDFDEVICE       device;
-    PDEVICE_CONTEXT deviceContext;
-
-    device = (WDFDEVICE)wdfDevice;
-    deviceContext = GetDeviceContext(device);
-    NT_ASSERT(deviceContext != nullptr);
-
-    // if (deviceContext->Capture)
-    // {
-    //     CodecC_CircuitCleanup(deviceContext->Capture);
-    // }
 }
 
 PAGED_CODE_SEG

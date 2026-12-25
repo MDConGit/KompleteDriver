@@ -460,16 +460,10 @@ typedef enum
 
 // Common callbackes.
 PAGED_CODE_SEG
-EVT_ACX_PIN_SET_DATAFORMAT Codec_EvtAcxPinSetDataFormat;
-
-PAGED_CODE_SEG
 EVT_ACX_MUTE_ASSIGN_STATE Codec_EvtMuteAssignState;
 
 PAGED_CODE_SEG
 EVT_ACX_MUTE_RETRIEVE_STATE Codec_EvtMuteRetrieveState;
-
-PAGED_CODE_SEG
-EVT_WDF_DEVICE_CONTEXT_CLEANUP Codec_EvtMuteElementContextCleanup;
 
 PAGED_CODE_SEG
 EVT_ACX_RAMPED_VOLUME_ASSIGN_LEVEL Codec_EvtRampedVolumeAssignLevel;

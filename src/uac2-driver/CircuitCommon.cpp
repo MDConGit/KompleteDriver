@@ -274,35 +274,6 @@ Return Value:
     return status;
 }
 
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-Codec_EvtAcxPinSetDataFormat(
-    ACXPIN /* Pin */,
-    ACXDATAFORMAT /* DataFormat */
-)
-/*++
-
-Routine Description:
-
-    This ACX pin callback sets the device/mixed format.
-
-Return Value:
-
-    NTSTATUS
-
---*/
-{
-    PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Entry");
-
-    // NOTE: update device/mixed format here.
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Exit");
-
-    return STATUS_SUCCESS;
-}
-
 ///////////////////////////////////////////////////////////
 //
 // For more information on mute element see: https://docs.microsoft.com/en-us/windows-hardware/drivers/audio/ksnodetype-mute
@@ -441,31 +412,6 @@ Codec_EvtMuteRetrieveState(
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_ENTITY, "%!FUNC! Exit, %!STATUS!", status);
 
     return status;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-VOID Codec_EvtMuteElementContextCleanup(
-    WDFOBJECT Object
-)
-{
-    PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Entry");
-
-    ACXMUTE muteElement = (ACXMUTE)Object;
-
-    PMUTE_ELEMENT_CONTEXT muteContext = GetMuteElementContext(muteElement);
-    ASSERT(muteContext);
-
-    if ((muteContext != nullptr) && (muteContext->MuteStatesMemory != nullptr))
-    {
-        WdfObjectDelete(muteContext->MuteStatesMemory);
-        muteContext->MuteStatesMemory = nullptr;
-        muteContext->MuteStates = nullptr;
-        muteContext->NumberOfChannels = 0;
-    }
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Exit");
 }
 
 ///////////////////////////////////////////////////////////
@@ -1177,15 +1123,7 @@ VOID Codec_EvtUSBAudioAcxDriverMixLevelCapsProcessRequest(
                         status = STATUS_INVALID_PARAMETER;,
                                                           Exit);
 
-#if 0
-//	ACXCIRCUIT circuit = AcxElementGetContainer((ACXELEMENT)Object);
-//    ASSERT(circuit != nullptr);
-
-//    WDFDEVICE device = AcxCircuitGetWdfDevice((ACXCIRCUIT)circuit);
-//    ASSERT(device != nullptr);
-#else
 //    WDFDEVICE       device = AcxCircuitGetWdfDevice((ACXCIRCUIT)Object);
-#endif
 
     //    PDEVICE_CONTEXT deviceContext = GetDeviceContext(device);
     //    ASSERT(deviceContext != nullptr);
@@ -1244,15 +1182,7 @@ VOID Codec_EvtUSBAudioAcxDriverJackDescriptionProcessRequest(
                         status = STATUS_INVALID_PARAMETER;,
                                                           Exit);
 
-#if 0
-//	ACXCIRCUIT circuit = AcxElementGetContainer((ACXELEMENT)Object);
-//    ASSERT(circuit != nullptr);
-
-//    WDFDEVICE device = AcxCircuitGetWdfDevice((ACXCIRCUIT)circuit);
-//    ASSERT(device != nullptr);
-#else
 //    WDFDEVICE       device = AcxCircuitGetWdfDevice((ACXCIRCUIT)Object);
-#endif
 
     //    PDEVICE_CONTEXT deviceContext = GetDeviceContext(device);
     //    ASSERT(deviceContext != nullptr);
