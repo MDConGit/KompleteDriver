@@ -48,16 +48,16 @@ static LONG g_WorkerThread = 0;
 static constexpr double c_TwoRaisedTo32 = 4294967296.;
 static constexpr double c_TwoRaisedTo32Reciprocal = 1. / c_TwoRaisedTo32;
 
-#define ASIODRV_NAME            _T("USBAsio.dll")
-#define CONTROLPANELPROGRAMNAME _T("USBAsioControlPanel.exe")
+#define ASIODRV_NAME            _T("Ka6Asio.dll")
+#define CONTROLPANELPROGRAMNAME _T("Ka6Panel.exe")
 #if defined(_M_ARM64EC) || defined(_M_ARM64)
-#define DRIVER_NAME_8b "Microsoft USB ASIO (ARM64X)"
+#define DRIVER_NAME_8b "Komplete Audio 6 (open, ARM64)"
 #else
-#define DRIVER_NAME_8b "Microsoft USB ASIO"
+#define DRIVER_NAME_8b "Komplete Audio 6 (open driver)"
 #endif
 #define DRIVER_NAME _T(DRIVER_NAME_8b)
 
-static const TCHAR * c_ServiceName = _T("USBAudio2-ACX");
+static const TCHAR * c_ServiceName = _T("Ka6Audio");
 static const TCHAR * c_ReferenceName = _T("RenderDevice");
 
 #define DSD_ZERO_BYTE 0x96
@@ -89,8 +89,8 @@ CUnknown * CreateInstance(LPUNKNOWN, HRESULT *)
     return (CUnknown *)nullptr;
 };
 
-// {327468A4-1351-4930-BB6B-0FEB69BF5D70}
-CLSID IID_ASIO_DRIVER = {0x327468a4, 0x1351, 0x4930, {0xbb, 0x6b, 0xf, 0xeb, 0x69, 0xbf, 0x5d, 0x70}};
+// {B7A1D6F2-2C95-4E38-A0D4-5F6E93C1B82D}
+CLSID IID_ASIO_DRIVER = {0xb7a1d6f2, 0x2c95, 0x4e38, {0xa0, 0xd4, 0x5f, 0x6e, 0x93, 0xc1, 0xb8, 0x2d}};
 
 CFactoryTemplate g_Templates[] = {
     {L"USB_ASIO", &IID_ASIO_DRIVER, CUSBAsio::CreateInstance}
@@ -181,7 +181,7 @@ CUSBAsio::CUSBAsio(
     if (m_usbDeviceHandle == INVALID_HANDLE_VALUE)
     {
         TCHAR messageString[ERROR_MESSAGE_LENGTH] = {0};
-        LoadString(GetModuleHandle(nullptr), IDS_ERRMSG_CONSTRUCT, messageString, sizeof(messageString) / sizeof(messageString[0]));
+        LoadString(GetModuleHandle(ASIODRV_NAME), IDS_ERRMSG_CONSTRUCT, messageString, sizeof(messageString) / sizeof(messageString[0]));
         _tcscpy_s(m_errorMessage, ERROR_MESSAGE_LENGTH, messageString);
         return;
     }
@@ -203,7 +203,7 @@ CUSBAsio::CUSBAsio(
     if (!isSuccess)
     {
         TCHAR messageString[ERROR_MESSAGE_LENGTH] = {0};
-        LoadString(GetModuleHandle(nullptr), IDS_ERRMSG_CONSTRUCT, messageString, sizeof(messageString) / sizeof(messageString[0]));
+        LoadString(GetModuleHandle(ASIODRV_NAME), IDS_ERRMSG_CONSTRUCT, messageString, sizeof(messageString) / sizeof(messageString[0]));
         _tcscpy_s(m_errorMessage, ERROR_MESSAGE_LENGTH, messageString);
         CloseHandle(m_usbDeviceHandle);
         m_usbDeviceHandle = INVALID_HANDLE_VALUE;
@@ -646,7 +646,8 @@ ASIOError CUSBAsio::setSampleRate(ASIOSampleRate sampleRate)
 
             if (!result)
             {
-                return ASE_InvalidMode;
+                // The rate is refused while an external clock is in use and has a different one.
+                return ASE_NoClock;
             }
             this->m_sampleRate = sampleRate;
 
@@ -689,9 +690,16 @@ ASIOError CUSBAsio::getClockSources(ASIOClockSource * clocks, ASIOInt32 * numSou
         // return ASE_InvalidParameter;
     }
 
-    // Device information is obtained only when the instance is initialized.
     {
         auto lockDevice = m_deviceInfoCS.lock();
+
+        // Read it again: the driver goes back to the internal clock by itself when the external one is lost.
+        PUAC_GET_CLOCK_INFO_CONTEXT currentClockInfo = nullptr;
+        if (GetClockInfo(m_usbDeviceHandle, &currentClockInfo))
+        {
+            delete[] ((UCHAR *)m_clockInfo);
+            m_clockInfo = currentClockInfo;
+        }
         if (m_clockInfo == nullptr)
         {
             *numSources = 0;
@@ -1159,7 +1167,7 @@ ASIOError CUSBAsio::createBuffers(ASIOBufferInfo * bufferInfos, ASIOInt32 numCha
                     if (lastError == ERROR_REVISION_MISMATCH)
                     {
                         TCHAR messageString[ERROR_MESSAGE_LENGTH] = {0};
-                        LoadString(GetModuleHandle(nullptr), IDS_ERRMSG_VERSION_MISMATCH, messageString, sizeof(messageString) / sizeof(messageString[0]));
+                        LoadString(GetModuleHandle(ASIODRV_NAME), IDS_ERRMSG_VERSION_MISMATCH, messageString, sizeof(messageString) / sizeof(messageString[0]));
                         _tcscpy_s(m_errorMessage, ERROR_MESSAGE_LENGTH, messageString);
                         info_print_(_T("createBuffers : driver version mismatch.\n"));
                     }
@@ -1572,7 +1580,7 @@ bool CUSBAsio::ExecuteControlPanel()
 
     PROCESS_INFORMATION processInfo{};
 
-    CreateProcess(
+    const BOOL isStarted = CreateProcess(
         path,
         nullptr,
         nullptr,
@@ -1584,6 +1592,11 @@ bool CUSBAsio::ExecuteControlPanel()
         &startupInfo,
         &processInfo
     );
+    if (!isStarted)
+    {
+        info_print_(_T("could not start %s, error %u\n"), path, GetLastError());
+        return false;
+    }
 
     CloseHandle(processInfo.hThread);
     CloseHandle(processInfo.hProcess);
@@ -1697,7 +1710,7 @@ bool CUSBAsio::ObtainDeviceParameter()
         {
             info_print_(_T("failed to obtain device property\n"));
             TCHAR messageString[ERROR_MESSAGE_LENGTH] = {0};
-            LoadString(GetModuleHandle(nullptr), IDS_ERRMSG_CONSTRUCT, messageString, sizeof(messageString) / sizeof(messageString[0]));
+            LoadString(GetModuleHandle(ASIODRV_NAME), IDS_ERRMSG_CONSTRUCT, messageString, sizeof(messageString) / sizeof(messageString[0]));
             _tcscpy_s(m_errorMessage, ERROR_MESSAGE_LENGTH, messageString);
             ReleaseAsioOwnership(m_usbDeviceHandle);
             CloseHandle(m_usbDeviceHandle);
@@ -1707,7 +1720,7 @@ bool CUSBAsio::ObtainDeviceParameter()
         if ((m_audioProperty.InputAsioChannels < 1) && (m_audioProperty.OutputAsioChannels < 1))
         {
             TCHAR messageString[ERROR_MESSAGE_LENGTH] = {0};
-            LoadString(GetModuleHandle(nullptr), IDS_ERRMSG_CONSTRUCT, messageString, sizeof(messageString) / sizeof(messageString[0]));
+            LoadString(GetModuleHandle(ASIODRV_NAME), IDS_ERRMSG_CONSTRUCT, messageString, sizeof(messageString) / sizeof(messageString[0]));
             _tcscpy_s(m_errorMessage, ERROR_MESSAGE_LENGTH, messageString);
             ReleaseAsioOwnership(m_usbDeviceHandle);
             CloseHandle(m_usbDeviceHandle);
@@ -1723,7 +1736,7 @@ bool CUSBAsio::ObtainDeviceParameter()
         else
         {
             TCHAR messageString[ERROR_MESSAGE_LENGTH] = {0};
-            LoadString(GetModuleHandle(nullptr), IDS_ERRMSG_CONSTRUCT, messageString, sizeof(messageString) / sizeof(messageString[0]));
+            LoadString(GetModuleHandle(ASIODRV_NAME), IDS_ERRMSG_CONSTRUCT, messageString, sizeof(messageString) / sizeof(messageString[0]));
             _tcscpy_s(m_errorMessage, ERROR_MESSAGE_LENGTH, messageString);
             ReleaseAsioOwnership(m_usbDeviceHandle);
             CloseHandle(m_usbDeviceHandle);
@@ -1772,7 +1785,7 @@ bool CUSBAsio::ObtainDeviceParameter()
         m_usbDeviceHandle = INVALID_HANDLE_VALUE;
         // >>comment-004<<
         TCHAR messageString[ERROR_MESSAGE_LENGTH] = {0};
-        LoadString(GetModuleHandle(nullptr), IDS_ERRMSG_LATENCY, messageString, sizeof(messageString) / sizeof(messageString[0]));
+        LoadString(GetModuleHandle(ASIODRV_NAME), IDS_ERRMSG_LATENCY, messageString, sizeof(messageString) / sizeof(messageString[0]));
         _tcscpy_s(m_errorMessage, ERROR_MESSAGE_LENGTH, messageString);
         return false;
     }
@@ -2084,7 +2097,9 @@ unsigned int __stdcall CUSBAsio::WorkerThread(void * param)
             }
             if (self->m_outputReadyBlock)
             {
-                if (WaitForSingleObject(&self->m_outputReadyBlockEvent, NOTIFICATION_TIMEOUT) == WAIT_TIMEOUT)
+                // Give the host up to one more period to finish its last block. A host that has stopped calling outputReady must not stop the audio.
+                const HANDLE handlesForReady[] = {self->m_stopEvent, self->m_outputReadyBlockEvent};
+                if (WaitForMultipleObjects(ARRAYSIZE(handlesForReady), handlesForReady, FALSE, self->GetBlockPeriodMs()) == WAIT_OBJECT_0)
                 {
                     done = true;
                     break;

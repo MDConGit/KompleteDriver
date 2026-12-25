@@ -49,6 +49,9 @@ EXTERN_C_END
 #pragma alloc_text(PAGE, USBAudioAcxDriverEvtDriverUnload)
 #endif
 
+// Keeps the pageable code in memory. The audio threads run it, and reading it back from disk would be heard.
+static PVOID g_Ka6LockedCode = nullptr;
+
 INIT_CODE_SEG
 NTSTATUS
 DriverEntry(
@@ -142,6 +145,9 @@ Return Value:
     status = AcxDriverInitialize(driver, &acxConfig);
     RETURN_NTSTATUS_IF_FAILED(status);
 
+    // Locks the whole PAGE section, not only this function.
+    g_Ka6LockedCode = MmLockPagableCodeSection(reinterpret_cast<PVOID>(USBAudioAcxDriverEvtDriverUnload));
+
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit");
 
     return status;
@@ -168,6 +174,12 @@ VOID USBAudioAcxDriverEvtDriverUnload(
     // TraceEvents must not be called after WPP_CLEANUP.
     //
     WPP_CLEANUP(WdfDriverWdmGetDriverObject(driver));
+
+    if (g_Ka6LockedCode != nullptr)
+    {
+        MmUnlockPagableImageSection(g_Ka6LockedCode);
+        g_Ka6LockedCode = nullptr;
+    }
 
     if (g_RegistryPath.Buffer != nullptr)
     {

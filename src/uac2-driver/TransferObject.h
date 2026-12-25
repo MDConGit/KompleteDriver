@@ -164,6 +164,36 @@ class TransferObject
     NONPAGED_CODE_SEG
     void RecordIsoPacketLength();
 
+    // Distance from the start of an input packet to its second mark. 0: too small to mark.
+    __drv_maxIRQL(DISPATCH_LEVEL)
+    NONPAGED_CODE_SEG
+    ULONG Ka6GetMarkOffset() const;
+
+    __drv_maxIRQL(DISPATCH_LEVEL)
+    static bool Ka6StartsWithMark(_In_ const UCHAR * packet, _In_ ULONG length)
+    {
+        return (length >= sizeof(ULONG)) && (*reinterpret_cast<const volatile ULONG *>(packet) == c_Ka6Mark);
+    }
+
+    // Prepares a queued input transfer for Ka6CountArrivedPackets. Its old audio must have been read, and it must not be running yet.
+    __drv_maxIRQL(DISPATCH_LEVEL)
+    NONPAGED_CODE_SEG
+    void Ka6MarkBuffer();
+
+    // KA6 test aid: whole packets already received by an input transfer that is still running. MAXULONG: nothing to look at.
+    __drv_maxIRQL(DISPATCH_LEVEL)
+    NONPAGED_CODE_SEG
+    ULONG Ka6CountArrivedPackets();
+
+    // Makes the packets that have certainly arrived readable like those of a finished transfer, and returns their number.
+    __drv_maxIRQL(DISPATCH_LEVEL)
+    NONPAGED_CODE_SEG
+    ULONG Ka6TakeEarlyPackets(_In_ bool takeLast);
+
+    __drv_maxIRQL(DISPATCH_LEVEL)
+    NONPAGED_CODE_SEG
+    ULONG Ka6GetCheck(_In_ ULONG packet, _In_ ULONG length) const;
+
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
     ULONG GetFeedbackSum(
@@ -311,6 +341,12 @@ class TransferObject
     LONG                     m_requestState{toLONG(RequestState::Idle)};
     PMDL                     m_dataBufferMdl{nullptr};
     PUCHAR                   m_dataBuffer{nullptr};
+    static constexpr ULONG   c_Ka6Mark{0x5aa5a5a5}; // not a value the KA6 sends: its lowest 8 bits are always 0
+    bool                     m_ka6Marked{false};
+    ULONG                    m_ka6Check[UAC_MAX_FRAMES_PER_MS]{0}; // checksums of the early packets, compared when the transfer finishes
+    bool                     m_ka6HasCheck[UAC_MAX_FRAMES_PER_MS]{false};
+    ULONG                    m_ka6EarlyCount{0}; // packets handed out before the transfer finished
+    ULONG                    m_ka6EarlyLength[UAC_MAX_FRAMES_PER_MS]{0};
     ULONG                    m_numIsoPackets{0}; // Number of IsoPackets in the URB
     ULONG                    m_isoPacketSize{0}; // Interval per Offset of IsoPacket within the URB, for input
     ULONG                    m_maxXferSize{0};   // Buffer size used for transfer in the URB

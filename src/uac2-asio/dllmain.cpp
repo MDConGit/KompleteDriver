@@ -25,11 +25,7 @@ Environment:
 
 // dllmain.cpp : Defines the entry point for the DLL application.
 #include <windows.h>
-#include <strmif.h>
-#include "wxdebug.h"
-#define AM_NOVTABLE __declspec(novtable)
-#include <combase.h>
-#undef AM_NOVTABLE
+#include "ComServer.h"
 
 extern CFactoryTemplate g_Templates[];
 extern int              g_NumOfTemplates;
@@ -135,7 +131,6 @@ STDMETHODIMP CClassFactory::CreateInstance(
     HRESULT result = NOERROR;
 
     CheckPointer(object, E_POINTER);
-    ValidateReadWritePtr(object, sizeof(void *));
 
     if (unknown != nullptr)
     {

@@ -146,7 +146,8 @@ ContiguousMemory::Allocate(
 
         for (ULONG index = 0; index < c_maxIrpNumber; ++index)
         {
-            m_contiguousMemory[direction][index] = (PUCHAR)MmAllocateContiguousMemorySpecifyCache(m_contiguousMemorySize[direction], lowestAcceptableAddress, highestAcceptableAddress, boundaryAddressMultiple, MmNonCached);
+            // Cached: DMA is coherent on x64, and the audio thread reads and writes every sample here.
+            m_contiguousMemory[direction][index] = (PUCHAR)MmAllocateContiguousMemorySpecifyCache(m_contiguousMemorySize[direction], lowestAcceptableAddress, highestAcceptableAddress, boundaryAddressMultiple, MmCached);
             if (m_contiguousMemory[direction][index] == nullptr)
             {
                 return STATUS_INSUFFICIENT_RESOURCES;

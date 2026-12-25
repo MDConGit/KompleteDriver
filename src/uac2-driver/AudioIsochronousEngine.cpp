@@ -39,6 +39,7 @@ Environment:
 #include "StreamEngine.h"
 #include "CircuitHelper.h"
 #include "ErrorStatistics.h"
+#include "Ka6.h"
 
 #ifndef __INTELLISENSE__
 #include "AudioIsochronousEngine.tmh"
@@ -247,7 +248,8 @@ AudioIsochronousEngine::Initialize()
         return status;
     }
 
-    m_contiguousMemory = ContiguousMemory::Create(m_audioStreamPropertySet.InternalParameters.MaxIrpNumber);
+    // The KA6 queue length changes with its settings, so allocate for the longest.
+    m_contiguousMemory = ContiguousMemory::Create(Ka6IsDevice(m_deviceContext) ? UAC_MAX_IRP_NUMBER : m_audioStreamPropertySet.InternalParameters.MaxIrpNumber);
     RETURN_NTSTATUS_IF_TRUE(m_contiguousMemory == nullptr, STATUS_INSUFFICIENT_RESOURCES);
 
     m_rtPacketObject = RtPacketObject::Create(m_deviceContext, this);
@@ -265,6 +267,7 @@ AudioIsochronousEngine::Initialize()
         }
     }
 
+    m_audioStreamPropertySet.AudioProperty.ClockSources = Ka6IsDevice(m_deviceContext) ? KA6_CLOCK_SOURCES : 1;
     m_audioStreamPropertySet.AudioProperty.IsEnableASIO = m_deviceContext->UsbAudioConfiguration->IsEnableASIO() ? TRUE : FALSE;
 
     ULONG desiredSampleRate = UAC_DEFAULT_SAMPLE_RATE;
@@ -610,6 +613,40 @@ AudioIsochronousEngine::CalculateUsbLatency(
     else
     {
         usbLatency->OutputLatency = (outHardwareMs + outHubMs) * sampleRate / 1000;
+    }
+
+    if (Ka6IsDevice(m_deviceContext) && (m_deviceContext->Ka6SendInUse.LeadEighths != 0))
+    {
+        const ULONG lead = m_deviceContext->Ka6SendInUse.LeadEighths;
+
+        usbLatency->OutputOffsetFrame = lead * m_deviceContext->FramesPerMs / 8;
+        usbLatency->OutputOffsetMs = usbLatency->OutputOffsetFrame / m_deviceContext->FramesPerMs;
+        usbLatency->OutputMinOffsetFrame = 1;
+        usbLatency->OutputDriverBuffer = static_cast<ULONG>(static_cast<ULONGLONG>(sampleRate) * lead / 8000);
+        usbLatency->OutputLatency = usbLatency->OutputDriverBuffer;
+        if (m_deviceContext->Ka6SendInUse.EarlyInput != 0)
+        {
+            usbLatency->InputDriverBuffer = sampleRate * Ka6EarlyGap(m_deviceContext->Ka6SendInUse.EarlyInput) / 8000;
+            usbLatency->InputLatency = usbLatency->InputDriverBuffer;
+        }
+    }
+    else if (Ka6IsDevice(m_deviceContext) && (m_deviceContext->Ka6SendInUse.Tuning.TransferMs != 0))
+    {
+        const KA6_SEND_TUNING & send = m_deviceContext->Ka6SendInUse.Tuning;
+
+        // Mixing no longer writes into queued transfers, so it needs no lead over the bus beyond the packet in progress.
+        usbLatency->OutputOffsetMs = 1;
+        usbLatency->OutputOffsetFrame = m_deviceContext->FramesPerMs;
+        usbLatency->OutputMinOffsetFrame = 1;
+        usbLatency->OutputDriverBuffer = static_cast<ULONG>(static_cast<ULONGLONG>(sampleRate) * (send.TransferMs * send.Transfers * 1000 + send.ReserveUs) / 1000000);
+        usbLatency->OutputLatency = usbLatency->OutputDriverBuffer;
+    }
+
+    if (Ka6IsDevice(m_deviceContext))
+    {
+        const ULONG converterDelay = Ka6GetConverterDelay(sampleRate, m_deviceContext->Ka6SendInUse.LeadEighths != 0);
+        usbLatency->InputLatency += converterDelay;
+        usbLatency->OutputLatency += converterDelay;
     }
 
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "Total Latency : In %usamples, Out %usamples", usbLatency->InputLatency, usbLatency->OutputLatency);
@@ -1109,6 +1146,7 @@ NTSTATUS AudioIsochronousEngine::StartIsoStream()
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - SuggestedBufferPeriod            = %u", m_audioStreamPropertySet.InternalParameters.SuggestedBufferPeriod);
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - SampleRate                       = %u", m_audioStreamPropertySet.AudioProperty.SampleRate);
 
+    Ka6ResetSendBuffer(m_deviceContext);
     m_streamObject->SetStartIsoFrame(GetCurrentFrame(m_deviceContext), m_audioStreamPropertySet.InternalParameters.OutputFrameDelay);
     m_streamObject->SetIsoFrameDelay(m_audioStreamPropertySet.InternalParameters.FirstPacketLatency);
     m_streamObject->ResetIsoRequestCompletionTime();
@@ -1429,10 +1467,11 @@ NTSTATUS AudioIsochronousEngine::ProcessTransferIn(
 
     if (NT_SUCCESS(status))
     {
+        // The mixing thread reads the lengths as soon as the packets count as completed.
+        transferObject->RecordIsoPacketLength();
+
         // Update the number of completed packets recorded in the streamObject
         streamObject->UpdateCompletedPacket(TRUE, transferObject->GetIndex(), transferObject->GetNumberOfPacketsInThisIrp());
-
-        transferObject->RecordIsoPacketLength();
     }
 
     bool isLockDelay = transferObject->DecrementLockDelayCount();
@@ -3464,7 +3503,12 @@ AudioIsochronousEngine::StreamSetDataFormat(
 
         IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
 
-        if (!isMatched && (m_asioOwner != nullptr))
+        const ULONG requestedRate = AcxDataFormatGetSampleRate(dataFormat);
+        const bool  isStaleRate = (m_ka6PreviousRate != 0) && (requestedRate == m_ka6PreviousRate) &&
+                                 (requestedRate != m_audioStreamPropertySet.AudioProperty.SampleRate) &&
+                                 ((KeQueryInterruptTime() - m_ka6RateChangedAt) < KA6_STALE_RATE_TIME);
+
+        if (!isMatched && ((m_asioOwner != nullptr) || isStaleRate))
         {
             status = STATUS_NOT_SUPPORTED;
         }
@@ -3993,7 +4037,8 @@ NTSTATUS AudioIsochronousEngine::GetClockInfo(
 
     PAGED_CODE();
 
-    ULONG numClockSources = 1;
+    const bool isKa6 = Ka6IsDevice(m_deviceContext);
+    ULONG      numClockSources = isKa6 ? KA6_CLOCK_SOURCES : 1;
     minValueSize = static_cast<ULONG>(offsetof(UAC_GET_CLOCK_INFO_CONTEXT, ClockSource) + (sizeof(UAC_CLOCK_INFO) * numClockSources));
 
     if (contextSize == 0)
@@ -4013,9 +4058,9 @@ NTSTATUS AudioIsochronousEngine::GetClockInfo(
             clockInfo->ClockSource[i].Index = i;
             clockInfo->ClockSource[i].AssociatedChannel = 0; // not used
             clockInfo->ClockSource[i].AssociatedGroup = 0;   // not used
-            clockInfo->ClockSource[i].IsCurrentSource = 1;
+            clockInfo->ClockSource[i].IsCurrentSource = !isKa6 || (i == m_deviceContext->Ka6ClockSource);
             clockInfo->ClockSource[i].IsLocked = 0;          // not used
-            NTSTATUS copyStatus = RtlStringCchCopyW(clockInfo->ClockSource[i].Name, UAC_MAX_CLOCK_SOURCE_NAME_LENGTH, L"Internal");
+            NTSTATUS copyStatus = RtlStringCchCopyW(clockInfo->ClockSource[i].Name, UAC_MAX_CLOCK_SOURCE_NAME_LENGTH, (i == KA6_CLOCK_INTERNAL) ? L"Internal" : L"S/PDIF");
             if (!NT_SUCCESS(copyStatus))
             {
                 TraceEvents(TRACE_LEVEL_WARNING, TRACE_DEVICE, "%!FUNC! clock source name [%u] truncated %!STATUS!", i, copyStatus);
@@ -4029,16 +4074,192 @@ NTSTATUS AudioIsochronousEngine::GetClockInfo(
 PAGED_CODE_SEG
 _Use_decl_annotations_
 NTSTATUS AudioIsochronousEngine::SetClockSource(
-    PUAC_SET_CLOCK_SOURCE_CONTEXT /* clockSource */,
-    ULONG /* contextSize */,
-    ULONG & minValueSize
+    PUAC_SET_CLOCK_SOURCE_CONTEXT clockSource,
+    ULONG                         contextSize,
+    ULONG &                       minValueSize
 )
 {
     PAGED_CODE();
 
     minValueSize = 0;
 
-    return STATUS_SUCCESS;
+    if (!Ka6IsDevice(m_deviceContext))
+    {
+        return STATUS_SUCCESS;
+    }
+    RETURN_NTSTATUS_IF_TRUE((clockSource == nullptr) || (contextSize < sizeof(*clockSource)), STATUS_INVALID_PARAMETER);
+
+    const ULONG index = clockSource->Index;
+    RETURN_NTSTATUS_IF_TRUE(index >= KA6_CLOCK_SOURCES, STATUS_INVALID_PARAMETER);
+
+    bool fellBack = false;
+    WdfWaitLockAcquire(m_deviceContext->Ka6ControlLock, nullptr);
+    auto     releaseControlLock = wil::scope_exit([&]() { WdfWaitLockRelease(m_deviceContext->Ka6ControlLock); });
+    RETURN_NTSTATUS_IF_TRUE(!m_deviceContext->Ka6HardwareReady, STATUS_DEVICE_NOT_READY);
+
+    // Ask the device what is selected: after a failed change it can differ from what we remember.
+    ULONG    selected = KA6_CLOCK_INTERNAL;
+    NTSTATUS status = Ka6GetSelectedClock(m_deviceContext, selected);
+    if (NT_SUCCESS(status) && ((index != selected) || (index != m_deviceContext->Ka6ClockSource)))
+    {
+        status = Ka6SelectClock(m_deviceContext, index);
+        if (NT_SUCCESS(status))
+        {
+            status = Ka6FollowClock(KA6_CLOCK_LOCK_WAIT_MS, false, fellBack);
+        }
+        if (!NT_SUCCESS(status) && NT_SUCCESS(Ka6SelectClock(m_deviceContext, KA6_CLOCK_INTERNAL)))
+        {
+            bool unused = false;
+            (void)Ka6FollowClock(0, false, unused);
+        }
+    }
+
+    // Tell the caller when there was no usable signal, rather than quietly staying on the internal clock.
+    return (NT_SUCCESS(status) && fellBack) ? STATUS_DEVICE_NOT_READY : status;
+}
+
+PAGED_CODE_SEG
+_Use_decl_annotations_
+NTSTATUS AudioIsochronousEngine::Ka6FollowClock(
+    ULONG  lockWaitMs,
+    bool   isPowerUp,
+    bool & fellBack
+)
+{
+    ULONG source = KA6_CLOCK_INTERNAL;
+    ULONG sampleRate = 0;
+
+    PAGED_CODE();
+
+    // The caller holds Ka6ControlLock.
+    fellBack = false;
+    RETURN_NTSTATUS_IF_FAILED(Ka6GetSelectedClock(m_deviceContext, source));
+    if (isPowerUp && (source != m_deviceContext->Ka6ClockSource))
+    {
+        RETURN_NTSTATUS_IF_FAILED(Ka6SelectClock(m_deviceContext, m_deviceContext->Ka6ClockSource));
+        source = m_deviceContext->Ka6ClockSource;
+    }
+
+    bool usable = (source == KA6_CLOCK_INTERNAL) || Ka6WaitForExternalClock(m_deviceContext, lockWaitMs);
+    if (usable)
+    {
+        RETURN_NTSTATUS_IF_FAILED(m_usbAudioStreamInterfaceGroup->UpdateTargetClockSource());
+        RETURN_NTSTATUS_IF_FAILED(m_usbAudioStreamInterfaceGroup->GetCurrentSampleFrequency(sampleRate));
+        usable = (source == KA6_CLOCK_INTERNAL) || Ka6IsSupportedRate(sampleRate);
+    }
+    if (!usable)
+    {
+        RETURN_NTSTATUS_IF_FAILED(Ka6SelectClock(m_deviceContext, KA6_CLOCK_INTERNAL));
+        RETURN_NTSTATUS_IF_FAILED(m_usbAudioStreamInterfaceGroup->UpdateTargetClockSource());
+        RETURN_NTSTATUS_IF_FAILED(m_usbAudioStreamInterfaceGroup->GetCurrentSampleFrequency(sampleRate));
+        source = KA6_CLOCK_INTERNAL;
+        fellBack = true;
+        ++m_deviceContext->Ka6ClockFallbacks;
+    }
+
+    const bool sourceChanged = (source != m_deviceContext->Ka6ClockSource);
+    m_deviceContext->Ka6ClockSource = source;
+
+    if (sourceChanged || fellBack)
+    {
+        AcquireAsioWaitLock();
+        if (m_asioBufferObject != nullptr)
+        {
+            m_asioBufferObject->UpdateCurrentClockSource(source);
+            m_asioBufferObject->SetRecDeviceStatus(DeviceStatuses::ClockSourceChanged);
+        }
+        ReleaseAsioWaitLock();
+    }
+
+    NTSTATUS    status = STATUS_SUCCESS;
+    const ULONG wantedRate = m_audioStreamPropertySet.AudioProperty.SampleRate;
+    if (isPowerUp && (source == KA6_CLOCK_INTERNAL) && (sampleRate != wantedRate) && Ka6IsSupportedRate(wantedRate))
+    {
+        // The device came back with its own rate. Give it the one that was in use.
+        ULONG formatType = NS_USBAudio0200::FORMAT_TYPE_I;
+        ULONG format = NS_USBAudio0200::PCM;
+
+        AcquireStreamWaitLock();
+        USBAudioDataFormat::ConvertFormatToSampleFormat(m_audioStreamPropertySet.AudioProperty.CurrentSampleFormat, formatType, format);
+        status = ActivateAudioInterfaceWithStreamStopped(wantedRate, formatType, format, m_audioStreamPropertySet.InputProperty.BytesPerSample, m_audioStreamPropertySet.InputProperty.ValidBitsPerSample, m_audioStreamPropertySet.OutputProperty.BytesPerSample, m_audioStreamPropertySet.OutputProperty.ValidBitsPerSample);
+        ReleaseStreamWaitLock();
+    }
+    else if (Ka6IsSupportedRate(sampleRate) && ((sampleRate != wantedRate) || !NT_SUCCESS(m_lastActivationStatus)))
+    {
+        status = ChangeSampleRate(sampleRate);
+    }
+    if (NT_SUCCESS(status))
+    {
+        AcquireStreamWaitLock();
+        Ka6RestartIfStopped();
+        ReleaseStreamWaitLock();
+    }
+    return status;
+}
+
+PAGED_CODE_SEG
+_Use_decl_annotations_
+void AudioIsochronousEngine::Ka6RestartIfStopped()
+{
+    PAGED_CODE();
+
+    // The caller holds the stream wait lock. Clients that are counted as running don't start the stream again themselves.
+    for (ULONG attempt = 0; (attempt < 2) && (m_startCounterIsoStream == 0) && ((m_startCounterAsio != 0) || (m_startCounterWdmAudio != 0)); ++attempt)
+    {
+        StartIsoStream();
+    }
+}
+
+PAGED_CODE_SEG
+_Use_decl_annotations_
+void AudioIsochronousEngine::Ka6ApplySendSettings(
+    bool isAsio
+)
+{
+    KA6_SEND_SETTINGS settings{};
+
+    PAGED_CODE();
+
+    const KA6_SEND_SETTINGS inUse = m_deviceContext->Ka6SendInUse;
+    const ULONG             bufferPeriod = m_audioStreamPropertySet.InternalParameters.SuggestedBufferPeriod;
+
+    if (!Ka6GetSendSettings(m_deviceContext, bufferPeriod, isAsio, &settings) ||
+        (RtlCompareMemory(&settings, &inUse, sizeof(settings)) == sizeof(settings)))
+    {
+        Ka6RestartIfStopped();
+        return;
+    }
+
+    if (m_startCounterIsoStream != 0)
+    {
+        StopIsoStream();
+    }
+    UpdateFramesPerIrp(bufferPeriod, isAsio);
+    CalculateUsbLatency(&m_usbLatency);
+    m_audioStreamPropertySet.AudioProperty.InputLatencyOffset = m_usbLatency.InputLatency;
+    m_audioStreamPropertySet.AudioProperty.OutputLatencyOffset = m_usbLatency.OutputLatency;
+    if (isAsio)
+    {
+        AcquireAsioWaitLock();
+        if ((m_asioBufferObject != nullptr) && m_asioBufferObject->IsRecHeaderRegistered())
+        {
+            // The new stream counts ASIO blocks from zero while the app is mid-buffer. Without a reset the two stay out of step.
+            m_asioBufferObject->SetRecDeviceStatus(DeviceStatuses::ResetRequired);
+        }
+        ReleaseAsioWaitLock();
+    }
+    Ka6RestartIfStopped();
+}
+
+PAGED_CODE_SEG
+_Use_decl_annotations_
+void AudioIsochronousEngine::Ka6RefreshSendSettings()
+{
+    PAGED_CODE();
+
+    AcquireStreamWaitLock();
+    Ka6ApplySendSettings(m_asioOwner != nullptr);
+    ReleaseStreamWaitLock();
 }
 
 PAGED_CODE_SEG
@@ -4096,14 +4317,24 @@ NTSTATUS AudioIsochronousEngine::ChangeSampleRate(
     PAGED_CODE();
 
     AcquireStreamWaitLock();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_MULTICLIENT, " - start counter asio %ld, start counter acx audio %ld, start counter iso stream %ld", m_startCounterAsio, m_startCounterWdmAudio, m_startCounterIsoStream);
-    if (m_streamObject != nullptr)
+
+    // Refuse before anything is stopped: an external clock decides the rate.
+    if (Ka6IsDevice(m_deviceContext) && !m_usbAudioStreamInterfaceGroup->CanSetSampleFrequency())
     {
-        if ((m_startCounterAsio != 0) || (m_startCounterWdmAudio != 0))
+        ULONG clockRate = 0;
+        status = m_usbAudioStreamInterfaceGroup->GetCurrentSampleFrequency(clockRate);
+        if (NT_SUCCESS(status) && (clockRate != desiredSampleRate))
         {
-            StopIsoStream();
+            status = STATUS_NOT_SUPPORTED;
+        }
+        if (!NT_SUCCESS(status))
+        {
+            ReleaseStreamWaitLock();
+            return status;
         }
     }
+
+    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_MULTICLIENT, " - start counter asio %ld, start counter acx audio %ld, start counter iso stream %ld", m_startCounterAsio, m_startCounterWdmAudio, m_startCounterIsoStream);
     ACXDATAFORMAT inputDataFormatBeforeChange = nullptr;
     ACXDATAFORMAT outputDataFormatBeforeChange = nullptr;
     ACXDATAFORMAT inputDataFormatAfterChange = nullptr;
@@ -4144,17 +4375,20 @@ NTSTATUS AudioIsochronousEngine::ChangeSampleRate(
 
         USBAudioDataFormat::ConvertFormatToSampleFormat(m_audioStreamPropertySet.AudioProperty.CurrentSampleFormat, desiredFormatType, desiredFormat);
 
-        status = ActivateAudioInterface(desiredSampleRate, desiredFormatType, desiredFormat, m_audioStreamPropertySet.InputProperty.BytesPerSample, m_audioStreamPropertySet.InputProperty.ValidBitsPerSample, m_audioStreamPropertySet.OutputProperty.BytesPerSample, m_audioStreamPropertySet.OutputProperty.ValidBitsPerSample);
+        const ULONG rateBeforeChange = m_audioStreamPropertySet.AudioProperty.SampleRate;
+
+        // Goes back to the previous format and restarts the stream if this fails.
+        status = ActivateAudioInterfaceWithStreamStopped(desiredSampleRate, desiredFormatType, desiredFormat, m_audioStreamPropertySet.InputProperty.BytesPerSample, m_audioStreamPropertySet.InputProperty.ValidBitsPerSample, m_audioStreamPropertySet.OutputProperty.BytesPerSample, m_audioStreamPropertySet.OutputProperty.ValidBitsPerSample);
         if (NT_SUCCESS(status))
         {
+            if (Ka6IsDevice(m_deviceContext) && (rateBeforeChange != desiredSampleRate))
+            {
+                m_ka6PreviousRate = rateBeforeChange;
+                m_ka6RateChangedAt = KeQueryInterruptTime();
+            }
             if ((m_asioOwner != nullptr) && (m_asioBufferObject != nullptr))
             {
                 m_asioBufferObject->SetRecDeviceStatus(DeviceStatuses::SampleRateChanged);
-            }
-
-            if ((m_startCounterAsio != 0) || (m_startCounterWdmAudio != 0))
-            {
-                StartIsoStream();
             }
         }
         TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_MULTICLIENT, " - start counter asio %ld, start counter acx audio %ld, start counter iso stream %ld", m_startCounterAsio, m_startCounterWdmAudio, m_startCounterIsoStream);
@@ -4276,6 +4510,8 @@ NTSTATUS AudioIsochronousEngine::GetAsioOwnership(
             status = m_usbAudioStreamInterfaceGroup->GetMaxSupportedValidBitsPerSample(false, desiredFormatType, desiredFormat, outputBytesPerSample, outputValidBitsPerSample);
             IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
         }
+        Ka6ApplySendSettings(true);
+
         //
         // When using ASIO, the maximum bit depth is used independently for input and output.
         //
@@ -4315,6 +4551,7 @@ NTSTATUS AudioIsochronousEngine::GetAsioOwnership(
         }
     }
 Exit_BeforeWaitLockRelease:
+    Ka6ApplySendSettings(m_asioOwner != nullptr);
     ReleaseStreamWaitLock();
     return status;
 }
@@ -4556,6 +4793,7 @@ NTSTATUS AudioIsochronousEngine::ReleaseAsioOwnership(
         // Otherwise the user buffers stay locked after the process exits.
         //
         ReleaseAsioResources();
+        Ka6ApplySendSettings(false);
 
         //
         // Ownership is released before restoring the audio interface state. Subsequent restoration failures do not transfer ownership back to the previous file object.
@@ -4692,13 +4930,17 @@ NTSTATUS AudioIsochronousEngine::SetBufferPeriod(
             StopIsoStream();
         }
 
-        status = UpdateFramesPerIrp(bufferPeriod);
+        status = UpdateFramesPerIrp(bufferPeriod, m_asioOwner != nullptr);
         IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
 
         status = UpdateBufferOperationOffset(bufferPeriod);
         IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
 
         m_audioStreamPropertySet.InternalParameters.SuggestedBufferPeriod = bufferPeriod;
+        if (Ka6IsDevice(m_deviceContext))
+        {
+            SaveInternalParametersToDeviceRegistry(); // keep it over a restart
+        }
 
         CalculateUsbLatency(&m_usbLatency);
 
@@ -4883,6 +5125,7 @@ NTSTATUS AudioIsochronousEngine::FileCleanup(
 
         TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "clear asio owner");
         m_asioOwner = nullptr;
+        Ka6ApplySendSettings(false);
     }
     ReleaseStreamWaitLock();
 
@@ -5176,7 +5419,8 @@ bool AudioIsochronousEngine::IsValidInternalParameters(
 PAGED_CODE_SEG
 _Use_decl_annotations_
 NTSTATUS AudioIsochronousEngine::UpdateFramesPerIrp(
-    ULONG bufferPeriod
+    ULONG bufferPeriod,
+    bool  isAsio
 )
 {
     NTSTATUS status = STATUS_INVALID_PARAMETER;
@@ -5197,6 +5441,17 @@ NTSTATUS AudioIsochronousEngine::UpdateFramesPerIrp(
             status = STATUS_SUCCESS;
             break;
         }
+    }
+
+    KA6_SEND_SETTINGS ka6Settings{};
+    if (NT_SUCCESS(status) && Ka6GetSendSettings(m_deviceContext, bufferPeriod, isAsio, &ka6Settings))
+    {
+        // Every caller has stopped the stream, so nothing is between the two ways of sending.
+        m_deviceContext->Ka6SendInUse = ka6Settings;
+        m_deviceContext->Ka6FillBeforeSend = (ka6Settings.LeadEighths == 0);
+        m_audioStreamPropertySet.InternalParameters.ClassicFramesPerIrp = ka6Settings.Tuning.TransferMs;
+        m_audioStreamPropertySet.InternalParameters.ClassicFramesPerIrp2 = ka6Settings.Tuning.TransferMs;
+        m_audioStreamPropertySet.InternalParameters.MaxIrpNumber = ka6Settings.Tuning.Transfers;
     }
 
     if (m_deviceContext->IsDeviceHighSpeed || m_deviceContext->IsDeviceSuperSpeed)
@@ -5351,7 +5606,7 @@ NTSTATUS AudioIsochronousEngine::LoadInternalParametersFromDeviceRegistry()
         RETURN_NTSTATUS_IF_FAILED(SaveInternalParametersToDeviceRegistry());
     }
 
-    RETURN_NTSTATUS_IF_FAILED(UpdateFramesPerIrp(m_audioStreamPropertySet.InternalParameters.SuggestedBufferPeriod));
+    RETURN_NTSTATUS_IF_FAILED(UpdateFramesPerIrp(m_audioStreamPropertySet.InternalParameters.SuggestedBufferPeriod, false));
 
     RETURN_NTSTATUS_IF_FAILED(UpdateBufferOperationOffset(m_audioStreamPropertySet.InternalParameters.SuggestedBufferPeriod));
 

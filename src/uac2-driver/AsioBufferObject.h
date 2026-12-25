@@ -150,6 +150,10 @@ class AsioBufferObject
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
+    void UpdateCurrentClockSource(_In_ ULONG clockSource);
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
     PKEVENT GetOutputReadyEvent() const noexcept;
 
     static __drv_maxIRQL(PASSIVE_LEVEL)

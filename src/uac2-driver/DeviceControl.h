@@ -78,6 +78,15 @@ NTSTATUS ControlRequestGetClockSelector(
 
 __drv_maxIRQL(PASSIVE_LEVEL)
 PAGED_CODE_SEG
+NTSTATUS ControlRequestGetClockValid(
+    _In_ PDEVICE_CONTEXT deviceContext,
+    _In_ UCHAR           interfaceNumber,
+    _In_ UCHAR           clockSourceID,
+    _Out_ bool &         isValid
+);
+
+__drv_maxIRQL(PASSIVE_LEVEL)
+PAGED_CODE_SEG
 NTSTATUS ControlRequestSetClockSelector(
     _In_ PDEVICE_CONTEXT deviceContext,
     _In_ UCHAR           interfaceNumber,

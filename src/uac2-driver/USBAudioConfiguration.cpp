@@ -29,6 +29,7 @@ Environment:
 #include "DeviceControl.h"
 #include "ErrorStatistics.h"
 #include "USBAudioConfiguration.h"
+#include "Ka6.h"
 
 #ifndef __INTELLISENSE__
 #include "USBAudioConfiguration.tmh"
@@ -7150,6 +7151,21 @@ USBAudioStreamInterfaceGroup::GetCurrentSampleFrequency(
 
 _Use_decl_annotations_
 PAGED_CODE_SEG
+NTSTATUS USBAudioStreamInterfaceGroup::UpdateTargetClockSource()
+{
+    UCHAR clockSourceID = m_clockSourceID;
+
+    PAGED_CODE();
+
+    RETURN_NTSTATUS_IF_TRUE(m_usbAudioControlInterface == nullptr, STATUS_INVALID_DEVICE_STATE);
+    RETURN_NTSTATUS_IF_FAILED(m_usbAudioControlInterface->GetCurrentClockSourceID(m_deviceContext, clockSourceID));
+    m_targetClockSourceID = clockSourceID;
+
+    return STATUS_SUCCESS;
+}
+
+_Use_decl_annotations_
+PAGED_CODE_SEG
 bool USBAudioStreamInterfaceGroup::CanSetSampleFrequency()
 {
     PAGED_CODE();
@@ -7365,6 +7381,12 @@ Return Value:
     // Set the desiredSampleRate for the device.
     RETURN_NTSTATUS_IF_FAILED(GetCurrentSampleFrequency(sampleRate));
     const ULONG previousSampleRate = sampleRate;
+
+    // An external clock sets the rate. Going on with a different one would play at the wrong speed.
+    if (Ka6IsSupportedDevice(m_deviceContext) && (sampleRate != desiredSampleRate) && !CanSetSampleFrequency())
+    {
+        RETURN_NTSTATUS_IF_FAILED(STATUS_NOT_SUPPORTED);
+    }
 
     if (((sampleRate != desiredSampleRate) || (forceSetSampleRate)) && CanSetSampleFrequency())
     {
@@ -10316,7 +10338,8 @@ bool USBAudioConfiguration::IsEnableInterruptMessage()
 {
     PAGED_CODE();
 
-    return IsEnableFeatureUnit(true) || IsEnableFeatureUnit(false) || IsEnableConnectorControl(true) || IsEnableConnectorControl(false);
+    // The KA6 reports clock changes this way.
+    return Ka6IsSupportedDevice(m_deviceContext) || IsEnableFeatureUnit(true) || IsEnableFeatureUnit(false) || IsEnableConnectorControl(true) || IsEnableConnectorControl(false);
 }
 
 _Use_decl_annotations_

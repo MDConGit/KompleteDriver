@@ -79,6 +79,11 @@ class ErrorStatistics
     PAGED_CODE_SEG
     void Report();
 
+    ULONG GetErrorCount(_In_ ErrorStatus errorStatus) const
+    {
+        return m_driverError[static_cast<int>(errorStatus)];
+    }
+
     static __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     ErrorStatistics * Create();

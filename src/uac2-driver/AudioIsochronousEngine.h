@@ -589,6 +589,32 @@ class AudioIsochronousEngine
         _Out_ ULONG &                      minValueSize
     );
 
+    // Follows the clock the device is really using: goes back to the internal clock when S/PDIF is lost, and
+    // changes the sample rate when the clock has a different one. lockWaitMs is how long S/PDIF may take to lock.
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    NTSTATUS
+    Ka6FollowClock(
+        _In_ ULONG lockWaitMs,
+        _In_ bool isPowerUp, // put back the clock and rate that were in use, instead of following the device
+        _Out_ bool & fellBack
+    );
+
+    // Applies the send settings again after something they depend on has changed.
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    void Ka6RefreshSendSettings();
+
+    bool Ka6HasAsioOwner() const { return m_asioOwner != nullptr; }
+
+  private:
+    // Until Windows has handled the notice of a rate change it can still open a stream with the previous
+    // rate, which would switch the device back. Both are protected by the stream wait lock.
+    ULONG     m_ka6PreviousRate{0};
+    ULONGLONG m_ka6RateChangedAt{0}; // interrupt time, 100 ns units
+
+  public:
+
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     _Success_(NT_SUCCESS(return))
@@ -995,8 +1021,22 @@ class AudioIsochronousEngine
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
+    _Requires_lock_held_(m_streamWaitLock)
+    void Ka6ApplySendSettings(
+        _In_ bool isAsio
+    );
+
+    // Starts the stream if clients are counted as running but an earlier start failed.
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    _Requires_lock_held_(m_streamWaitLock)
+    void Ka6RestartIfStopped();
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
     NTSTATUS UpdateFramesPerIrp(
-        _In_ ULONG bufferPeriod
+        _In_ ULONG bufferPeriod,
+        _In_ bool  isAsio
     );
 
     __drv_maxIRQL(PASSIVE_LEVEL)

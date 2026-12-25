@@ -40,6 +40,8 @@ Environment:
 #include "ErrorStatistics.h"
 #include "CircuitHelper.h"
 #include "InterruptDataMessage.h"
+#include "Ka6.h"
+#include "Ka6MidiDevice.h"
 
 #ifndef __INTELLISENSE__
 #include "Device.tmh"
@@ -579,6 +581,15 @@ Return Value:
         deviceContext->LatencyOffsetList = &(g_LatencyOffsetList[0]);
     }
 
+    // EvtDeviceReleaseHardware deletes this, and the device can be started again without being added again.
+    if (deviceContext->ErrorStatistics == nullptr)
+    {
+        deviceContext->ErrorStatistics = ErrorStatistics::Create();
+        RETURN_NTSTATUS_IF_TRUE(deviceContext->ErrorStatistics == nullptr, STATUS_INSUFFICIENT_RESOURCES);
+    }
+
+    RETURN_NTSTATUS_IF_FAILED(Ka6PrepareHardware(deviceContext));
+
     //
     // UsbAudioConfiguration is recreated on every EvtDevicePrepareHardware call and destroyed in EvtDeviceReleaseHardware.
     //
@@ -667,8 +678,16 @@ Return Value:
         RETURN_NTSTATUS_IF_FAILED(USBAudioAcxDriverStartInterruptDataReception(deviceContext));
     }
 
+    // Audio still works without MIDI, so a failure here is not fatal.
+    if (Ka6IsDevice(deviceContext))
+    {
+        NTSTATUS midiStatus = Ka6MidiPrepareHardware(deviceContext);
+        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "Ka6MidiPrepareHardware %!STATUS!", midiStatus);
+    }
+
     if (NT_SUCCESS(status))
     {
+        Ka6SetHardwareReady(deviceContext, true);
         deviceContext->IsPrepareHardwareSucceeded = true;
     }
 
@@ -712,6 +731,11 @@ Return Value:
     NT_ASSERT(deviceContext != nullptr);
 
     USBAudioAcxDriverStopInterruptDataReception(deviceContext);
+    // The pipe goes away when the configuration is selected again, so it must be looked up again.
+    deviceContext->InterruptInterfaceAndPipe.Pipe = nullptr;
+    // Waits for a property request that is still running. Later ones are refused.
+    Ka6SetHardwareReady(deviceContext, false);
+    Ka6MidiReleaseHardware(deviceContext);
 
     if ((deviceContext->AudioIsochronousEnginesMemory != nullptr) && (deviceContext->AudioIsochronousEngines != nullptr))
     {
@@ -850,6 +874,18 @@ USBAudioAcxDriverEvtDeviceD0Entry(
         TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "WdfIoTargetStart %!STATUS!", status);
     }
 
+    if (Ka6IsDevice(deviceContext))
+    {
+        Ka6SendStartRequest(deviceContext);
+        Ka6MidiD0Entry(deviceContext);
+
+        // The device may have lost its clock settings while it was powered down.
+        if (previousState != WdfPowerDeviceD3Final)
+        {
+            Ka6RequestClockCheck(deviceContext, KA6_CLOCK_CHECK_POWER_UP);
+        }
+    }
+
     TraceEvents(TRACE_LEVEL_INFORMATION, FLAG_POWER, "%!FUNC! Exit");
 
     return STATUS_SUCCESS;
@@ -891,6 +927,7 @@ USBAudioAcxDriverEvtDeviceD0Exit(
         WdfIoTargetStop(WdfUsbTargetPipeGetIoTarget(deviceContext->InterruptInterfaceAndPipe.Pipe), WdfIoTargetCancelSentIo);
         TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "WdfIoTargetStop");
     }
+    Ka6MidiD0Exit(deviceContext);
 
     //
     // Update the power policy D3-cold info for Connected Standby.

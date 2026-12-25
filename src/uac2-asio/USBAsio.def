@@ -1,4 +1,4 @@
-LIBRARY			usbasio
+LIBRARY			Ka6Asio
 SECTIONS
 				.interprocess			READ WRITE SHARED
 EXPORTS	

@@ -926,6 +926,40 @@ NTSTATUS ControlRequestGetClockSelector(
 
 PAGED_CODE_SEG
 _Use_decl_annotations_
+NTSTATUS ControlRequestGetClockValid(
+    PDEVICE_CONTEXT deviceContext,
+    UCHAR           interfaceNumber,
+    UCHAR           clockSourceID,
+    bool &          isValid
+)
+{
+    UCHAR current = 0;
+
+    PAGED_CODE();
+
+    isValid = false;
+    RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
+    RETURN_NTSTATUS_IF_TRUE(!deviceContext->UsbAudioConfiguration->IsUSBAudio2(), STATUS_NOT_SUPPORTED);
+
+    NTSTATUS status = GetCurrentSetting(
+        deviceContext,
+        interfaceNumber,
+        clockSourceID,
+        NS_USBAudio0200::CS_CLOCK_VALID_CONTROL,
+        0,
+        current
+    );
+    if (NT_SUCCESS(status))
+    {
+        isValid = (current != 0);
+    }
+
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, "%!FUNC! %!STATUS!", status);
+    return status;
+}
+
+PAGED_CODE_SEG
+_Use_decl_annotations_
 NTSTATUS ControlRequestSetClockSelector(
     PDEVICE_CONTEXT deviceContext,
     UCHAR           interfaceNumber,

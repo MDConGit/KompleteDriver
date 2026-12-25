@@ -31,6 +31,7 @@ Environment:
 
 #include "public.h"
 #include "UAC_User.h"
+#include "Ka6_User.h"
 
 #define UAC_MAX_IRP_NUMBER                  8
 #define UAC_MAX_FRAMES_PER_MS               8    // USBAudioAcxDriver original
@@ -266,6 +267,14 @@ typedef struct _SELECTED_INTERFACE_AND_PIPE
 // The device context performs the same job as
 // a WDM device extension in the driver frameworks
 //
+// How audio reaches the bus. Compared byte by byte, so keep it free of padding.
+typedef struct KA6_SEND_SETTINGS_
+{
+    KA6_SEND_TUNING Tuning;
+    ULONG           LeadEighths; // eighths of a millisecond. 0: audio is copied just before its transfer is queued
+    ULONG           EarlyInput;  // see KA6_OPTIONS
+} KA6_SEND_SETTINGS, *PKA6_SEND_SETTINGS;
+
 typedef struct _DEVICE_CONTEXT
 {
     typedef struct INTERRUPT_MESSAGE_PROPERTY_
@@ -311,6 +320,55 @@ typedef struct _DEVICE_CONTEXT
     UCHAR                              DeviceProtocol;
     LONG                               IsIdleStopSucceeded;
     LARGE_INTEGER                      LastVendorRequestTime;
+    ULONG Ka6MonitorOutput12; // KA6 monitor routing, kept while direct monitoring is off
+    ULONG Ka6MonitorOutput34;
+    LONG  Ka6FeedbackPackets; // speed reports expected from the device, and how many never arrived
+    LONG  Ka6FeedbackMissing;
+    LONG  Ka6FeedbackBad;     // reports that can't be a sample rate, ignored
+    ULONG Ka6FeedbackBadLast;
+    ULONG Ka6FeedbackLast; // latest speed report, samples per microframe in 16.16 format
+    ULONG Ka6FeedbackMin;
+    ULONG Ka6FeedbackMax;
+    WDFMEMORY     Ka6CaptureMemory; // test aid: records channel 1 of what is sent to the device
+    volatile LONG Ka6CaptureActive;
+    ULONG         Ka6CaptureCount;
+    ULONG         Ka6CaptureRead;
+    // Ka6FillBeforeSend: finished audio waits here and is copied into a transfer before it is queued.
+    WDFSPINLOCK   Ka6FifoLock;
+    WDFMEMORY     Ka6FifoMemory; // KA6_FIFO_BYTES of ring, then KA6_MIX_BYTES of mixing space
+    PUCHAR        Ka6Fifo;       // set last, once everything above is ready
+    ULONG         Ka6FifoRead;
+    ULONG         Ka6FifoFill;
+    bool          Ka6FifoPrimed;
+    ULONG         Ka6FifoUnderrun;
+    ULONG         Ka6FifoOverrun;
+    ULONG         Ka6FifoMinUs;
+    ULONG         Ka6FifoLastDryMs;
+    ULONGLONG     Ka6FifoSentUs; // audio sent in this stream
+    ULONG         Ka6SendDelayUs;
+    KA6_SEND_TUNING Ka6Tuning;     // requested by the test tool
+    KA6_SEND_SETTINGS Ka6SendInUse;
+    bool            Ka6FillBeforeSend;   // changed only while no stream runs
+    ULONG           Ka6AsioSend;         // KA6_OPTIONS::AsioSend
+    LONGLONG        Ka6FramePhaseUs;     // performance counter time at which bus frame 0 would have started
+    ULONG           Ka6FramePhaseAge;
+    LONG            Ka6WriteMarginUs;
+    ULONG           Ka6LateWrites;
+    ULONG           Ka6EarlyOption;      // KA6_OPTIONS::EarlyInput
+    volatile LONG   Ka6EarlyPackets;
+    volatile LONG   Ka6EarlyWrong;
+    volatile LONG   Ka6InputBehind;
+    volatile LONG   Ka6EarlyRestarts;
+    ULONG           Ka6EarlyInput[KA6_EARLY_ROWS][KA6_EARLY_COLUMNS]; // test aid, see KA6_STREAM_STATS
+    ULONG           Ka6WindowsBuffering; // KA6_WINDOWS_BUFFERING
+    WDFWAITLOCK     Ka6ControlLock;      // monitor and clock requests. Lock order: Ka6ControlLock -> stream wait lock
+    bool            Ka6HardwareReady;    // guarded by Ka6ControlLock. False while the objects the property handlers use may be missing
+    volatile LONG   Ka6ClockCheck;       // KA6_CLOCK_CHECK bits waiting for the worker thread
+    ULONG           Ka6ClockSource;      // KA6_CLOCK_SOURCE in use
+    ULONG           Ka6ClockFallbacks;   // times the external clock was lost
+    NTSTATUS        Ka6StartRequestStatus;
+    struct KA6_MIDI_DEVICE * Ka6Midi;
+    ULONG Ka6DriverRate;   // sample rate the driver believes is set
     bool                               IsPrepareHardwareSucceeded;
     WDFSPINLOCK                        IsochronousRequestSpinLock; // Lock order: TransferObject::m_spinLock -> IsochronousRequestSpinLock. Never acquire in reverse.
     bool                               SuperSpeedCompatible;

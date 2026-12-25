@@ -1,0 +1,65 @@
+#include <windows.h>
+#include "resource.h"
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_UK
+1 RT_MANIFEST "Ka6Panel.manifest"
+
+IDD_PANEL DIALOGEX 0, 0, 268, 290
+STYLE DS_SHELLFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+EXSTYLE WS_EX_APPWINDOW
+CAPTION "Komplete Audio 6 control panel"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    LTEXT           "", IDC_STATUS, 10, 8, 248, 10
+
+    GROUPBOX        "Audio", -1, 8, 22, 252, 98
+    LTEXT           "Sample &rate", -1, 16, 37, 74, 10
+    COMBOBOX        IDC_RATE, 94, 35, 90, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "ASIO &buffer size", -1, 16, 53, 74, 10
+    COMBOBOX        IDC_BUFFER, 94, 51, 90, 140, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "&USB buffer (ASIO)", -1, 16, 69, 74, 10
+    COMBOBOX        IDC_USB, 94, 67, 90, 180, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    COMBOBOX        IDC_EARLY, 188, 67, 66, 60, CBS_DROPDOWNLIST | WS_TABSTOP
+    LTEXT           "&Clock source", -1, 16, 85, 74, 10
+    COMBOBOX        IDC_CLOCK, 94, 83, 90, 60, CBS_DROPDOWNLIST | WS_TABSTOP
+    LTEXT           "", IDC_CLOCK_NOTE, 16, 101, 238, 10
+
+    GROUPBOX        "Direct monitoring of inputs 1 and 2", -1, 8, 124, 252, 44
+    AUTOCHECKBOX    "&On", IDC_MONITOR, 16, 137, 40, 10
+    AUTOCHECKBOX    "To outputs &1 and 2", IDC_MONITOR_12, 66, 137, 86, 10
+    AUTOCHECKBOX    "To outputs &3 and 4", IDC_MONITOR_34, 158, 137, 90, 10
+    LTEXT           "", IDC_MONITOR_NOTE, 16, 152, 238, 10
+
+    GROUPBOX        "Windows audio", -1, 8, 172, 252, 32
+    LTEXT           "&Delay", -1, 16, 187, 74, 10
+    COMBOBOX        IDC_WINDOWS, 94, 185, 156, 60, CBS_DROPDOWNLIST | WS_TABSTOP
+
+    GROUPBOX        "Status", -1, 8, 208, 252, 56
+    LTEXT           "", IDC_LATENCY, 16, 221, 238, 10
+    LTEXT           "", IDC_ERRORS, 16, 234, 176, 10
+    PUSHBUTTON      "Re&set", IDC_RESET, 206, 231, 46, 14
+    LTEXT           "", IDC_MIDI, 16, 248, 238, 10
+
+    DEFPUSHBUTTON   "Close", IDCANCEL, 206, 270, 54, 14
+END
+
+1 VERSIONINFO
+FILEVERSION 0,2,0,0
+PRODUCTVERSION 0,2,0,0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080904b0"
+        BEGIN
+            VALUE "CompanyName", "KompleteDriver project"
+            VALUE "FileDescription", "Komplete Audio 6 control panel"
+            VALUE "FileVersion", "0.2"
+            VALUE "OriginalFilename", "Ka6Panel.exe"
+            VALUE "ProductName", "KompleteDriver"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x809, 1200
+    END
+END

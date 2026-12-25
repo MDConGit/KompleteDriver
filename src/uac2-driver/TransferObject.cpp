@@ -29,6 +29,7 @@ Environment:
 #include "TransferObject.h"
 #include "StreamObject.h"
 #include "AudioIsochronousEngine.h"
+#include "Ka6.h"
 
 #ifndef __INTELLISENSE__
 #include "TransferObject.tmh"
@@ -450,6 +451,8 @@ TransferObject::SetUrbIsochronousParametersInput(
         }
     }
 
+    m_ka6Marked = false; // the mixing thread still has to read the audio of the last transfer, so mark later
+
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - UrbIsochronousTransfer.Hdr.Length           = %u", m_urb->UrbIsochronousTransfer.Hdr.Length);
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - UrbIsochronousTransfer.TransferBufferLength = %u", m_urb->UrbIsochronousTransfer.TransferBufferLength);
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - UrbIsochronousTransfer.NumberOfPackets      = %u", m_urb->UrbIsochronousTransfer.NumberOfPackets);
@@ -634,6 +637,15 @@ TransferObject::SetUrbIsochronousParametersOutput(
             m_totalProcessedBytesSoFar[i] = totalProcessedBytes;
             totalProcessedBytes += m_urb->UrbIsochronousTransfer.IsoPacket[i].Length;
         }
+
+        Ka6FillTransfer(
+            m_deviceContext,
+            m_dataBuffer,
+            m_urb->UrbIsochronousTransfer.TransferBufferLength,
+            m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.BytesPerBlock,
+            m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.BytesPerSample,
+            m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SampleRate
+        );
     }
 
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - UrbIsochronousTransfer.Hdr.Length           = %u", m_urb->UrbIsochronousTransfer.Hdr.Length);
@@ -796,6 +808,12 @@ TransferObject::SetUrbIsochronousParametersFeedback(
         // TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "old UrbIsochronousTransfer.Hdr.Length           = %u", GET_ISO_URB_SIZE(numberOfPackets));
         // TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "old UrbIsochronousTransfer.TransferBufferLength = %u", TotalLength);
         // TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "old UrbIsochronousTransfer.NumberOfPackets      = %u", numberOfPackets);
+    }
+
+    if (Ka6IsDevice(m_deviceContext))
+    {
+        // Anything found here after the transfer was put there by the transfer.
+        RtlZeroMemory(m_dataBuffer, static_cast<SIZE_T>(m_numIsoPackets) * m_isoPacketSize);
     }
 
     m_urb->UrbIsochronousTransfer.StartFrame = startFrame;
@@ -1283,12 +1301,150 @@ void TransferObject::RecordIsoPacketLength()
     ASSERT(m_urb != nullptr);
     ASSERT(m_urb->UrbIsochronousTransfer.NumberOfPackets == m_numIsoPackets);
 
+    if (Ka6IsDevice(m_deviceContext))
+    {
+        WdfSpinLockAcquire(m_spinLock);
+        m_ka6Marked = false; // the results below are final
+        for (ULONG i = 0; i < min(m_ka6EarlyCount, m_numIsoPackets); ++i)
+        {
+            const bool sameLength = (m_ka6EarlyLength[i] == m_urb->UrbIsochronousTransfer.IsoPacket[i].Length);
+            if (!sameLength || (m_ka6HasCheck[i] && (m_ka6Check[i] != Ka6GetCheck(i, m_ka6EarlyLength[i]))))
+            {
+                InterlockedIncrement(&m_deviceContext->Ka6EarlyWrong);
+            }
+        }
+        m_ka6EarlyCount = 0;
+        WdfSpinLockRelease(m_spinLock);
+    }
+
     for (ULONG i = 0; i < m_urb->UrbIsochronousTransfer.NumberOfPackets; ++i)
     {
         m_totalProcessedBytesSoFar[i] = totalProcessedBytes;
         m_isoPacketLength[i] = m_urb->UrbIsochronousTransfer.IsoPacket[i].Length;
         totalProcessedBytes += m_isoPacketLength[i];
     }
+}
+
+_Use_decl_annotations_
+NONPAGED_CODE_SEG
+ULONG TransferObject::Ka6GetMarkOffset() const
+{
+    // The last value of the shortest packet expected at this rate: one sample below the average.
+    const ULONG bytesPerBlock = m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.BytesPerBlock;
+    const ULONG samples = m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SampleRate / 8000;
+    const ULONG end = (samples > 1) ? (samples - 1) * bytesPerBlock : 0;
+    return ((end >= 2 * sizeof(ULONG)) && (end <= m_isoPacketSize)) ? end - sizeof(ULONG) : 0;
+}
+
+_Use_decl_annotations_
+NONPAGED_CODE_SEG
+void TransferObject::Ka6MarkBuffer()
+{
+    WdfSpinLockAcquire(m_spinLock);
+    const ULONG tail = Ka6GetMarkOffset();
+    const ULONG bytesPerBlock = m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.BytesPerBlock;
+    if ((m_direction == IsoDirection::In) && (m_dataBuffer != nullptr) && (tail != 0))
+    {
+        // Both ends of each packet, so it shows when the device has overwritten them.
+        for (ULONG i = 0; i < m_numIsoPackets; ++i)
+        {
+            *reinterpret_cast<volatile ULONG *>(m_dataBuffer + i * m_isoPacketSize) = c_Ka6Mark;
+            *reinterpret_cast<volatile ULONG *>(m_dataBuffer + i * m_isoPacketSize + tail) = c_Ka6Mark;
+            // The next samples may or may not come. Their marks show the length.
+            for (ULONG extra = 0, offset = tail + sizeof(ULONG); (extra < 3) && (offset + sizeof(ULONG) <= m_isoPacketSize); ++extra, offset += bytesPerBlock)
+            {
+                *reinterpret_cast<volatile ULONG *>(m_dataBuffer + i * m_isoPacketSize + offset) = c_Ka6Mark;
+            }
+        }
+        m_ka6EarlyCount = 0;
+        m_ka6Marked = true;
+    }
+    WdfSpinLockRelease(m_spinLock);
+}
+
+_Use_decl_annotations_
+NONPAGED_CODE_SEG
+ULONG TransferObject::Ka6CountArrivedPackets()
+{
+    ULONG arrived = MAXULONG;
+
+    WdfSpinLockAcquire(m_spinLock);
+    const ULONG tail = Ka6GetMarkOffset();
+    if (m_ka6Marked && (m_dataBuffer != nullptr) && (tail != 0))
+    {
+        arrived = 0;
+        while ((arrived < m_numIsoPackets) &&
+               (*reinterpret_cast<volatile ULONG *>(m_dataBuffer + arrived * m_isoPacketSize) != c_Ka6Mark) &&
+               (*reinterpret_cast<volatile ULONG *>(m_dataBuffer + arrived * m_isoPacketSize + tail) != c_Ka6Mark))
+        {
+            ++arrived;
+        }
+    }
+    WdfSpinLockRelease(m_spinLock);
+    return arrived;
+}
+
+_Use_decl_annotations_
+NONPAGED_CODE_SEG
+ULONG TransferObject::Ka6GetCheck(ULONG packet, ULONG length) const
+{
+    ULONG check = 0;
+    for (ULONG offset = 0; offset + sizeof(ULONG) <= min(length, m_isoPacketSize); offset += sizeof(ULONG))
+    {
+        check = _rotl(check, 1) ^ *reinterpret_cast<const volatile ULONG *>(m_dataBuffer + packet * m_isoPacketSize + offset);
+    }
+    return check;
+}
+
+_Use_decl_annotations_
+NONPAGED_CODE_SEG
+ULONG TransferObject::Ka6TakeEarlyPackets(bool takeLast)
+{
+    // Data arrives in order, so once a packet has come in, the one before it is complete.
+    const ULONG arrived = Ka6CountArrivedPackets();
+    const ULONG keep = takeLast ? 0 : 1;
+    if ((arrived == MAXULONG) || (arrived <= keep))
+    {
+        return 0;
+    }
+
+    const ULONG usable = min(arrived - keep, static_cast<ULONG>(ARRAYSIZE(m_ka6EarlyLength)));
+    if (takeLast && (usable > m_ka6EarlyCount))
+    {
+        // Only one or two samples of the newest packet can still be on their way, which takes about 1 us on the bus.
+        KeStallExecutionProcessor(5);
+    }
+    WdfSpinLockAcquire(m_spinLock);
+    const ULONG tail = Ka6GetMarkOffset();
+    if (!m_ka6Marked || (m_dataBuffer == nullptr) || (tail == 0))
+    {
+        WdfSpinLockRelease(m_spinLock);
+        return 0; // finished meanwhile
+    }
+    const ULONG bytesPerBlock = m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.BytesPerBlock;
+    for (ULONG packet = m_ka6EarlyCount; packet < usable; ++packet)
+    {
+        ULONG length = tail + sizeof(ULONG);
+        for (ULONG extra = 0; (extra < 3) && (length + bytesPerBlock <= m_isoPacketSize) &&
+                              (*reinterpret_cast<volatile ULONG *>(m_dataBuffer + packet * m_isoPacketSize + length) != c_Ka6Mark);
+             ++extra)
+        {
+            length += bytesPerBlock;
+        }
+        m_ka6EarlyLength[packet] = length;
+        m_isoPacketLength[packet] = length;
+        m_totalProcessedBytesSoFar[packet] = (packet == 0) ? 0 : (m_totalProcessedBytesSoFar[packet - 1] + m_isoPacketLength[packet - 1]);
+        // The newest packet is the one that could still change, so check all of them when it is used.
+        m_ka6HasCheck[packet] = takeLast || ((packet == 0) && (m_index == 0));
+        if (m_ka6HasCheck[packet])
+        {
+            m_ka6Check[packet] = Ka6GetCheck(packet, length);
+        }
+        m_ka6EarlyCount = packet + 1;
+        InterlockedIncrement(&m_deviceContext->Ka6EarlyPackets);
+    }
+    WdfSpinLockRelease(m_spinLock);
+    return usable;
 }
 
 _Use_decl_annotations_
@@ -1308,6 +1464,21 @@ ULONG TransferObject::GetFeedbackSum(ULONG & validFeedback)
         PUCHAR inBuffer = (PUCHAR)(m_dataBuffer) + m_urb->UrbIsochronousTransfer.IsoPacket[i].Offset;
         ULONG  feedbackValue = 0;
 
+        // A packet that failed or came back empty leaves old data in the buffer, so it must not be counted.
+        const bool received = USBD_SUCCESS(m_urb->UrbIsochronousTransfer.IsoPacket[i].Status) && (m_urb->UrbIsochronousTransfer.IsoPacket[i].Length >= 3);
+        if (m_lockDelayCount == 0)
+        {
+            InterlockedIncrement(&m_deviceContext->Ka6FeedbackPackets);
+            if (!received)
+            {
+                InterlockedIncrement(&m_deviceContext->Ka6FeedbackMissing);
+            }
+        }
+        if (!received)
+        {
+            continue;
+        }
+
         if (m_urb->UrbIsochronousTransfer.IsoPacket[i].Length == 3)
         {
             // If the length is 3 bytes, the value is treated as a 24-bit fixed-point number in 10.14 format.
@@ -1318,14 +1489,29 @@ ULONG TransferObject::GetFeedbackSum(ULONG & validFeedback)
             // If the length is any other value, the value is treated as a 32-bit fixed-point number in 16.16 format.
             feedbackValue = *(PULONG)inBuffer;
         }
+        if ((m_lockDelayCount == 0) && (m_urb->UrbIsochronousTransfer.IsoPacket[i].Length != 3) && (feedbackValue != 0))
+        {
+            // A clock can't be off by more than an eighth. Believing such a report would upset the size of many packets to come.
+            const ULONG nominal = static_cast<ULONG>((static_cast<ULONGLONG>(m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SampleRate) << 16) / (m_deviceContext->FramesPerMs * 1000));
+            if ((feedbackValue < nominal - nominal / 8) || (feedbackValue > nominal + nominal / 8))
+            {
+                InterlockedIncrement(&m_deviceContext->Ka6FeedbackBad);
+                m_deviceContext->Ka6FeedbackBadLast = feedbackValue;
+                continue;
+            }
+        }
         if (m_lockDelayCount != 0)
         {
             TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "feedback frame %u, value %08x, LOCK DELAY ENABLED.", m_urb->UrbIsochronousTransfer.StartFrame, feedbackValue);
         }
         else
         {
-            if ((i == 0) && (feedbackValue != 0))
+            if (feedbackValue != 0)
             {
+                m_deviceContext->Ka6FeedbackLast = feedbackValue;
+                m_deviceContext->Ka6FeedbackMin = (m_deviceContext->Ka6FeedbackMin == 0) ? feedbackValue : min(m_deviceContext->Ka6FeedbackMin, feedbackValue);
+                m_deviceContext->Ka6FeedbackMax = max(m_deviceContext->Ka6FeedbackMax, feedbackValue);
+                m_deviceContext->Ka6DriverRate = m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SampleRate;
                 m_streamObject->SetFeedbackStale(m_urb->UrbIsochronousTransfer.StartFrame, feedbackValue);
             }
             if (m_streamObject->IsFeedbackStable())
@@ -1334,6 +1520,12 @@ ULONG TransferObject::GetFeedbackSum(ULONG & validFeedback)
                 ++validFeedback;
             }
         }
+    }
+
+    // The sum has to cover the whole transfer, so let the received packets stand in for the missing ones.
+    if ((validFeedback != 0) && (validFeedback < m_urb->UrbIsochronousTransfer.NumberOfPackets))
+    {
+        feedbackSum = static_cast<ULONG>((static_cast<ULONGLONG>(feedbackSum) * m_urb->UrbIsochronousTransfer.NumberOfPackets) / validFeedback);
     }
     return feedbackSum;
 }

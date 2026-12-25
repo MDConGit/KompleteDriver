@@ -38,6 +38,8 @@ Environment:
 #include "USBAudioConfiguration.h"
 #include "AudioIsochronousEngine.h"
 
+#include "Ka6.h"
+
 #ifndef __INTELLISENSE__
 #include "RenderCircuit.tmh"
 #endif
@@ -210,6 +212,60 @@ ACX_PROPERTY_ITEM s_CircuitPropertyItems[] = {
         0,                                        // PVOID Reserved;
         0,                                        // ULONG ControlCb;
         0,                                        // ULONG ValueCb;
+    },
+    {
+        &KSPROPSETID_Ka6,                         // const GUID * Set;
+        KSPROPERTY_KA6_DIRECT_MONITOR,
+        ACX_PROPERTY_ITEM_FLAG_GET | ACX_PROPERTY_ITEM_FLAG_SET, // ULONG Flags;
+        Ka6EvtDirectMonitorProcessRequest,        // PFN_ACX_OBJECT_PROCESS_REQUEST EvtAcxObjectProcessRequest;
+        0,                                        // PVOID Reserved;
+        0,                                        // ULONG ControlCb;
+        sizeof(KA6_DIRECT_MONITOR),               // ULONG ValueCb;
+    },
+    {
+        &KSPROPSETID_Ka6,                         // const GUID * Set;
+        KSPROPERTY_KA6_STREAM_STATS,
+        ACX_PROPERTY_ITEM_FLAG_GET,               // ULONG Flags;
+        Ka6EvtStreamStatsProcessRequest,          // PFN_ACX_OBJECT_PROCESS_REQUEST EvtAcxObjectProcessRequest;
+        0,                                        // PVOID Reserved;
+        0,                                        // ULONG ControlCb;
+        sizeof(KA6_STREAM_STATS),                 // ULONG ValueCb;
+    },
+    {
+        &KSPROPSETID_Ka6,                         // const GUID * Set;
+        KSPROPERTY_KA6_CAPTURE,
+        ACX_PROPERTY_ITEM_FLAG_GET | ACX_PROPERTY_ITEM_FLAG_SET, // ULONG Flags;
+        Ka6EvtCaptureProcessRequest,              // PFN_ACX_OBJECT_PROCESS_REQUEST EvtAcxObjectProcessRequest;
+        0,                                        // PVOID Reserved;
+        0,                                        // ULONG ControlCb;
+        sizeof(ULONG),                            // ULONG ValueCb;
+    },
+    {
+        &KSPROPSETID_Ka6,                         // const GUID * Set;
+        KSPROPERTY_KA6_SEND_TUNING,
+        ACX_PROPERTY_ITEM_FLAG_SET,               // ULONG Flags;
+        Ka6EvtSendTuningProcessRequest,           // PFN_ACX_OBJECT_PROCESS_REQUEST EvtAcxObjectProcessRequest;
+        0,                                        // PVOID Reserved;
+        0,                                        // ULONG ControlCb;
+        sizeof(KA6_SEND_TUNING),                  // ULONG ValueCb;
+    },
+    {
+        &KSPROPSETID_Ka6,                         // const GUID * Set;
+        KSPROPERTY_KA6_DEVICE_INFO,
+        ACX_PROPERTY_ITEM_FLAG_GET,               // ULONG Flags;
+        Ka6EvtDeviceInfoProcessRequest,           // PFN_ACX_OBJECT_PROCESS_REQUEST EvtAcxObjectProcessRequest;
+        0,                                        // PVOID Reserved;
+        0,                                        // ULONG ControlCb;
+        sizeof(KA6_DEVICE_INFO),                  // ULONG ValueCb;
+    },
+    {
+        &KSPROPSETID_Ka6,                         // const GUID * Set;
+        KSPROPERTY_KA6_OPTIONS,
+        ACX_PROPERTY_ITEM_FLAG_GET | ACX_PROPERTY_ITEM_FLAG_SET, // ULONG Flags;
+        Ka6EvtOptionsProcessRequest,              // PFN_ACX_OBJECT_PROCESS_REQUEST EvtAcxObjectProcessRequest;
+        0,                                        // PVOID Reserved;
+        0,                                        // ULONG ControlCb;
+        sizeof(KA6_OPTIONS),                      // ULONG ValueCb;
     }
 };
 

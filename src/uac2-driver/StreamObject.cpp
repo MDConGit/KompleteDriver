@@ -37,6 +37,8 @@ Environment:
 #include "AsioBufferObject.h"
 #include "AudioIsochronousEngine.h"
 
+#include "Ka6.h"
+
 #ifndef __INTELLISENSE__
 #include "StreamObject.tmh"
 #endif
@@ -346,6 +348,54 @@ void StreamObject::SetTransferObject(
         }
     }
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
+}
+
+_Use_decl_annotations_
+PAGED_CODE_SEG
+void StreamObject::Ka6MarkReadInput(LONGLONG inCompletedPacket, ULONG packetsPerIrp, bool lastPacketPartlyRead)
+{
+    PAGED_CODE();
+
+    const LONGLONG completed = inCompletedPacket / packetsPerIrp;
+    const LONGLONG read = (m_inputProcessedPacket - (lastPacketPartlyRead ? 1 : 0)) / packetsPerIrp;
+
+    // Once the next transfer has finished too, this one is certainly queued again.
+    for (; (m_ka6NextToMark < read) && (m_ka6NextToMark + 2 <= completed); ++m_ka6NextToMark)
+    {
+        Ka6MarkIfIdle(m_ka6NextToMark, packetsPerIrp);
+    }
+}
+
+_Use_decl_annotations_
+NONPAGED_CODE_SEG
+void StreamObject::Ka6MarkIfIdle(LONGLONG transferNumber, ULONG packetsPerIrp)
+{
+    TransferObject * transferObject = m_inputTransferObject[transferNumber % c_maxIrpNumber];
+    KIRQL            irql;
+
+    if (transferObject == nullptr)
+    {
+        return;
+    }
+
+    // No other thread may run between the check and the marks.
+    KeRaiseIrql(DISPATCH_LEVEL, &irql);
+
+    LONGLONG inCompletedPacket = 0;
+    LONGLONG outCompletedPacket = 0;
+    GetCompletedPacket(inCompletedPacket, outCompletedPacket);
+
+    // The completion itself may be reported late, so count the time since the last one as well.
+    const LONGLONG transferUs = 125LL * packetsPerIrp;
+    const LONGLONG sinceUs = static_cast<LONGLONG>(USBAudioAcxDriverStreamGetCurrentTimeUs(m_deviceContext, nullptr)) - static_cast<LONGLONG>(m_inputIsoRequestCompletionTime.LastTimeUs);
+    const LONGLONG finished = inCompletedPacket / packetsPerIrp + max(sinceUs, 0LL) / transferUs;
+
+    // Leave it alone if it is about to run. Without marks its audio is read when it finishes.
+    if (transferNumber + static_cast<LONGLONG>(c_maxIrpNumber) >= finished + 2)
+    {
+        transferObject->Ka6MarkBuffer();
+    }
+    KeLowerIrql(irql);
 }
 
 _Use_decl_annotations_
@@ -1165,8 +1215,12 @@ bool StreamObject::CreateCompletedInputPacketList(
     PAGED_CODE();
     // TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
+    // The caller stops at m_inputEstimatedPacket, so nothing after it is needed. One more for the remainder.
+    const LONGLONG needed = max(m_inputEstimatedPacket - m_inputProcessedPacket, 0LL) + 1;
+    const ULONG    count = static_cast<ULONG>(min(needed, static_cast<LONGLONG>(packetsPerIrp) * numIrp));
+
     // >>comment-001<<
-    for (ULONG i = 0; i < (packetsPerIrp * numIrp); ++i)
+    for (ULONG i = 0; i < count; ++i)
     {
         // Count packets that have completed isochronous IN processing and create a list
 
@@ -1727,6 +1781,10 @@ void StreamObject::MixingEngineThreadMain(
     const bool      hasInputIsochronousInterface = m_audioIsochronousEngine->HasInputIsochronousInterface();
     const bool      hasOutputIsochronousInterface = m_audioIsochronousEngine->HasOutputIsochronousInterface();
     const ULONG     basePacketsPerIrp = hasInputIsochronousInterface ? inputPacketsPerIrp : outputPacketsPerIrp;
+    const bool      earlyInput = Ka6IsDevice(deviceContext) && (deviceContext->Ka6SendInUse.EarlyInput != 0) && hasInputIsochronousInterface && hasOutputIsochronousInterface && (inputPacketsPerIrp == 8) && (numIrp >= 5);
+    const ULONG     inputLag = earlyInput ? Ka6EarlyGap(deviceContext->Ka6SendInUse.EarlyInput) : outputPacketsPerIrp; // how far the input position is behind the bus
+    const bool      takeLastPacket = (deviceContext->Ka6SendInUse.EarlyInput == 2);
+    ULONG           earlyStatsAge = 0;
     const ULONG     basePacketsPerMs = hasInputIsochronousInterface ? inputPacketsPerMs : outputPacketsPerMs;
 
     PAGED_CODE();
@@ -1829,21 +1887,70 @@ void StreamObject::MixingEngineThreadMain(
         }
 
         m_audioIsochronousEngine->ReleaseAsioWaitLock();
-        // Use WdfUsbTargetDeviceRetrieveCurrentFrameNumber() instead of USB_BUS_INTERFACE_USBDI_V1::QueryBusTime().
-        // Use USB bus time for control
-        ULONG usbBusTimeCurrent = GetCurrentFrame(deviceContext);
+        ULONG usbBusTimeDiff = 0;
+        if (!earlyInput || (streamStatus != c_ioSteady))
+        {
+            // Use WdfUsbTargetDeviceRetrieveCurrentFrameNumber() instead of USB_BUS_INTERFACE_USBDI_V1::QueryBusTime().
+            // Use USB bus time for control
+            // This reads a register of the USB controller, which takes longer than all the mixing. Early input does not need it.
+            ULONG usbBusTimeCurrent = GetCurrentFrame(deviceContext);
 
-        // Guess USB bus time so that you can respond even if the obtained USB bus time is an abnormal value.
-        ULONG usbBusTimeDiff = EstimateUSBBusTime(usbBusTimeCurrent, pcDiffUs);
+            // Guess USB bus time so that you can respond even if the obtained USB bus time is an abnormal value.
+            usbBusTimeDiff = EstimateUSBBusTime(usbBusTimeCurrent, pcDiffUs);
+        }
 
         UpdateElapsedTimeUs(pcDiffUs);
 
         LONGLONG inCompletedPacket = 0LL;  // IN Number of packets that have been transferred isochronous
         LONGLONG outCompletedPacket = 0LL; // OUT Number of packets that have been transferred isochronous
         GetCompletedPacket(inCompletedPacket, outCompletedPacket);
+        if (earlyInput && (streamStatus == c_ioSteady) && (++earlyStatsAge % 16 == 0))
+        {
+            // For the statistics only, so not on every wake-up.
+            // Look into the transfer that is being received now. Skip the reading if it finished meanwhile.
+            TransferObject * running = m_inputTransferObject[(inCompletedPacket / inputPacketsPerIrp) % numIrp];
+            const ULONG      arrived = (running != nullptr) ? running->Ka6CountArrivedPackets() : MAXULONG;
+            const LONGLONG   sinceUs = static_cast<LONGLONG>(USBAudioAcxDriverStreamGetCurrentTimeUs(deviceContext, nullptr)) - static_cast<LONGLONG>(m_inputIsoRequestCompletionTime.LastTimeUs);
+            LONGLONG         inAfter = 0;
+            LONGLONG         outAfter = 0;
+            GetCompletedPacket(inAfter, outAfter);
+            if ((arrived < KA6_EARLY_COLUMNS) && (inAfter == inCompletedPacket) && (sinceUs >= 0))
+            {
+                ++deviceContext->Ka6EarlyInput[min(sinceUs / 125, KA6_EARLY_ROWS - 1)][arrived];
+            }
+        }
+        LONGLONG earlyPacket = 0LL;
+        if (earlyInput && (streamStatus == c_ioSteady))
+        {
+            TransferObject * running = m_inputTransferObject[(inCompletedPacket / inputPacketsPerIrp) % numIrp];
+            const ULONG early = (running != nullptr) ? running->Ka6TakeEarlyPackets(takeLastPacket) : 0;
+            earlyPacket = inCompletedPacket + early;
+            if (early == inputPacketsPerIrp)
+            {
+                // This transfer is done but not reported yet, and the next one has already started.
+                TransferObject * next = m_inputTransferObject[(inCompletedPacket / inputPacketsPerIrp + 1) % numIrp];
+                earlyPacket += (next != nullptr) ? next->Ka6TakeEarlyPackets(takeLastPacket) : 0;
+            }
+        }
         // TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - in completed packet, out completed packet %llu, %lld", inCompletedPacket, outCompletedPacket);
         m_audioIsochronousEngine->AcquireAsioWaitLock();
         bool handleAsioBuffer = ((streamStatus == c_ioSteady) && (m_audioIsochronousEngine->GetAsioBufferObject() != nullptr) && m_audioIsochronousEngine->GetAsioBufferObject()->IsRecBufferReady() && (m_recoverActive == 0) && (m_outputRequireZeroFill == 0) && !IsFirstWakeUp());
+        if (earlyInput && handleAsioBuffer)
+        {
+            const ULONGLONG nowUs = currentTimePCUs;
+            deviceContext->Ka6InputBehind = static_cast<LONG>(inCompletedPacket - m_inputProcessedPacket);
+            if (earlyPacket > inCompletedPacket)
+            {
+                m_ka6LastEarlyUs = nowUs;
+            }
+            else if ((m_ka6LastEarlyUs != 0) && (nowUs > m_ka6LastEarlyUs + 1000000))
+            {
+                // After a long stall the application can stay behind for good. Only a restart puts it back in step.
+                m_ka6LastEarlyUs = 0;
+                InterlockedIncrement(&deviceContext->Ka6EarlyRestarts);
+                m_audioIsochronousEngine->GetAsioBufferObject()->SetRecDeviceStatus(DeviceStatuses::ResetRequired);
+            }
+        }
 
         if ((m_audioIsochronousEngine->GetAsioBufferObject() != nullptr) && m_audioIsochronousEngine->GetAsioBufferObject()->IsInitialized())
         {
@@ -1884,6 +1991,11 @@ void StreamObject::MixingEngineThreadMain(
         // Analyze and decide which packets to use.
         // The determined packet will be recorded in StreamObject::m_inputEstimatedPacket.
         DeterminePacket(inCompletedPacket, usbBusTimeDiff, basePacketsPerIrp, basePacketsPerMs);
+        if (earlyPacket != 0)
+        {
+            // What has arrived is known, so nothing has to be guessed from the clock.
+            m_inputEstimatedPacket = max(earlyPacket, m_inputProcessedPacket);
+        }
 
         // Counts packets for which isochronous IN processing has been completed and creates a list.
         // The created list is stored in inBuffer, and if there is a remainder (inputRemainder) from the previous thread wakeup, it is allocated to the beginning of that list.
@@ -1978,7 +2090,7 @@ void StreamObject::MixingEngineThreadMain(
 
                     ULONG safetyOffsetFrame = m_audioIsochronousEngine->GetAsioBufferObject() != nullptr ? (m_audioIsochronousEngine->GetUsbLatency().OutputOffsetFrame) : (outputPacketsPerIrp + m_audioIsochronousEngine->GetUsbLatency().OutputOffsetFrame);
                     // The buffer has not yet been processed by this thread.
-                    ULONG dpcOffset = outputPacketsPerIrp;
+                    ULONG dpcOffset = inputLag;
 
                     // TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - outAdjustedBuffersCount %llu, dpcOffset %lu, InputOffsetFrame %lu, safetyOffsetFrame %lu, %!bool!", outAdjustedBuffersCount, dpcOffset, m_audioIsochronousEngine->GetUsbLatency().InputOffsetFrame, safetyOffsetFrame, (outAdjustedBuffersCount >= (dpcOffset + m_audioIsochronousEngine->GetUsbLatency().InputOffsetFrame + safetyOffsetFrame)));
 
@@ -2128,7 +2240,7 @@ void StreamObject::MixingEngineThreadMain(
             outMinOffsetFrame = ((m_audioIsochronousEngine->GetAudioStreamPropertySet().InternalParameters.MaxIrpNumber - 2) * outputPacketsPerIrp) - 1;
         }
 
-        ULONG dpcOffset = outputPacketsPerIrp;
+        ULONG dpcOffset = inputLag;
         LONG  safetyOffset = (LONG)(m_outputProcessedPacket - m_inputProcessedPacket) - (LONG)m_audioIsochronousEngine->GetUsbLatency().InputOffsetFrame - (LONG)(dpcOffset);
         m_audioIsochronousEngine->AcquireAsioWaitLock();
         if (safetyOffset < (LONG)(outMinOffsetFrame) &&
@@ -2146,6 +2258,10 @@ void StreamObject::MixingEngineThreadMain(
             for (ULONG bufIndex = 0; bufIndex < inBuffersCount; ++bufIndex)
             {
                 // ULONG length = m_inputBuffers[bufIndex].length;
+                if (earlyInput && (m_inputBuffers[bufIndex].Offset == 0) && TransferObject::Ka6StartsWithMark(m_inputBuffers[bufIndex].Buffer, m_inputBuffers[bufIndex].Length))
+                {
+                    InterlockedIncrement(&deviceContext->Ka6EarlyWrong); // must never happen: a mark would be heard
+                }
                 if ((m_audioIsochronousEngine->GetAsioBufferObject() != nullptr) && handleAsioBuffer)
                 {
                     m_audioIsochronousEngine->GetAsioBufferObject()->CopyToAsioFromInputData(
@@ -2189,7 +2305,7 @@ void StreamObject::MixingEngineThreadMain(
             for (ULONG bufIndex = 0; bufIndex < outBuffersCount; ++bufIndex)
             {
                 ULONG  transferSize = m_outputBuffers[bufIndex].Length;
-                PUCHAR outBufferStart = m_outputBuffers[bufIndex].Buffer + m_outputBuffers[bufIndex].Offset;
+                PUCHAR outBufferStart = Ka6GetMixBuffer(m_deviceContext, m_outputBuffers[bufIndex].Buffer + m_outputBuffers[bufIndex].Offset, transferSize);
                 ULONG  outChannels = m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.UsbChannels;
                 ULONG  samples = transferSize / bytesPerBlock;
 
@@ -2234,6 +2350,11 @@ void StreamObject::MixingEngineThreadMain(
                         m_audioIsochronousEngine->ReleaseStreamEngineWaitLock();
                     }
                 }
+                Ka6FinishOutput(m_deviceContext, outBufferStart, transferSize, bytesPerBlock, m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.BytesPerSample);
+                if ((bufIndex == 0) && (streamStatus == c_ioSteady))
+                {
+                    Ka6RecordWrite(m_deviceContext, m_outputBuffers[0].TransferObject->GetStartFrameInThisIrp(), m_outputBuffers[0].Packet);
+                }
             }
         }
         if ((m_audioIsochronousEngine->GetAsioBufferObject() != nullptr) && m_audioIsochronousEngine->GetAsioBufferObject()->IsRecBufferReady())
@@ -2249,6 +2370,10 @@ void StreamObject::MixingEngineThreadMain(
             }
         }
         m_audioIsochronousEngine->ReleaseAsioWaitLock();
+        if (earlyInput)
+        {
+            Ka6MarkReadInput(inCompletedPacket, inputPacketsPerIrp, inRemainder.Buffer != nullptr);
+        }
         if (inBuffersCount != 0 || outBuffersCount != 0)
         {
             if (m_bufferProcessed < 2)
@@ -2575,7 +2700,7 @@ void StreamObject::MixingEngineThreadMainWithoutASIO(
             for (ULONG bufIndex = 0; bufIndex < outBuffersCount; ++bufIndex)
             {
                 ULONG  transferSize = m_outputBuffers[bufIndex].Length;
-                PUCHAR outBufferStart = m_outputBuffers[bufIndex].Buffer + m_outputBuffers[bufIndex].Offset;
+                PUCHAR outBufferStart = Ka6GetMixBuffer(m_deviceContext, m_outputBuffers[bufIndex].Buffer + m_outputBuffers[bufIndex].Offset, transferSize);
                 ULONG  outChannels = m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.UsbChannels;
                 ULONG  samples = transferSize / bytesPerBlock;
 
@@ -2607,6 +2732,7 @@ void StreamObject::MixingEngineThreadMainWithoutASIO(
                         m_audioIsochronousEngine->ReleaseStreamEngineWaitLock();
                     }
                 }
+                Ka6FinishOutput(m_deviceContext, outBufferStart, transferSize, bytesPerBlock, m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.BytesPerSample);
             }
         }
         if (inBuffersCount != 0 || outBuffersCount != 0)
@@ -2963,7 +3089,7 @@ void StreamObject::MixingEngineOutputThreadMainWithoutASIO(
             for (ULONG bufIndex = 0; bufIndex < outBuffersCount; ++bufIndex)
             {
                 ULONG  transferSize = m_outputBuffers[bufIndex].Length;
-                PUCHAR outBufferStart = m_outputBuffers[bufIndex].Buffer + m_outputBuffers[bufIndex].Offset;
+                PUCHAR outBufferStart = Ka6GetMixBuffer(m_deviceContext, m_outputBuffers[bufIndex].Buffer + m_outputBuffers[bufIndex].Offset, transferSize);
                 ULONG  outChannels = m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.UsbChannels;
                 ULONG  samples = transferSize / bytesPerBlock;
 
@@ -2995,6 +3121,7 @@ void StreamObject::MixingEngineOutputThreadMainWithoutASIO(
                         m_audioIsochronousEngine->ReleaseStreamEngineWaitLock();
                     }
                 }
+                Ka6FinishOutput(m_deviceContext, outBufferStart, transferSize, bytesPerBlock, m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.BytesPerSample);
             }
         }
         if (outBuffersCount != 0)

@@ -2862,6 +2862,11 @@ class USBAudioStreamInterfaceGroup
         _Out_ ULONG & sampleRate
     );
 
+    // Reads which clock source the device's clock selector is on, and uses it from now on.
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    NTSTATUS UpdateTargetClockSource();
+
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     bool CanSetSampleFrequency();

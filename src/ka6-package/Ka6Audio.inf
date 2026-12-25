@@ -1,0 +1,136 @@
+; Licensed under the MIT License
+; Komplete Audio 6 (Mk1): the USB audio driver, and the MIDI port driver for the child device it creates.
+; The audio part is based on USBAudio2-ACX.inf from Microsoft's low-latency-audio project.
+
+[Version]
+Signature="$WINDOWS NT$"
+Class=MEDIA
+ClassGuid={4d36e96c-e325-11ce-bfc1-08002be10318}
+Provider=%ProviderName%
+CatalogFile=Ka6Audio.cat
+DriverVer=01/01/2026,0.2.0.0
+PnpLockDown=1
+
+[DestinationDirs]
+DefaultDestDir=13
+
+[SourceDisksNames]
+1=%DiskName%
+
+[SourceDisksFiles]
+Ka6Audio.sys=1
+Ka6Midi.sys=1
+
+[Manufacturer]
+%ProviderName%=Models,NT$ARCH$.10.0...22621
+
+[Models.NT$ARCH$.10.0...22621]
+%Ka6Audio.DeviceDesc%=Ka6Audio_Device, USB\VID_17CC&PID_1001&MI_00
+%Ka6Midi.DeviceDesc%=Ka6Midi_Device, KA6AUDIO\MIDI
+
+; ---- audio
+
+[Ka6Audio_Device.NT]
+CopyFiles=Ka6Audio_Files
+
+[Ka6Audio_Files]
+Ka6Audio.sys
+
+[Ka6Audio_Device.NT.HW]
+AddReg=Ka6Audio_AddReg
+
+[Ka6Audio_AddReg]
+HKR,WDF,WdfDefaultIdleInWorkingState,0x00010001,0
+
+[Ka6Audio_Device.NT.Services]
+AddService=Ka6Audio,0x00000002,Ka6Audio_Service
+
+[Ka6Audio_Service]
+DisplayName=%Ka6Audio.ServiceDesc%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%13%\Ka6Audio.sys
+
+[Ka6Audio_Device.NT.Wdf]
+KmdfService=Ka6Audio,Ka6Audio_Wdf
+
+[Ka6Audio_Wdf]
+KmdfLibraryVersion=$KMDFVERSION$
+
+[Ka6Audio_Device.NT.Interfaces]
+AddInterface=%KSCATEGORY_AUDIO%,   "RenderDevice000", Ka6Audio.Render
+AddInterface=%KSCATEGORY_RENDER%,  "RenderDevice000", Ka6Audio.Render
+AddInterface=%KSCATEGORY_REALTIME%,"RenderDevice000", Ka6Audio.Render
+AddInterface=%KSCATEGORY_AUDIO%,   "CaptureDevice000",Ka6Audio.Capture
+AddInterface=%KSCATEGORY_CAPTURE%, "CaptureDevice000",Ka6Audio.Capture
+AddInterface=%KSCATEGORY_REALTIME%,"CaptureDevice000",Ka6Audio.Capture
+
+[Ka6Audio.Render]
+AddReg=Ka6Audio.Interface.AddReg
+
+[Ka6Audio.Capture]
+AddReg=Ka6Audio.Interface.AddReg
+
+[Ka6Audio.Interface.AddReg]
+HKR,,CLSID,,%Proxy.CLSID%
+HKR,,FriendlyName,,%Ka6Audio.DeviceDesc%
+; Let Windows drive the endpoints with events.
+HKR,EP\0,%PKEY_AudioEndpoint_Association%,,%KSNODETYPE_ANY%
+HKR,EP\0,%PKEY_AudioEndpoint_Supports_EventDriven_Mode%,0x00010001,0x1
+
+; ---- MIDI
+
+[Ka6Midi_Device.NT]
+Include=ks.inf,wdmaudio.inf
+Needs=KS.Registration,WDMAUDIO.Registration
+CopyFiles=Ka6Midi_Files
+AddReg=Ka6Midi_AddReg
+
+[Ka6Midi_Files]
+Ka6Midi.sys
+
+[Ka6Midi_AddReg]
+HKR,,AssociatedFilters,,"wdmaud,swmidi,redbook"
+HKR,,Driver,,Ka6Midi.sys
+HKR,Drivers,SubClasses,,"midi"
+HKR,Drivers\midi\wdmaud.drv,Driver,,wdmaud.drv
+HKR,Drivers\midi\wdmaud.drv,Description,,%Ka6Midi.DeviceDesc%
+
+[Ka6Midi_Device.NT.Services]
+AddService=Ka6Midi,0x00000002,Ka6Midi_Service
+
+[Ka6Midi_Service]
+DisplayName=%Ka6Midi.ServiceDesc%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%13%\Ka6Midi.sys
+
+[Ka6Midi_Device.NT.Interfaces]
+AddInterface=%KSCATEGORY_AUDIO%,  "MIDI",Ka6Midi.Interface
+AddInterface=%KSCATEGORY_RENDER%, "MIDI",Ka6Midi.Interface
+AddInterface=%KSCATEGORY_CAPTURE%,"MIDI",Ka6Midi.Interface
+
+[Ka6Midi.Interface]
+AddReg=Ka6Midi.Interface.AddReg
+
+[Ka6Midi.Interface.AddReg]
+HKR,,CLSID,,%Proxy.CLSID%
+HKR,,FriendlyName,,%Ka6Midi.DeviceDesc%
+
+[Strings]
+Proxy.CLSID         ="{17CCA71B-ECD7-11D0-B908-00A0C9223196}"
+KSCATEGORY_AUDIO    ="{6994AD04-93EF-11D0-A3CC-00A0C9223196}"
+KSCATEGORY_RENDER   ="{65E8773E-8F56-11D0-A3B9-00A0C9223196}"
+KSCATEGORY_CAPTURE  ="{65E8773D-8F56-11D0-A3B9-00A0C9223196}"
+KSCATEGORY_REALTIME ="{EB115FFC-10C8-4964-831D-6DCB02E6F23F}"
+KSNODETYPE_ANY      ="{00000000-0000-0000-0000-000000000000}"
+PKEY_AudioEndpoint_Association              ="{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E},2"
+PKEY_AudioEndpoint_Supports_EventDriven_Mode="{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E},7"
+ProviderName        ="KompleteDriver project"
+DiskName            ="Komplete Audio 6 driver files"
+Ka6Audio.DeviceDesc ="Komplete Audio 6"
+Ka6Audio.ServiceDesc="Komplete Audio 6 audio (KompleteDriver)"
+Ka6Midi.DeviceDesc  ="Komplete Audio 6 MIDI"
+Ka6Midi.ServiceDesc ="Komplete Audio 6 MIDI (KompleteDriver)"

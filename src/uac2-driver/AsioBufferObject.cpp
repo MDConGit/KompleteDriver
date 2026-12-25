@@ -1067,6 +1067,18 @@ void AsioBufferObject::UpdateCurrentSampleRate()
 
 _Use_decl_annotations_
 PAGED_CODE_SEG
+void AsioBufferObject::UpdateCurrentClockSource(ULONG clockSource)
+{
+    PAGED_CODE();
+
+    if (m_recHeader != nullptr)
+    {
+        m_recHeader->CurrentClockSource = clockSource;
+    }
+}
+
+_Use_decl_annotations_
+PAGED_CODE_SEG
 PKEVENT AsioBufferObject::GetOutputReadyEvent() const noexcept
 {
     PAGED_CODE();

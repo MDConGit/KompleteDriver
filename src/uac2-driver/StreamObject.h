@@ -190,6 +190,22 @@ class StreamObject
         _In_ TransferObject * transferObject
     );
 
+    // Marks the input transfers that have been read and queued again, so that newly arriving packets show.
+    PAGED_CODE_SEG
+    void Ka6MarkReadInput(
+        _In_ LONGLONG inCompletedPacket,
+        _In_ ULONG    packetsPerIrp,
+        _In_ bool     lastPacketPartlyRead
+    );
+
+    // Marks one input transfer, unless the device may be filling it soon or already.
+    __drv_maxIRQL(DISPATCH_LEVEL)
+    NONPAGED_CODE_SEG
+    void Ka6MarkIfIdle(
+        _In_ LONGLONG transferNumber,
+        _In_ ULONG    packetsPerIrp
+    );
+
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     TransferObject * GetTransferObject(
@@ -433,7 +449,7 @@ class StreamObject
     PAGED_CODE_SEG
     bool IsOverrideIgnoreEstimation();
 
-    __drv_maxIRQL(PASSIVE_LEVEL)
+    __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
     void GetCompletedPacket(
         _Out_ LONGLONG & inCompletedPacket,
@@ -629,6 +645,8 @@ class StreamObject
     WDFSPINLOCK m_packetSpinLock{nullptr};
 
     LONGLONG m_inputCompletedPacket{0LL};
+    ULONGLONG m_ka6LastEarlyUs{0ULL}; // when input was last read early, 0 if not yet in this stream
+    LONGLONG m_ka6NextToMark{0LL}; // number of the next input transfer to mark, used by the mixing thread only
     LONGLONG m_inputSyncPacket{0LL};
     LONGLONG m_inputEstimatedPacket{0LL};
     LONGLONG m_inputProcessedPacket{0LL};

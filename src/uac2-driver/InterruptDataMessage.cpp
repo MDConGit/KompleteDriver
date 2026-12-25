@@ -34,6 +34,7 @@ Environment:
 #include "ErrorStatistics.h"
 #include "WorkerThread.h"
 #include "AudioIsochronousEngine.h"
+#include "Ka6.h"
 
 #ifndef __INTELLISENSE__
 #include "InterruptDataMessage.tmh"
@@ -136,6 +137,15 @@ VOID USBAudioAcxDriverEvtInterruptDataMessageCompletionRoutine(
     {
         NS_USBAudio0200::PINTERRUPT_DATA_MESSAGE_FORMAT message = (NS_USBAudio0200::PINTERRUPT_DATA_MESSAGE_FORMAT)WdfMemoryGetBuffer(buffer, nullptr);
 
+        if (Ka6IsDevice(deviceContext))
+        {
+            if (Ka6IsClockMessage(message->bInfo, message->bAttribute, message->wValue, message->wIndex))
+            {
+                Ka6RequestClockCheck(deviceContext, KA6_CLOCK_CHECK_REPORTED);
+            }
+            return;
+        }
+
         if ((message->bInfo & NS_USBAudio0200::INTERRUPT_INFO_KIND_MASK) == NS_USBAudio0200::INTERRUPT_INFO_KIND_CLASS)
         {
             bool needNotify = false;
@@ -209,6 +219,12 @@ void InterruptMessageWorkerThreadFunction(
         if (!NT_SUCCESS(wakeupReason) || (wakeupReason == STATUS_WAIT_0))
         {
             break;
+        }
+
+        if (Ka6IsDevice(deviceContext))
+        {
+            Ka6ProcessClockCheck(deviceContext);
+            continue;
         }
 
         while (deviceContext->UsbAudioConfiguration->IsVolumeEntityUpdated())

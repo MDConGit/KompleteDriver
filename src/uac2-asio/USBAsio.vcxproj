@@ -93,29 +93,35 @@
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64EC'">
     <BuildAsX>true</BuildAsX>
+    <TargetName>Ka6Asio</TargetName>
     <OutDir>$(SolutionDir)..\vsfiles\out\$(ProjectName)\$(Platform)\$(Configuration)\</OutDir>
     <IntDir>$(SolutionDir)..\vsfiles\intermediate\$(ProjectName)\$(Platform)\$(Configuration)\</IntDir>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">
     <BuildAsX>true</BuildAsX>
+    <TargetName>Ka6Asio</TargetName>
     <OutDir>$(SolutionDir)..\vsfiles\out\$(ProjectName)\$(Platform)\$(Configuration)\</OutDir>
     <IntDir>$(SolutionDir)..\vsfiles\intermediate\$(ProjectName)\$(Platform)\$(Configuration)\</IntDir>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|ARM64EC'">
     <BuildAsX>true</BuildAsX>
+    <TargetName>Ka6Asio</TargetName>
     <OutDir>$(SolutionDir)..\vsfiles\out\$(ProjectName)\$(Platform)\$(Configuration)\</OutDir>
     <IntDir>$(SolutionDir)..\vsfiles\intermediate\$(ProjectName)\$(Platform)\$(Configuration)\</IntDir>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">
     <BuildAsX>true</BuildAsX>
+    <TargetName>Ka6Asio</TargetName>
     <OutDir>$(SolutionDir)..\vsfiles\out\$(ProjectName)\$(Platform)\$(Configuration)\</OutDir>
     <IntDir>$(SolutionDir)..\vsfiles\intermediate\$(ProjectName)\$(Platform)\$(Configuration)\</IntDir>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <TargetName>Ka6Asio</TargetName>
     <OutDir>$(SolutionDir)..\vsfiles\out\$(ProjectName)\$(Platform)\$(Configuration)\</OutDir>
     <IntDir>$(SolutionDir)..\vsfiles\intermediate\$(ProjectName)\$(Platform)\$(Configuration)\</IntDir>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <TargetName>Ka6Asio</TargetName>
     <OutDir>$(SolutionDir)..\vsfiles\out\$(ProjectName)\$(Platform)\$(Configuration)\</OutDir>
     <IntDir>$(SolutionDir)..\vsfiles\intermediate\$(ProjectName)\$(Platform)\$(Configuration)\</IntDir>
   </PropertyGroup>
@@ -277,11 +283,8 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="..\Inc\UAC_User.h" />
-    <ClInclude Include="asio\asio.h" />
-    <ClInclude Include="asio\asiosys.h" />
-    <ClInclude Include="asio\combase.h" />
-    <ClInclude Include="asio\iasiodrv.h" />
-    <ClInclude Include="asio\wxdebug.h" />
+    <ClInclude Include="AsioInterface.h" />
+    <ClInclude Include="ComServer.h" />
     <ClInclude Include="ChannelName.h" />
     <ClInclude Include="framework.h" />
     <ClInclude Include="print_.h" />
@@ -290,14 +293,6 @@
     <ClInclude Include="USBDevice.h" />
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="asio\combase.cpp">
-      <DisableSpecificWarnings Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64EC'">4100;4189;%(DisableSpecificWarnings)</DisableSpecificWarnings>
-      <DisableSpecificWarnings Condition="'$(Configuration)|$(Platform)'=='Release|ARM64EC'">4100;4189;%(DisableSpecificWarnings)</DisableSpecificWarnings>
-      <DisableSpecificWarnings Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'">4100;4189;%(DisableSpecificWarnings)</DisableSpecificWarnings>
-      <DisableSpecificWarnings Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">4100;4189;%(DisableSpecificWarnings)</DisableSpecificWarnings>
-      <DisableSpecificWarnings Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">4100;4189;%(DisableSpecificWarnings)</DisableSpecificWarnings>
-      <DisableSpecificWarnings Condition="'$(Configuration)|$(Platform)'=='Release|x64'">4100;4189;%(DisableSpecificWarnings)</DisableSpecificWarnings>
-    </ClCompile>
     <ClCompile Include="ChannelName.cpp" />
     <ClCompile Include="dllmain.cpp" />
     <ClCompile Include="print_.cpp" />
