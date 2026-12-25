@@ -39,29 +39,18 @@ Environment:
 #include "print_.h"
 #include "resource.h"
 
-#pragma data_seg(".interprocess")
-static LONG g_Instance = 0;
-static LONG g_AsioResetThread = 0;
-static LONG g_WorkerThread = 0;
-#pragma data_seg()
-
 static constexpr double c_TwoRaisedTo32 = 4294967296.;
 static constexpr double c_TwoRaisedTo32Reciprocal = 1. / c_TwoRaisedTo32;
 
 #define ASIODRV_NAME            _T("Ka6Asio.dll")
 #define CONTROLPANELPROGRAMNAME _T("Ka6Panel.exe")
-#if defined(_M_ARM64EC) || defined(_M_ARM64)
-#define DRIVER_NAME_8b "Komplete Audio 6 (open, ARM64)"
-#else
-#define DRIVER_NAME_8b "Komplete Audio 6 (open driver)"
-#endif
-#define DRIVER_NAME _T(DRIVER_NAME_8b)
+#define DRIVER_NAME_8b          "Komplete Audio 6 (open driver)"
+#define DRIVER_NAME             _T(DRIVER_NAME_8b)
+
+static constexpr ULONG c_BytesPerSample = 4; // 24 bits in 32
 
 static const TCHAR * c_ServiceName = _T("Ka6Audio");
 static const TCHAR * c_ReferenceName = _T("RenderDevice");
-
-#define DSD_ZERO_BYTE 0x96
-#define DSD_ZERO_WORD 0x9696
 
 extern HRESULT UnregisterAsioDriver(
     _In_ CLSID   clsId,
@@ -84,11 +73,6 @@ static void getNanoSeconds(ASIOTimeStamp * timeStamp)
     timeStamp->lo = (unsigned long)(nanoSeconds - (timeStamp->hi * c_TwoRaisedTo32));
 }
 
-CUnknown * CreateInstance(LPUNKNOWN, HRESULT *)
-{
-    return (CUnknown *)nullptr;
-};
-
 // {B7A1D6F2-2C95-4E38-A0D4-5F6E93C1B82D}
 CLSID IID_ASIO_DRIVER = {0xb7a1d6f2, 0x2c95, 0x4e38, {0xa0, 0xd4, 0x5f, 0x6e, 0x93, 0xc1, 0xb8, 0x2d}};
 
@@ -98,10 +82,11 @@ CFactoryTemplate g_Templates[] = {
 
 int g_NumOfTemplates = sizeof(g_Templates) / sizeof(g_Templates[0]);
 
-static const ULONG c_FrameRateList[] = {
-    11025, 22050, 32000, 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000
-};
-static const ULONG c_FrameRateListNumber = sizeof(c_FrameRateList) / sizeof(c_FrameRateList[0]);
+// ASIO buffer sizes double at 88.2 and 96 kHz.
+static long BufferCoefficient(ULONG sampleRate)
+{
+    return (sampleRate > 50000) ? 2 : 1;
+}
 
 HRESULT RegisterAsioDriver()
 {
@@ -165,24 +150,14 @@ CUSBAsio::CUSBAsio(
 #ifdef _DEBUG
     _CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_LEAK_CHECK_DF);
 #endif
-    long i;
-
     bool isSuccess = true;
 
-    m_InstanceIndex = InterlockedIncrement(&g_Instance);
+    info_print_(_T("USB ASIO created.\n"));
 
-    info_print_(_T("USB ASIO created, instance %d.\n"), InterlockedCompareExchange(&g_Instance, 0, 0));
-
-    RtlZeroMemory(&m_audioProperty, sizeof(UAC_AUDIO_PROPERTY));
-
-    GetDesiredPath();
-
-    m_usbDeviceHandle = OpenUsbDevice((const LPGUID)&KSCATEGORY_AUDIO, c_ServiceName, c_ReferenceName, m_desiredPath);
+    m_usbDeviceHandle = OpenUsbDevice((const LPGUID)&KSCATEGORY_AUDIO, c_ServiceName, c_ReferenceName);
     if (m_usbDeviceHandle == INVALID_HANDLE_VALUE)
     {
-        TCHAR messageString[ERROR_MESSAGE_LENGTH] = {0};
-        LoadString(GetModuleHandle(ASIODRV_NAME), IDS_ERRMSG_CONSTRUCT, messageString, sizeof(messageString) / sizeof(messageString[0]));
-        _tcscpy_s(m_errorMessage, ERROR_MESSAGE_LENGTH, messageString);
+        SetErrorMessage(IDS_ERRMSG_CONSTRUCT);
         return;
     }
 
@@ -202,14 +177,11 @@ CUSBAsio::CUSBAsio(
 
     if (!isSuccess)
     {
-        TCHAR messageString[ERROR_MESSAGE_LENGTH] = {0};
-        LoadString(GetModuleHandle(ASIODRV_NAME), IDS_ERRMSG_CONSTRUCT, messageString, sizeof(messageString) / sizeof(messageString[0]));
-        _tcscpy_s(m_errorMessage, ERROR_MESSAGE_LENGTH, messageString);
+        SetErrorMessage(IDS_ERRMSG_CONSTRUCT);
         CloseHandle(m_usbDeviceHandle);
         m_usbDeviceHandle = INVALID_HANDLE_VALUE;
+        return;
     }
-
-    m_threadPriority = 2;
 
     isSuccess = GetPeriodFrames(m_usbDeviceHandle, &m_blockFrames);
     if (isSuccess != true)
@@ -217,24 +189,10 @@ CUSBAsio::CUSBAsio(
         m_blockFrames = UAC_DEFAULT_ASIO_BUFFER_SIZE;
     }
 
-    m_callbacks = 0;
-
     isSuccess = ObtainDeviceParameter();
     if (!isSuccess)
     {
         return;
-    }
-
-    switch (m_audioProperty.CurrentSampleFormat)
-    {
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_PCM:
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_IEEE_FLOAT:
-        m_requestedSampleFormat = kASIOPCMFormat;
-        break;
-    default:
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_PCM8:
-        m_requestedSampleFormat = kASIOFormatInvalid;
-        break;
     }
 
     GetClockInfo(m_usbDeviceHandle, &m_clockInfo);
@@ -247,30 +205,12 @@ CUSBAsio::CUSBAsio(
     m_outputReadyBlockEvent = CreateEvent(nullptr, FALSE, FALSE, nullptr);
 
     auto beginThreadResult = _beginthreadex(nullptr, 0, AsioResetThread, this, 0, nullptr);
-    ;
     if (beginThreadResult <= 0)
     {
         return;
     }
     m_asioResetThread = (HANDLE)beginThreadResult;
     SetThreadPriority(m_asioResetThread, THREAD_PRIORITY_ABOVE_NORMAL);
-
-    m_samplePosition = 0;
-    m_isActive = false;
-    m_isStarted = false;
-    m_isTimeInfoMode = false;
-    m_isTcRead = false;
-    for (i = 0; i < NUMOFINPUTS; i++)
-    {
-        m_inputBuffers[i] = 0;
-        m_inMap[i] = 0;
-    }
-    for (i = 0; i < NUMOFOUTPUTS; i++)
-    {
-        m_outputBuffers[i] = 0;
-        m_outMap[i] = 0;
-    }
-    m_toggle = 0;
 }
 
 CUSBAsio::~CUSBAsio()
@@ -286,10 +226,6 @@ CUSBAsio::~CUSBAsio()
     if (m_clockInfo != nullptr)
     {
         delete[] ((UCHAR *)m_clockInfo);
-    }
-    if (m_desiredPath != nullptr)
-    {
-        delete[] m_desiredPath;
     }
     if (m_usbDeviceHandle != INVALID_HANDLE_VALUE)
     {
@@ -324,9 +260,7 @@ CUSBAsio::~CUSBAsio()
         CloseHandle(m_outputReadyBlockEvent);
     }
 
-    InterlockedDecrement(&g_Instance);
-
-    info_print_(_T("USB ASIO destructed, instance %d.\n"), InterlockedCompareExchange(&g_Instance, 0, 0));
+    info_print_(_T("USB ASIO destructed.\n"));
 }
 
 _Use_decl_annotations_
@@ -350,13 +284,6 @@ void CUSBAsio::getErrorMessage(char * errorMessage)
 {
     info_print_(_T("getErrorMessage\n"));
 
-    size_t size = _tcslen(m_errorMessage) + 1;
-    size = min(size, ERROR_MESSAGE_LENGTH);
-
-#ifdef _UNICODE
-    // TCHAR is wchar_t -> convert wide char to multibyte
-    WideCharToMultiByte(CP_ACP, 0, m_errorMessage, -1, errorMessage, ERROR_MESSAGE_LENGTH, NULL, NULL);
-#else
     // The buffer size for errorMessage is determined by the host DAW.
     //
     // To detect this issue, debug builds of this driver intentionally rely on
@@ -373,17 +300,14 @@ void CUSBAsio::getErrorMessage(char * errorMessage)
     //
     // TCHAR is char -> direct copy
     strcpy_s(errorMessage, ERROR_MESSAGE_LENGTH, m_errorMessage);
-#endif
 }
 
 _Use_decl_annotations_
 ASIOBool CUSBAsio::init(void * /* sysRef */)
 {
     info_print_(_T("init\n"));
-    // Due to a change in the error handling policy, it has been changed to return an error if an error occurs in CUSBAsio::CUSBAsio ().
-    if (m_usbDeviceHandle == INVALID_HANDLE_VALUE || m_inputLatency == 0 || m_outputLatency == 0)
+    if (!IsReady())
     {
-        // Error in CUSBAsio::CUSBAsio ()
         return ASIOFalse;
     }
     return ASIOTrue;
@@ -392,7 +316,7 @@ ASIOBool CUSBAsio::init(void * /* sysRef */)
 ASIOError CUSBAsio::start()
 {
     info_print_(_T("start\n"));
-    if (m_usbDeviceHandle == INVALID_HANDLE_VALUE || m_inputLatency == 0 || m_outputLatency == 0)
+    if (!IsReady())
     {
         return ASE_NotPresent;
     }
@@ -407,10 +331,6 @@ ASIOError CUSBAsio::start()
         m_samplePosition = 0;
         m_theSystemTime.lo = m_theSystemTime.hi = 0;
         m_toggle = 0;
-
-        m_initialSystemTime = 0;
-        m_calculatedSystemTime = 0;
-        m_initialKernelTime = 0;
 
         m_isStarted = true;
 
@@ -429,7 +349,7 @@ ASIOError CUSBAsio::stop()
 {
     info_print_(_T("stop\n"));
 
-    if (m_usbDeviceHandle == INVALID_HANDLE_VALUE || m_inputLatency == 0 || m_outputLatency == 0)
+    if (!IsReady())
     {
         return ASE_NotPresent;
     }
@@ -453,11 +373,10 @@ ASIOError CUSBAsio::getChannels(ASIOInt32 * numInputChannels, ASIOInt32 * numOut
     {
         return ASE_InvalidParameter;
     }
-    if (m_usbDeviceHandle == INVALID_HANDLE_VALUE || m_inputLatency == 0 || m_outputLatency == 0)
+    if (!IsReady())
     {
         *numInputChannels = 0;
         *numOutputChannels = 0;
-        // No error is returned even if the hardware is unusable. -> Error handling policy changed: ASE_NotPresent is returned.
         return ASE_NotPresent;
     }
     {
@@ -474,17 +393,17 @@ ASIOError CUSBAsio::getLatencies(ASIOInt32 * inputLatency, ASIOInt32 * outputLat
 {
     info_print_(_T("getLatencies\n"));
 
-    *inputLatency = 0;
-    *outputLatency = 0;
-
-    if (m_usbDeviceHandle == INVALID_HANDLE_VALUE || m_inputLatency == 0 || m_outputLatency == 0)
-    {
-        // No error is returned even if the hardware is unusable. -> Error handling policy changed: ASE_NotPresent is returned.
-        return ASE_NotPresent;
-    }
     if (inputLatency == nullptr || outputLatency == nullptr)
     {
         return ASE_InvalidParameter;
+    }
+
+    *inputLatency = 0;
+    *outputLatency = 0;
+
+    if (!IsReady())
+    {
+        return ASE_NotPresent;
     }
 
     if (!GetLatency())
@@ -495,7 +414,6 @@ ASIOError CUSBAsio::getLatencies(ASIOInt32 * inputLatency, ASIOInt32 * outputLat
     *inputLatency = m_inputLatency;
     *outputLatency = m_outputLatency;
 
-    // >>comment-002<<
     return ASE_OK;
 }
 
@@ -504,19 +422,19 @@ ASIOError CUSBAsio::getBufferSize(ASIOInt32 * minSize, ASIOInt32 * maxSize, ASIO
 {
     info_print_(_T("getBufferSize\n"));
 
+    if (minSize == nullptr || maxSize == nullptr || preferredSize == nullptr || granularity == nullptr)
+    {
+        return ASE_InvalidParameter;
+    }
+
     *minSize = 0;
     *maxSize = 0;
     *preferredSize = 0;
     *granularity = 0;
 
-    if (m_usbDeviceHandle == INVALID_HANDLE_VALUE || m_inputLatency == 0 || m_outputLatency == 0)
+    if (!IsReady())
     {
-        // No error is returned even if the hardware is unusable. -> Error handling policy changed: ASE_NotPresent is returned.
         return ASE_NotPresent;
-    }
-    if (minSize == nullptr || maxSize == nullptr || preferredSize == nullptr || granularity == nullptr)
-    {
-        return ASE_InvalidParameter;
     }
     *minSize = *maxSize = *preferredSize = m_blockFrames; // allow this size only
     *granularity = 0;
@@ -529,28 +447,16 @@ _Use_decl_annotations_
 ASIOError CUSBAsio::canSampleRate(ASIOSampleRate sampleRate)
 {
     info_print_(_T("canSampleRate\n"));
-    if (m_usbDeviceHandle == INVALID_HANDLE_VALUE || m_inputLatency == 0 || m_outputLatency == 0)
+    if (!IsReady())
     {
-        // No error is returned even if the hardware is unusable. -> Error handling policy changed: ASE_NotPresent is returned.
         return ASE_NotPresent;
     }
     info_print_(_T("requested %lf Hz\n"), sampleRate);
 
+    // The KA6 has these four and no others.
+    if (sampleRate == 44100. || sampleRate == 48000. || sampleRate == 88200. || sampleRate == 96000.)
     {
-        auto        lockDevice = m_deviceInfoCS.lock();
-        const ULONG requiredFrameRate = (ULONG)sampleRate;
-
-        if ((m_requestedSampleFormat == kASIOPCMFormat) && ((m_audioProperty.SupportedSampleFormats & GetSupportedSampleFormats()) != 0))
-        {
-            for (ULONG index = 0; index < c_FrameRateListNumber; ++index)
-            {
-                if ((requiredFrameRate == c_FrameRateList[index]) && ((m_audioProperty.SupportedSampleRate & (1 << index)) != 0))
-                {
-                    info_print_(_T("This device works at requested sample rate.\n"));
-                    return ASE_OK;
-                }
-            }
-        }
+        return ASE_OK;
     }
     info_print_(_T("This device does not work at requested sample rate.\n"));
     return ASE_NoClock;
@@ -559,7 +465,7 @@ ASIOError CUSBAsio::canSampleRate(ASIOSampleRate sampleRate)
 _Use_decl_annotations_
 ASIOError CUSBAsio::getSampleRate(ASIOSampleRate * sampleRate)
 {
-    verbose_print_(_T("getSampleRate\n"));
+    info_print_(_T("getSampleRate\n"));
 
     if (sampleRate == nullptr)
     {
@@ -568,9 +474,8 @@ ASIOError CUSBAsio::getSampleRate(ASIOSampleRate * sampleRate)
 
     *sampleRate = {};
 
-    if (m_usbDeviceHandle == INVALID_HANDLE_VALUE || m_inputLatency == 0 || m_outputLatency == 0)
+    if (!IsReady())
     {
-        // No error is returned even if the hardware is unusable. -> Error handling policy changed: ASE_NotPresent is returned.
         return ASE_NotPresent;
     }
     // Do not return 0 because some DAWs will crash due to division by 0.
@@ -587,9 +492,8 @@ ASIOError CUSBAsio::getSampleRate(ASIOSampleRate * sampleRate)
 _Use_decl_annotations_
 ASIOError CUSBAsio::setSampleRate(ASIOSampleRate sampleRate)
 {
-    if (m_usbDeviceHandle == INVALID_HANDLE_VALUE || m_inputLatency == 0 || m_outputLatency == 0)
+    if (!IsReady())
     {
-        // No error is returned even if the hardware is unusable. -> Error handling policy changed: ASE_NotPresent is returned.
         return ASE_NotPresent;
     }
     info_print_(_T("setSampleRate\n"));
@@ -604,47 +508,7 @@ ASIOError CUSBAsio::setSampleRate(ASIOSampleRate sampleRate)
 
         if (sampleRate != this->m_sampleRate)
         {
-            BOOL  result = FALSE;
-            ULONG sampleFormat;
-            if (m_requestedSampleFormat != kASIOPCMFormat)
-            {
-                return ASE_NoClock;
-            }
-            if ((m_audioProperty.CurrentSampleFormat != UACSampleFormat::UAC_SAMPLE_FORMAT_PCM) && (m_audioProperty.CurrentSampleFormat == UACSampleFormat::UAC_SAMPLE_FORMAT_IEEE_FLOAT))
-            {
-                if (m_audioProperty.SupportedSampleFormats & (1 << toULong(UACSampleFormat::UAC_SAMPLE_FORMAT_IEEE_FLOAT)))
-                {
-                    sampleFormat = toULong(UACSampleFormat::UAC_SAMPLE_FORMAT_IEEE_FLOAT);
-                }
-                else if (m_audioProperty.SupportedSampleFormats & (1 << toULong(UACSampleFormat::UAC_SAMPLE_FORMAT_PCM)))
-                {
-                    sampleFormat = toULong(UACSampleFormat::UAC_SAMPLE_FORMAT_PCM);
-                }
-                else
-                {
-                    return ASE_NoClock;
-                }
-            }
-            else
-            {
-                sampleFormat = toULong(m_audioProperty.CurrentSampleFormat);
-            }
-
-            result = SetSampleFormat(m_usbDeviceHandle, sampleFormat);
-            ULONG frameRate = (ULONG)sampleRate;
-
-            for (ULONG i = 0; i < c_FrameRateListNumber; ++i)
-            {
-                if (frameRate == c_FrameRateList[i] &&
-                    ((m_audioProperty.SupportedSampleRate & (1 << i)) != 0))
-                {
-                    info_print_(_T("This device works at requested sample rate.\n"));
-                    result = ChangeSampleRate(m_usbDeviceHandle, frameRate);
-                    break;
-                }
-            }
-
-            if (!result)
+            if (!ChangeSampleRate(m_usbDeviceHandle, (ULONG)sampleRate))
             {
                 // The rate is refused while an external clock is in use and has a different one.
                 return ASE_NoClock;
@@ -663,7 +527,7 @@ ASIOError CUSBAsio::setSampleRate(ASIOSampleRate sampleRate)
 _Use_decl_annotations_
 ASIOError CUSBAsio::getClockSources(ASIOClockSource * clocks, ASIOInt32 * numSources)
 {
-    verbose_print_(_T("getClockSources\n"));
+    info_print_(_T("getClockSources\n"));
 
     if ((clocks == nullptr) || (numSources == nullptr))
     {
@@ -678,9 +542,8 @@ ASIOError CUSBAsio::getClockSources(ASIOClockSource * clocks, ASIOInt32 * numSou
     }
     *clocks = {};
 
-    if ((m_usbDeviceHandle == INVALID_HANDLE_VALUE) || (m_inputLatency == 0) || (m_outputLatency == 0))
+    if (!IsReady())
     {
-        // No error is returned even if the hardware is unusable. -> Error handling policy changed: ASE_NotPresent is returned.
         *numSources = 0;
         return ASE_NotPresent;
     }
@@ -738,9 +601,8 @@ ASIOError CUSBAsio::setClockSource(ASIOInt32 index)
 {
     info_print_(_T("setClockSource\n"));
     BOOL result = FALSE;
-    if (m_usbDeviceHandle == INVALID_HANDLE_VALUE || m_inputLatency == 0 || m_outputLatency == 0)
+    if (!IsReady())
     {
-        // No error is returned even if the hardware is unusable. -> Error handling policy changed: ASE_NotPresent is returned.
         return ASE_NotPresent;
     }
     {
@@ -781,9 +643,8 @@ ASIOError CUSBAsio::getSamplePosition(ASIOSamples * samplePosition, ASIOTimeStam
     *samplePosition = {};
     *timeStamp = {};
 
-    if (m_usbDeviceHandle == INVALID_HANDLE_VALUE || m_inputLatency == 0 || m_outputLatency == 0)
+    if (!IsReady())
     {
-        // No error is returned even if the hardware is unusable. -> Error handling policy changed: ASE_NotPresent is returned.
         return ASE_NotPresent;
     }
     timeStamp->lo = m_theSystemTime.lo;
@@ -805,16 +666,15 @@ ASIOError CUSBAsio::getSamplePosition(ASIOSamples * samplePosition, ASIOTimeStam
 _Use_decl_annotations_
 ASIOError CUSBAsio::getChannelInfo(ASIOChannelInfo * info)
 {
-    verbose_print_(_T("getChannelInfo\n"));
+    info_print_(_T("getChannelInfo\n"));
 
     if (info == nullptr)
     {
         return ASE_InvalidParameter;
     }
 
-    if (m_usbDeviceHandle == INVALID_HANDLE_VALUE || m_inputLatency == 0 || m_outputLatency == 0)
+    if (!IsReady())
     {
-        // No error is returned even if the hardware is unusable. -> Error handling policy changed: ASE_NotPresent is returned.
         return ASE_NotPresent;
     }
     {
@@ -823,15 +683,7 @@ ASIOError CUSBAsio::getChannelInfo(ASIOChannelInfo * info)
         {
             return ASE_InvalidParameter;
         }
-        switch (m_requestedSampleFormat)
-        {
-        case kASIODSDFormat:
-            info->type = ASIOSTDSDInt8MSB1;
-            break;
-        default:
-            info->type = toInt(m_audioProperty.SampleType);
-            break;
-        }
+        info->type = toInt(m_audioProperty.SampleType);
         info->channelGroup = 0;
         info->isActive = ASIOFalse;
         ULONG i;
@@ -867,11 +719,7 @@ ASIOError CUSBAsio::getChannelInfo(ASIOChannelInfo * info)
             info->name
         );
     }
-#ifdef _UNICODE
-    info_print_(_T("getChannelInfo(): channel %d, isInput %d, isActive %d, channelGroup %d, type %d, name %S\n"), info->channel, info->isInput, info->isActive, info->channelGroup, info->type, info->name);
-#else
     info_print_(_T("getChannelInfo(): channel %d, isInput %d, isActive %d, channelGroup %d, type %d, name %s\n"), info->channel, info->isInput, info->isActive, info->channelGroup, info->type, info->name);
-#endif
 
     return ASE_OK;
 }
@@ -884,9 +732,8 @@ ASIOError CUSBAsio::createBuffers(ASIOBufferInfo * bufferInfos, ASIOInt32 numCha
     long             i;
     BOOL             result = FALSE;
 
-    if (m_usbDeviceHandle == INVALID_HANDLE_VALUE || m_inputLatency == 0 || m_outputLatency == 0)
+    if (!IsReady())
     {
-        // No error is returned even if the hardware is unusable. -> Error handling policy changed: ASE_NotPresent is returned.
         info_print_(_T("createBuffers : device not ready.\n"));
         return ASE_NotPresent;
     }
@@ -895,9 +742,9 @@ ASIOError CUSBAsio::createBuffers(ASIOBufferInfo * bufferInfos, ASIOInt32 numCha
         return ASE_InvalidParameter;
     }
 
-    if (m_requestedSampleFormat == kASIOPCMFormat && (ULONG)m_sampleRate != m_audioProperty.SampleRate)
+    if ((ULONG)m_sampleRate != m_audioProperty.SampleRate)
     {
-        info_print_(_T("createBuffers : invalid format, format req %u, cur %u, fs req %lf, cur %u.\n"), m_requestedSampleFormat, m_audioProperty.CurrentSampleFormat, m_sampleRate, m_audioProperty.SampleRate);
+        info_print_(_T("createBuffers : wrong rate, requested %lf, current %u.\n"), m_sampleRate, m_audioProperty.SampleRate);
         return ASE_InvalidMode;
     }
 
@@ -943,7 +790,6 @@ ASIOError CUSBAsio::createBuffers(ASIOBufferInfo * bufferInfos, ASIOInt32 numCha
         {
             auto lockDevice = m_deviceInfoCS.lock();
 
-            // >>comment-003<<
             result = StopAsioStream(m_usbDeviceHandle);
 
             result = UnsetAsioBuffer(m_usbDeviceHandle);
@@ -1008,51 +854,24 @@ ASIOError CUSBAsio::createBuffers(ASIOBufferInfo * bufferInfos, ASIOInt32 numCha
             if (bufferSize != m_blockFrames)
             {
                 info_print_(_T("createBuffers : requested buffer size %u differs from preferred %u.\n"), bufferSize, m_blockFrames);
-#if false
-                m_blockFrames = bufferSize;
-                m_isRequireAsioReset = true;
-                SetEvent(m_asioResetEvent);
-#else
                 //
                 // Return an error if the specified ASIO buffer size differs from the kernel driver setting, to support applications that cannot handle kAsioResetRequest immediately after ASIOCreateBuffers().
                 //
                 error = ASE_InvalidMode;
                 return error;
-#endif
-            }
-
-            ULONG bytesPerSample = 0;
-            switch (m_audioProperty.SampleType)
-            {
-            case UACSampleType::UACSTInt16LSB:
-                bytesPerSample = 2;
-                break;
-            case UACSampleType::UACSTInt24LSB:
-                bytesPerSample = 3;
-                break;
-            case UACSampleType::UACSTInt32LSB16:
-            case UACSampleType::UACSTInt32LSB20:
-            case UACSampleType::UACSTInt32LSB24:
-            case UACSampleType::UACSTInt32LSB:
-            case UACSampleType::UACSTFloat32LSB:
-                bytesPerSample = 4;
-                break;
-            default:
-                bytesPerSample = 2;
-                break;
             }
 
             ULONG blockFrames = 0, bufferSizeBytes = 0, playDataSize = 0, recDataSize = 0;
             ULONG playSize = 0, recSize = 0, playAllocSize = 0;
 
-            // bufferSizeBytes = m_blockFrames * bytesPerSample;
+            // bufferSizeBytes = m_blockFrames * c_BytesPerSample;
             // playSize = sizeof(UAC_ASIO_PLAY_BUFFER_HEADER) + m_outAvailableChannels * bufferSizeBytes * 2;
             // recSize = sizeof(UAC_ASIO_REC_BUFFER_HEADER) + m_inAvailableChannels * bufferSizeBytes * 2;
             // playAllocSize = sizeof(KSPROPERTY) + playSize;
             // playDataSize = m_outAvailableChannels * bufferSizeBytes * 2;
             if (m_blockFrames <= 0 ||
                 FAILED(LongToULong(m_blockFrames, &blockFrames)) ||
-                FAILED(ULongMult(blockFrames, bytesPerSample, &bufferSizeBytes)) ||
+                FAILED(ULongMult(blockFrames, c_BytesPerSample, &bufferSizeBytes)) ||
                 FAILED(ULongMult(m_outAvailableChannels, bufferSizeBytes, &playDataSize)) ||
                 FAILED(ULongMult(playDataSize, 2, &playDataSize)) ||
                 FAILED(ULongAdd(sizeof(UAC_ASIO_PLAY_BUFFER_HEADER), playDataSize, &playSize)) ||
@@ -1084,11 +903,6 @@ ASIOError CUSBAsio::createBuffers(ASIOBufferInfo * bufferInfos, ASIOInt32 numCha
                 ZeroMemory((void *)m_driverPlayBuffer, playSize);
                 ZeroMemory((void *)m_driverRecBuffer, recSize);
 
-                if (m_audioProperty.CurrentSampleFormat != UACSampleFormat::UAC_SAMPLE_FORMAT_PCM)
-                {
-                    FillMemory((void *)(m_driverPlayBuffer + sizeof(UAC_ASIO_PLAY_BUFFER_HEADER)), playDataSize, DSD_ZERO_BYTE);
-                }
-
                 m_playReadyPosition = 0LL;
 
                 m_activeInputs = 0;
@@ -1098,17 +912,17 @@ ASIOError CUSBAsio::createBuffers(ASIOBufferInfo * bufferInfos, ASIOInt32 numCha
                 {
                     if (info->isInput)
                     {
-                        m_inputBuffers[m_activeInputs] = m_driverRecBuffer + sizeof(UAC_ASIO_REC_BUFFER_HEADER) + bufferSizeBytes * 2 * info->channelNum;
-                        info->buffers[0] = (void *)(m_inputBuffers[m_activeInputs]);
-                        info->buffers[1] = (void *)(m_inputBuffers[m_activeInputs] + bufferSizeBytes);
+                        volatile UCHAR * buffer = m_driverRecBuffer + sizeof(UAC_ASIO_REC_BUFFER_HEADER) + bufferSizeBytes * 2 * info->channelNum;
+                        info->buffers[0] = (void *)buffer;
+                        info->buffers[1] = (void *)(buffer + bufferSizeBytes);
                         m_inMap[m_activeInputs] = info->channelNum;
                         ++m_activeInputs;
                     }
                     else // output
                     {
-                        m_outputBuffers[m_activeOutputs] = m_driverPlayBuffer + sizeof(UAC_ASIO_PLAY_BUFFER_HEADER) + bufferSizeBytes * 2 * info->channelNum;
-                        info->buffers[0] = (void *)(m_outputBuffers[m_activeOutputs]);
-                        info->buffers[1] = (void *)(m_outputBuffers[m_activeOutputs] + bufferSizeBytes);
+                        UCHAR * buffer = m_driverPlayBuffer + sizeof(UAC_ASIO_PLAY_BUFFER_HEADER) + bufferSizeBytes * 2 * info->channelNum;
+                        info->buffers[0] = (void *)buffer;
+                        info->buffers[1] = (void *)(buffer + bufferSizeBytes);
                         m_outMap[m_activeOutputs] = info->channelNum;
                         ++m_activeOutputs;
                     }
@@ -1149,15 +963,9 @@ ASIOError CUSBAsio::createBuffers(ASIOBufferInfo * bufferInfos, ASIOInt32 numCha
                 playHdr->PlayChannelsMap = playChannelsMap;
                 playHdr->RecChannelsMap = recChannelsMap;
                 recHdr->HeaderLength = sizeof(UAC_ASIO_REC_BUFFER_HEADER);
-#ifdef _WIN64
                 playHdr->NotificationEvent.p64 = m_notificationEvent;
                 playHdr->OutputReadyEvent.p64 = m_outputReadyEvent;
                 playHdr->DeviceReadyEvent.p64 = m_deviceReadyEvent;
-#else // _WIN64
-                playHdr->NotificationEvent = m_notificationEvent;
-                playHdr->OutputReadyEvent = m_outputReadyEvent;
-                playHdr->DeviceReadyEvent = m_deviceReadyEvent;
-#endif
                 playHdr->Training = 0;
                 result = SetAsioBuffer(m_usbDeviceHandle, m_driverPlayBufferWithKsProperty, sizeof(KSPROPERTY) + playSize, (UCHAR *)m_driverRecBuffer, recSize);
 
@@ -1166,9 +974,7 @@ ASIOError CUSBAsio::createBuffers(ASIOBufferInfo * bufferInfos, ASIOInt32 numCha
                     DWORD lastError = GetLastError();
                     if (lastError == ERROR_REVISION_MISMATCH)
                     {
-                        TCHAR messageString[ERROR_MESSAGE_LENGTH] = {0};
-                        LoadString(GetModuleHandle(ASIODRV_NAME), IDS_ERRMSG_VERSION_MISMATCH, messageString, sizeof(messageString) / sizeof(messageString[0]));
-                        _tcscpy_s(m_errorMessage, ERROR_MESSAGE_LENGTH, messageString);
+                        SetErrorMessage(IDS_ERRMSG_VERSION_MISMATCH);
                         info_print_(_T("createBuffers : driver version mismatch.\n"));
                     }
                     else
@@ -1214,9 +1020,8 @@ ASIOError CUSBAsio::disposeBuffers()
     info_print_(_T("disposeBuffers\n"));
     BOOL result;
 
-    if (m_usbDeviceHandle == INVALID_HANDLE_VALUE || m_inputLatency == 0 || m_outputLatency == 0)
+    if (!IsReady())
     {
-        // No error is returned even if the hardware is unusable. -> Error handling policy changed: ASE_NotPresent is returned.
         info_print_(_T("disposeBuffers : device not ready.\n"));
         return ASE_NotPresent;
     }
@@ -1276,13 +1081,7 @@ ASIOError CUSBAsio::controlPanel()
 {
     info_print_(_T("controlPanel\n"));
 
-    BOOL result = ExecuteControlPanel();
-    if (!result)
-    {
-        // If the Cancel button is pressed.
-        return ASE_OK;
-    }
-
+    ExecuteControlPanel();
     return ASE_OK;
 }
 
@@ -1291,105 +1090,39 @@ ASIOError CUSBAsio::future(ASIOInt32 selector, void * option) // !!! check prope
 {
     switch (selector)
     {
-    case kAsioEnableTimeCodeRead:
-        return ASE_NotPresent;
-    case kAsioDisableTimeCodeRead:
-        return ASE_NotPresent;
-    case kAsioSetInputMonitor:
-        return ASE_NotPresent;
-    case kAsioTransport:
-        return ASE_NotPresent;
-    case kAsioSetInputGain:
-        return ASE_NotPresent;
-    case kAsioGetInputMeter:
-        return ASE_NotPresent;
-    case kAsioSetOutputGain:
-        return ASE_NotPresent;
-    case kAsioGetOutputMeter:
-        return ASE_NotPresent;
-    case kAsioCanInputMonitor:
-        return ASE_NotPresent;
     case kAsioCanTimeInfo:
         return ASE_SUCCESS;
+    case kAsioCanReportOverload:
+        m_isSupportDropoutDetection = true;
+        return ASE_SUCCESS;
+    // The KA6 only has PCM.
+    case kAsioSetIoFormat:
+    case kAsioCanDoIoFormat:
+        return ((option != nullptr) && (((ASIOIoFormat *)option)->FormatType == kASIOPCMFormat)) ? ASE_SUCCESS : ASE_NotPresent;
+    case kAsioGetIoFormat:
+        if (option == nullptr)
+        {
+            return ASE_NotPresent;
+        }
+        ((ASIOIoFormat *)option)->FormatType = kASIOPCMFormat;
+        return ASE_SUCCESS;
+    case kAsioEnableTimeCodeRead:
+    case kAsioDisableTimeCodeRead:
+    case kAsioSetInputMonitor:
+    case kAsioTransport:
+    case kAsioSetInputGain:
+    case kAsioGetInputMeter:
+    case kAsioSetOutputGain:
+    case kAsioGetOutputMeter:
+    case kAsioCanInputMonitor:
     case kAsioCanTimeCode:
-        return ASE_NotPresent;
     case kAsioCanTransport:
-        return ASE_NotPresent;
     case kAsioCanInputGain:
-        return ASE_NotPresent;
     case kAsioCanInputMeter:
-        return ASE_NotPresent;
     case kAsioCanOutputGain:
-        return ASE_NotPresent;
     case kAsioCanOutputMeter:
-        return ASE_NotPresent;
     case kAsioOptionalOne:
         return ASE_NotPresent;
-    case kAsioSetIoFormat: {
-        if (option == nullptr)
-        {
-            return ASE_NotPresent;
-        }
-        ASIOIoFormat * requestedFormat = (ASIOIoFormat *)option;
-        info_print_(_T("kAsioSetIoFormat request. Device supported 0x%x, current %u, requested %u.\n"), m_audioProperty.SupportedSampleFormats, m_audioProperty.CurrentSampleFormat, requestedFormat->FormatType);
-        auto lockClient = m_clientInfoCS.lock();
-
-        if ((requestedFormat->FormatType == kASIOPCMFormat) && ((m_audioProperty.SupportedSampleFormats & GetSupportedSampleFormats()) != 0))
-        {
-            m_requestedSampleFormat = requestedFormat->FormatType;
-            return ASE_SUCCESS;
-        }
-        else
-        {
-            return ASE_NotPresent;
-        }
-    }
-    case kAsioGetIoFormat: {
-        if (option == nullptr)
-        {
-            return ASE_NotPresent;
-        }
-        ASIOIoFormat * requestedFormat = (ASIOIoFormat *)option;
-        info_print_(_T("kAsioGetIoFormat request. Device supported 0x%x, current %u.\n"), m_audioProperty.SupportedSampleFormats, m_audioProperty.CurrentSampleFormat);
-        if ((m_audioProperty.SupportedSampleFormats & GetSupportedSampleFormats()) != 0)
-        {
-            requestedFormat->FormatType = m_requestedSampleFormat;
-            return ASE_SUCCESS;
-        }
-        else
-        {
-            return ASE_NotPresent;
-        }
-    }
-    case kAsioCanDoIoFormat: {
-        if (option == nullptr)
-        {
-            return ASE_NotPresent;
-        }
-        ASIOIoFormat * requestedFormat = (ASIOIoFormat *)option;
-        info_print_(_T("kAsioCanDoIoFormat. Device supported %u, current 0x%x, requested %u.\n"), m_audioProperty.SupportedSampleFormats, m_audioProperty.CurrentSampleFormat, requestedFormat->FormatType);
-        if ((requestedFormat->FormatType == kASIOPCMFormat) && ((m_audioProperty.SupportedSampleFormats & GetSupportedSampleFormats()) != 0))
-        {
-            return ASE_SUCCESS;
-        }
-        else
-        {
-            return ASE_NotPresent;
-        }
-    }
-    case kAsioCanReportOverload: {
-        if (m_isDropoutDetectionSetting)
-        {
-            m_isSupportDropoutDetection = true;
-            info_print_(_T("kAsioCanReportOverload request.\n"));
-            return ASE_SUCCESS;
-        }
-        else
-        {
-            m_isSupportDropoutDetection = false;
-            return ASE_NotPresent;
-        }
-    }
     case kAsioGetInternalBufferSamples: {
         if (option == nullptr)
         {
@@ -1433,11 +1166,6 @@ void CUSBAsio::BufferSwitchX()
     m_asioTime.timeInfo.flags &= ~(kSampleRateChanged | kClockSourceChanged);
 }
 
-ULONG CUSBAsio::GetSupportedSampleFormats()
-{
-    return ((1 << toULong(UACSampleFormat::UAC_SAMPLE_FORMAT_PCM)) | (1 << toULong(UACSampleFormat::UAC_SAMPLE_FORMAT_IEEE_FLOAT)));
-}
-
 ASIOError CUSBAsio::outputReady()
 {
     if (!m_isActive)
@@ -1457,65 +1185,27 @@ ASIOError CUSBAsio::outputReady()
     return ASE_OK;
 }
 
-_Use_decl_annotations_
-ULONG CUSBAsio::CalcInputLatency(
-    ULONG samplingRate,
-    ULONG periodFrames,
-    ULONG classicFramesPerIrp,
-    LONG /* outputFrameDelay */,
-    LONG  latencyOffset,
-    ULONG bufferOperationThread,
-    ULONG inBufferOperationOffset,
-    ULONG /* outBufferOperationOffset */,
-    ULONG packetsPerMs
-)
+// The constructor leaves these unset if the KA6 could not be opened.
+bool CUSBAsio::IsReady() const
 {
-    double latency;
-
-    if (bufferOperationThread)
-    {
-        latency = periodFrames + ((double)samplingRate * (double)((classicFramesPerIrp * packetsPerMs) + inBufferOperationOffset)) / (packetsPerMs * 1000) + latencyOffset;
-    }
-    else
-    {
-        latency = periodFrames + ((double)samplingRate * (double)classicFramesPerIrp) / 2000 + latencyOffset;
-    }
-
-    return (ULONG)latency;
+    return m_usbDeviceHandle != INVALID_HANDLE_VALUE && m_inputLatency != 0 && m_outputLatency != 0;
 }
 
 _Use_decl_annotations_
-ULONG CUSBAsio::calcOutputLatency(
-    ULONG samplingRate,
-    ULONG periodFrames,
-    ULONG classicFramesPerIrp,
-    LONG  outputFrameDelay,
-    LONG  latencyOffset,
-    ULONG bufferOperationThread,
-    ULONG /* inBufferOperationOffset */,
-    ULONG outBufferOperationOffset,
-    ULONG packetsPerMs
-)
+void CUSBAsio::SetErrorMessage(UINT id)
 {
-    double latency;
+    LoadString(GetModuleHandle(ASIODRV_NAME), id, m_errorMessage, ERROR_MESSAGE_LENGTH);
+}
 
-    if (bufferOperationThread)
-    {
-        latency = periodFrames + ((double)samplingRate * (double)outBufferOperationOffset) / (packetsPerMs * 1000) + latencyOffset;
-    }
-    else
-    {
-        if (outputFrameDelay == 0)
-        {
-            latency = periodFrames + ((double)samplingRate * (double)classicFramesPerIrp * 3) / 2000 + latencyOffset;
-        }
-        else
-        {
-            latency = periodFrames + ((double)samplingRate * ((double)classicFramesPerIrp + 2 * outputFrameDelay)) / 2000 + latencyOffset;
-        }
-    }
-
-    return (ULONG)latency;
+// Always returns false, for the caller to pass on.
+_Use_decl_annotations_
+bool CUSBAsio::GiveUpDevice(UINT id)
+{
+    SetErrorMessage(id);
+    ReleaseAsioOwnership(m_usbDeviceHandle);
+    CloseHandle(m_usbDeviceHandle);
+    m_usbDeviceHandle = INVALID_HANDLE_VALUE;
+    return false;
 }
 
 //---------------------------------------------------------------------------------------------
@@ -1528,27 +1218,7 @@ bool CUSBAsio::GetLatency()
         return true;
     }
 
-    BOOL       result = FALSE;
-    KSPROPERTY privateProperty{};
-    ULONG      bytesReturned = 0;
-
-    privateProperty.Set = KSPROPSETID_LowLatencyAudio;
-    privateProperty.Flags = KSPROPERTY_TYPE_GET;
-
-    privateProperty.Id = toInt(KsPropertyUACLowLatencyAudio::GetInputLatency);
-
-    result = DeviceIoControl(m_usbDeviceHandle, IOCTL_KS_PROPERTY, &privateProperty, sizeof(KSPROPERTY), &m_inputLatency, sizeof(m_inputLatency), &bytesReturned, nullptr);
-
-    if (result == FALSE)
-    {
-        return false;
-    }
-
-    privateProperty.Id = toInt(KsPropertyUACLowLatencyAudio::GetOutputLatency);
-
-    result = DeviceIoControl(m_usbDeviceHandle, IOCTL_KS_PROPERTY, &privateProperty, sizeof(KSPROPERTY), &m_outputLatency, sizeof(m_outputLatency), &bytesReturned, nullptr);
-
-    if (result == FALSE)
+    if (!GetDriverLatency(m_usbDeviceHandle, &m_inputLatency, &m_outputLatency))
     {
         return false;
     }
@@ -1603,74 +1273,8 @@ bool CUSBAsio::ExecuteControlPanel()
     return true;
 }
 
-bool CUSBAsio::GetDesiredPath()
-{
-    info_print_(_T("CUSBAsio::GetDesiredPath\n"));
-
-    HANDLE targetHandle = OpenUsbDevice((const LPGUID)&KSCATEGORY_AUDIO, c_ServiceName, c_ReferenceName, nullptr);
-
-    if (targetHandle == INVALID_HANDLE_VALUE)
-    {
-        info_print_(_T("targetHandle == INVALID_HANDLE_VALUE\n"));
-        return false;
-    }
-
-    if (m_desiredPath != nullptr)
-    {
-        delete[] m_desiredPath;
-        m_desiredPath = nullptr;
-    }
-
-    WCHAR      asioDevice[MAX_PATH] = {0};
-    bool       isSuccess = false;
-    KSPROPERTY privateProperty{};
-    ULONG      bytesReturned = 0;
-
-    privateProperty.Set = KSPROPSETID_LowLatencyAudio;
-    privateProperty.Flags = KSPROPERTY_TYPE_GET;
-    privateProperty.Id = toInt(KsPropertyUACLowLatencyAudio::GetAsioDevice);
-
-    isSuccess = DeviceIoControl(targetHandle, IOCTL_KS_PROPERTY, &privateProperty, sizeof(KSPROPERTY), asioDevice, sizeof(asioDevice), &bytesReturned, nullptr);
-
-    CloseHandle(targetHandle);
-
-    info_print_(_T("isSuccess = %u\n"), isSuccess);
-
-    info_print_(_T("bytesReturned = %u\n"), bytesReturned);
-
-    info_print_(_T("asioDevice %ls\n"), asioDevice);
-
-    if (!isSuccess)
-    {
-        return isSuccess;
-    }
-
-    m_desiredPath = new (std::nothrow) TCHAR[MAX_PATH];
-
-    if (m_desiredPath == nullptr)
-    {
-        return false;
-    }
-
-    int result = WideCharToMultiByte(CP_ACP, 0, asioDevice, -1, m_desiredPath, MAX_PATH, NULL, NULL);
-
-    info_print_(_T("WideCharToMultiByte result = %d\n"), result);
-
-    if (result == 0)
-    {
-        delete[] m_desiredPath;
-        m_desiredPath = nullptr;
-        return false;
-    }
-
-    info_print_(_T("m_desiredPath %s\n"), m_desiredPath);
-
-    return isSuccess;
-}
-
 bool CUSBAsio::ObtainDeviceParameter()
 {
-    int  bufferCoefficient = 1;
     bool isLatencyObtained = true;
     BOOL result = TRUE;
 
@@ -1687,45 +1291,17 @@ bool CUSBAsio::ObtainDeviceParameter()
         m_inputLatency = 0;
         m_outputLatency = 0;
 
-        if (m_audioProperty.SampleRate > 50000 && m_audioProperty.SampleRate < 99999)
-        {
-            bufferCoefficient = 2;
-        }
-        if (m_audioProperty.SampleRate > 100000 && m_audioProperty.SampleRate < 199999)
-        {
-            bufferCoefficient = 4;
-        }
-        if (m_audioProperty.SampleRate > 200000 && m_audioProperty.SampleRate < 399999)
-        {
-            bufferCoefficient = 8;
-        }
-        if (m_audioProperty.SampleRate > 400000)
-        {
-            bufferCoefficient = 16;
-        }
-        m_blockFrames /= bufferCoefficient;
+        m_blockFrames /= BufferCoefficient(m_audioProperty.SampleRate);
 
         result = GetAudioProperty(m_usbDeviceHandle, &m_audioProperty);
         if (!result || !m_audioProperty.IsAccessible)
         {
             info_print_(_T("failed to obtain device property\n"));
-            TCHAR messageString[ERROR_MESSAGE_LENGTH] = {0};
-            LoadString(GetModuleHandle(ASIODRV_NAME), IDS_ERRMSG_CONSTRUCT, messageString, sizeof(messageString) / sizeof(messageString[0]));
-            _tcscpy_s(m_errorMessage, ERROR_MESSAGE_LENGTH, messageString);
-            ReleaseAsioOwnership(m_usbDeviceHandle);
-            CloseHandle(m_usbDeviceHandle);
-            m_usbDeviceHandle = INVALID_HANDLE_VALUE;
-            return false;
+            return GiveUpDevice(IDS_ERRMSG_CONSTRUCT);
         }
         if ((m_audioProperty.InputAsioChannels < 1) && (m_audioProperty.OutputAsioChannels < 1))
         {
-            TCHAR messageString[ERROR_MESSAGE_LENGTH] = {0};
-            LoadString(GetModuleHandle(ASIODRV_NAME), IDS_ERRMSG_CONSTRUCT, messageString, sizeof(messageString) / sizeof(messageString[0]));
-            _tcscpy_s(m_errorMessage, ERROR_MESSAGE_LENGTH, messageString);
-            ReleaseAsioOwnership(m_usbDeviceHandle);
-            CloseHandle(m_usbDeviceHandle);
-            m_usbDeviceHandle = INVALID_HANDLE_VALUE;
-            return false;
+            return GiveUpDevice(IDS_ERRMSG_CONSTRUCT);
         }
         UCHAR * channelInfoBuffer = nullptr;
         result = GetChannelInfo(m_usbDeviceHandle, (PUAC_GET_CHANNEL_INFO_CONTEXT *)&channelInfoBuffer);
@@ -1735,33 +1311,10 @@ bool CUSBAsio::ObtainDeviceParameter()
         }
         else
         {
-            TCHAR messageString[ERROR_MESSAGE_LENGTH] = {0};
-            LoadString(GetModuleHandle(ASIODRV_NAME), IDS_ERRMSG_CONSTRUCT, messageString, sizeof(messageString) / sizeof(messageString[0]));
-            _tcscpy_s(m_errorMessage, ERROR_MESSAGE_LENGTH, messageString);
-            ReleaseAsioOwnership(m_usbDeviceHandle);
-            CloseHandle(m_usbDeviceHandle);
-            m_usbDeviceHandle = INVALID_HANDLE_VALUE;
-            return false;
+            return GiveUpDevice(IDS_ERRMSG_CONSTRUCT);
         }
 
-        bufferCoefficient = 1;
-        if (m_audioProperty.SampleRate > 50000 && m_audioProperty.SampleRate < 99999)
-        {
-            bufferCoefficient = 2;
-        }
-        if (m_audioProperty.SampleRate > 100000 && m_audioProperty.SampleRate < 199999)
-        {
-            bufferCoefficient = 4;
-        }
-        if (m_audioProperty.SampleRate > 200000 && m_audioProperty.SampleRate < 399999)
-        {
-            bufferCoefficient = 8;
-        }
-        if (m_audioProperty.SampleRate > 400000)
-        {
-            bufferCoefficient = 16;
-        }
-        m_blockFrames *= bufferCoefficient;
+        m_blockFrames *= BufferCoefficient(m_audioProperty.SampleRate);
 
         m_inAvailableChannels = m_audioProperty.InputAsioChannels;
         m_outAvailableChannels = m_audioProperty.OutputAsioChannels;
@@ -1780,14 +1333,7 @@ bool CUSBAsio::ObtainDeviceParameter()
     }
     if (!isLatencyObtained)
     {
-        ReleaseAsioOwnership(m_usbDeviceHandle);
-        CloseHandle(m_usbDeviceHandle);
-        m_usbDeviceHandle = INVALID_HANDLE_VALUE;
-        // >>comment-004<<
-        TCHAR messageString[ERROR_MESSAGE_LENGTH] = {0};
-        LoadString(GetModuleHandle(ASIODRV_NAME), IDS_ERRMSG_LATENCY, messageString, sizeof(messageString) / sizeof(messageString[0]));
-        _tcscpy_s(m_errorMessage, ERROR_MESSAGE_LENGTH, messageString);
-        return false;
+        return GiveUpDevice(IDS_ERRMSG_LATENCY);
     }
     if (m_inAvailableChannels > NUMOFINPUTS)
     {
@@ -1828,7 +1374,7 @@ bool CUSBAsio::RequestClockInfoChange()
     {
         // If the fs/clock source is changed before the buffer is acquired, the device information is acquired again and the latency is calculated again.
         bool result = ObtainDeviceParameter();
-        info_print_(_T("ObtainDeviceParameter() completed, result %u, current rate %u, format %u\n"), result, m_audioProperty.SampleRate, m_audioProperty.CurrentSampleFormat);
+        info_print_(_T("ObtainDeviceParameter() completed, result %u, current rate %u\n"), result, m_audioProperty.SampleRate);
         if (!result)
         {
             return false;
@@ -1847,9 +1393,7 @@ unsigned int __stdcall CUSBAsio::AsioResetThread(void * param)
     ULONG          resetQueue = 0;
     ULONG          resetExecuted = 0;
 
-    InterlockedIncrement(&g_AsioResetThread);
-
-    info_print_(_T("entering ASIO reset thread instance %d.\n"), InterlockedCompareExchange(&g_AsioResetThread, 0, 0));
+    info_print_(_T("entering ASIO reset thread.\n"));
 
     HANDLE handlesForWait[] = {self->m_terminateAsioResetEvent, self->m_asioResetEvent};
 
@@ -1916,8 +1460,7 @@ unsigned int __stdcall CUSBAsio::AsioResetThread(void * param)
         }
     } while (!done);
 
-    info_print_(_T("exiting ASIO reset thread %d.\n"), InterlockedCompareExchange(&g_AsioResetThread, 0, 0));
-    InterlockedDecrement(&g_AsioResetThread);
+    info_print_(_T("exiting ASIO reset thread.\n"));
 
     return 0;
 }
@@ -1937,11 +1480,6 @@ bool CUSBAsio::ThreadStart()
         _tcscpy_s(m_errorMessage, ERROR_MESSAGE_LENGTH, _T("Could not create the ASIO audio thread."));
         return false;
     }
-    if (m_threadPriority == -2)
-    {
-        SetThreadPriority(m_workerThread, THREAD_PRIORITY_TIME_CRITICAL);
-        info_print_(_T("call SetThreadPriority %d.\n"), THREAD_PRIORITY_TIME_CRITICAL);
-    }
     return true;
 }
 
@@ -1953,26 +1491,12 @@ void CUSBAsio::ThreadStop()
     {
         DWORD timeout = (DWORD)(NOTIFICATION_TIMEOUT) * 2;
         status = WaitForSingleObject(m_workerThread, timeout);
-        if (status == WAIT_OBJECT_0)
+        if (status != WAIT_OBJECT_0)
         {
-            CloseHandle(m_workerThread);
+            // It is not killed: a thread that is stuck ends when the application exits.
+            error_print_(_T("the worker thread did not stop in time.\n"));
         }
-        else if (status == WAIT_TIMEOUT)
-        {
-            error_print_("wait timouut. force terminating worker thread.");
-            // Understanding that there is an issue, preventing proper cleanup, call TerminateThread.
-            // TerminateThread(m_workerThread, 0);
-
-            // Implemented without using TerminateThread.
-            // If the thread does not exit within the timeout, it will be forcibly terminated by the OS when the application exits.
-
-            CloseHandle(m_workerThread);
-            InterlockedDecrement(&g_WorkerThread);
-        }
-        else
-        {
-            error_print_(_T("wait timeout.\n"));
-        }
+        CloseHandle(m_workerThread);
     }
     m_workerThread = nullptr;
 }
@@ -1993,46 +1517,22 @@ unsigned int __stdcall CUSBAsio::WorkerThread(void * param)
 {
     CUSBAsio *                            self = (CUSBAsio *)param;
     volatile UAC_ASIO_REC_BUFFER_HEADER * recHdr = (volatile UAC_ASIO_REC_BUFFER_HEADER *)self->m_driverRecBuffer;
-    ULONG                                 wakeup = 0;
     DWORD                                 status = 0;
     bool                                  done = false;
-
-#ifdef ASIO_THREAD_STATISTICS
-    static const ULONG statsSize = 120000;
-    ULONG              statsPos = 0;
-
-    typedef struct ASIO_STATISTICS_
-    {
-        double dueTime;
-    } ASIO_STATISTICS, *PASIO_STATISTICS;
-
-    PASIO_STATISTICS stats = new (std::nothrow) ASIO_STATISTICS[statsSize];
-    LARGE_INTEGER    performanceFreq = {0};
-    QueryPerformanceFrequency(&performanceFreq);
-
-    ULONGLONG lastAsioCallbackPC = {0};
-
-#if defined(INFO_PRINT_)
-    double idealPeriod = (double)(self->m_blockFrames * 1000000) / self->m_sampleRate;
-#endif
-#endif
 
     UAC_ASIO_REC_BUFFER_HEADER curHdr = {0};
     UAC_ASIO_REC_BUFFER_HEADER prevHdr = {0};
     prevHdr.RecBufferPosition = 0 - self->m_blockFrames;
 
-    InterlockedIncrement(&g_WorkerThread);
-
-    info_print_(_T("entering worker thread instance %d.\n"), InterlockedCompareExchange(&g_WorkerThread, 0, 0));
+    info_print_(_T("entering worker thread.\n"));
 
     HANDLE handlesForWait[] = {self->m_stopEvent, self->m_notificationEvent};
 
-    DWORD taskIndex = 0;
-    if (self->m_threadPriority != -2)
+    DWORD  taskIndex = 0;
+    HANDLE hTask = AvSetMmThreadCharacteristics(TEXT("Pro Audio"), &taskIndex);
+    if (hTask != nullptr)
     {
-        HANDLE hTask = AvSetMmThreadCharacteristics(TEXT("Pro Audio"), &taskIndex);
-        AvSetMmThreadPriority(hTask, (AVRT_PRIORITY)self->m_threadPriority);
-        info_print_(_T("call AvSetMmThreadPriority %d.\n"), self->m_threadPriority);
+        AvSetMmThreadPriority(hTask, AVRT_PRIORITY_CRITICAL);
     }
 
     self->BufferSwitch();
@@ -2044,8 +1544,6 @@ unsigned int __stdcall CUSBAsio::WorkerThread(void * param)
     StartAsioStream(self->m_usbDeviceHandle);
 
     DWORD timeout = NOTIFICATION_TIMEOUT;
-
-    recHdr->CallbackRemain = 0;
 
     do
     {
@@ -2126,23 +1624,6 @@ unsigned int __stdcall CUSBAsio::WorkerThread(void * param)
                 {
                     self->m_playReadyPosition = recHdr->RecBufferPosition;
                     recHdr->PlayReadyPosition = self->m_playReadyPosition;
-#ifdef ASIO_THREAD_STATISTICS
-                    if (performanceFreq.QuadPart != 0)
-                    {
-                        LARGE_INTEGER currentPC = {0};
-                        QueryPerformanceCounter(&currentPC);
-
-                        double measuredPeriod = (double)((currentPC.QuadPart - lastAsioCallbackPC) * 1000000) / (double)(performanceFreq.QuadPart);
-
-                        if ((lastAsioCallbackPC != 0) && (statsPos < statsSize) && (stats != nullptr))
-                        {
-                            stats[statsPos].dueTime = measuredPeriod;
-                            ++statsPos;
-                        }
-
-                        lastAsioCallbackPC = currentPC.QuadPart;
-                    }
-#endif
                     ULONG outputReady = 0;
                     LONG  readyBuffers = 0;
                     {
@@ -2150,19 +1631,7 @@ unsigned int __stdcall CUSBAsio::WorkerThread(void * param)
                         outputReady = InterlockedExchange((LONG *)&recHdr->OutputReady, toInt(UserThreadStatuses::BufferStart));
                         readyBuffers = InterlockedIncrement(&recHdr->ReadyBuffers);
                     }
-                    if (self->m_initialSystemTime == 0)
-                    {
-                        self->m_initialSystemTime = timeGetTime();
-                        self->m_initialKernelTime = recHdr->NotifySystemTime;
-                    }
-                    else
-                    {
-                        self->m_calculatedSystemTime = self->m_initialSystemTime +
-                                                       (DWORD)((recHdr->NotifySystemTime - self->m_initialKernelTime) / 1000);
-                    }
-                    InterlockedIncrement(&recHdr->AsioProcessStart);
                     self->BufferSwitch();
-                    InterlockedIncrement(&recHdr->AsioProcessComplete);
                     {
                         auto lockRecBuffer = self->m_recBufferCS.lock();
                         outputReady = InterlockedExchange(&recHdr->OutputReady, toInt(UserThreadStatuses::BufferStart) | toInt(UserThreadStatuses::BufferEnd) | toInt(UserThreadStatuses::OutputReady));
@@ -2192,7 +1661,6 @@ unsigned int __stdcall CUSBAsio::WorkerThread(void * param)
                     }
                 }
                 prevHdr = curHdr;
-                ++wakeup;
             }
             break;
         default:
@@ -2215,41 +1683,5 @@ unsigned int __stdcall CUSBAsio::WorkerThread(void * param)
         }
     } while (!done);
     info_print_(_T("exiting worker thread...\n"));
-#ifdef ASIO_THREAD_STATISTICS
-    if ((statsPos != 0) && (stats != nullptr))
-    {
-        double dueTimeTotal = 0;
-        for (ULONG i = 0; i < statsPos; ++i)
-        {
-            dueTimeTotal += stats[i].dueTime;
-        }
-        double dueTimeAvg = dueTimeTotal / (double)statsPos;
-        double dueTimeVar = 0;
-        double dueTimeMax = 0;
-        double dueTimeMin = 60000000;
-        for (ULONG i = 0; i < statsPos; ++i)
-        {
-            dueTimeVar += pow(stats[i].dueTime - dueTimeAvg, 2);
-            if (dueTimeMax < stats[i].dueTime)
-            {
-                dueTimeMax = stats[i].dueTime;
-            }
-            if (dueTimeMin > stats[i].dueTime)
-            {
-                dueTimeMin = stats[i].dueTime;
-            }
-        }
-        dueTimeVar /= (double)(statsPos);
-#if defined(INFO_PRINT_)
-        double dueTimeStddev = sqrt(dueTimeVar);
-#endif
-        info_print_(_T("- ASIO Callback %5u(times), DueTime Calc %5d(us), Avg %5d(us), Stddev %5d(us), Max %5d(us), Min %5d(us)\n"), statsPos, (LONG)idealPeriod, (LONG)dueTimeAvg, (LONG)dueTimeStddev, (LONG)dueTimeMax, (LONG)dueTimeMin);
-    }
-    if (stats != nullptr)
-    {
-        delete[] stats;
-    }
-#endif
-    InterlockedDecrement(&g_WorkerThread);
     return 0;
 }

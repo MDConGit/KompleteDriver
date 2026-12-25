@@ -33,135 +33,125 @@ Environment:
 #include "print_.h"
 #include <shlwapi.h>
 
-static HANDLE OpenUsbDeviceCore(
-    _In_ const LPGUID      classGuid,
-    _In_ const TCHAR *     targetServiceName,
-    _In_ const TCHAR *     referenceString,
-    _In_opt_ const TCHAR * desiredPath
+// Sends one of our driver's requests. data is read from or written to, depending on flags.
+static BOOL CallDriver(
+    _In_ HANDLE                       deviceHandle,
+    _In_ KsPropertyUACLowLatencyAudio id,
+    _In_ ULONG                        flags,
+    void *                            data = nullptr,
+    _In_ ULONG                        size = 0,
+    _Out_opt_ ULONG *                 returned = nullptr
 )
 {
-    BOOL result = FALSE;
+    KSPROPERTY property{};
+    ULONG      bytesReturned = 0;
 
+    property.Set = KSPROPSETID_LowLatencyAudio;
+    property.Flags = flags;
+    property.Id = toInt(id);
+
+    const BOOL result = DeviceIoControl(deviceHandle, IOCTL_KS_PROPERTY, &property, sizeof(property), data, size, &bytesReturned, nullptr);
+    if (returned != nullptr)
+    {
+        *returned = bytesReturned;
+    }
+    return result;
+}
+
+// Reads a list whose size only the driver knows. The caller frees it with delete[] on UCHAR *.
+template <typename Context, typename Item>
+static BOOL GetList(
+    _In_ HANDLE                       deviceHandle,
+    _In_ KsPropertyUACLowLatencyAudio id,
+    _In_ size_t                       headerSize,
+    ULONG Context::*                  count,
+    _Out_ Context **                  list
+)
+{
+    ULONG size = 0;
+    ULONG returned = 0;
+
+    *list = nullptr;
+
+    if (CallDriver(deviceHandle, id, KSPROPERTY_TYPE_GET, nullptr, 0, &size) || (GetLastError() != ERROR_MORE_DATA) || (size < sizeof(Context)))
+    {
+        return FALSE;
+    }
+
+    UCHAR * buffer = new (std::nothrow) UCHAR[size];
+    if (buffer == nullptr)
+    {
+        return FALSE;
+    }
+
+    Context * context = (Context *)buffer;
+    if (!CallDriver(deviceHandle, id, KSPROPERTY_TYPE_GET, buffer, size, &returned) ||
+        (returned < headerSize) || (returned > size) ||
+        (context->*count > (returned - headerSize) / sizeof(Item)))
+    {
+        delete[] buffer;
+        return FALSE;
+    }
+
+    *list = context;
+    return TRUE;
+}
+
+// Opens the first KA6 that our driver runs.
+_Use_decl_annotations_
+HANDLE OpenUsbDevice(
+    const LPGUID  classGuid,
+    const TCHAR * targetServiceName,
+    const TCHAR * referenceString
+)
+{
     HDEVINFO deviceInfo = SetupDiGetClassDevs(classGuid, nullptr, nullptr, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
-
     if (deviceInfo == INVALID_HANDLE_VALUE)
     {
         return INVALID_HANDLE_VALUE;
     }
 
-    for (DWORD index = 0;; index++)
+    HANDLE                   targetHandle = INVALID_HANDLE_VALUE;
+    SP_DEVICE_INTERFACE_DATA interfaceData{};
+    interfaceData.cbSize = sizeof(interfaceData);
+
+    for (DWORD index = 0; (targetHandle == INVALID_HANDLE_VALUE) && SetupDiEnumDeviceInterfaces(deviceInfo, nullptr, classGuid, index, &interfaceData); index++)
     {
-        SP_DEVICE_INTERFACE_DATA deviceInterfaceData;
-        deviceInterfaceData.cbSize = sizeof(SP_DEVICE_INTERFACE_DATA);
-
-        result = SetupDiEnumDeviceInterfaces(deviceInfo, nullptr, classGuid, index, &deviceInterfaceData);
-
-        if (!result)
-        {
-            if (ERROR_NO_MORE_ITEMS != GetLastError())
-            {
-                goto OpenUsbDeviceCore_Error;
-            }
-            else
-            {
-                break;
-            }
-        }
-
-        BOOL            success = TRUE;
-        DWORD           deviceInterfaceDetailDataSize = 0;
-        TCHAR           serviceName[128];
-        SP_DEVINFO_DATA deviceInfoData;
+        DWORD           detailSize = 0;
+        TCHAR           serviceName[128] = {0};
+        SP_DEVINFO_DATA deviceInfoData{};
         deviceInfoData.cbSize = sizeof(deviceInfoData);
 
-        success = SetupDiGetDeviceInterfaceDetail(deviceInfo, &deviceInterfaceData, nullptr, 0, &deviceInterfaceDetailDataSize, &deviceInfoData);
-        // Check for error.
-        if ((GetLastError() != ERROR_INSUFFICIENT_BUFFER) || (!deviceInterfaceDetailDataSize))
+        SetupDiGetDeviceInterfaceDetail(deviceInfo, &interfaceData, nullptr, 0, &detailSize, &deviceInfoData);
+        if ((GetLastError() != ERROR_INSUFFICIENT_BUFFER) || (detailSize == 0))
         {
-            SetupDiDestroyDeviceInfoList(deviceInfo);
+            continue;
+        }
+        if (!SetupDiGetDeviceRegistryProperty(deviceInfo, &deviceInfoData, SPDRP_SERVICE, nullptr, (PBYTE)serviceName, sizeof(serviceName) - sizeof(TCHAR), nullptr) ||
+            (_tcsicmp(serviceName, targetServiceName) != 0))
+        {
+            continue;
+        }
+
+        BYTE * buffer = new (std::nothrow) BYTE[detailSize];
+        if (buffer == nullptr)
+        {
             break;
         }
 
-        if (SetupDiGetDeviceRegistryProperty(deviceInfo, &deviceInfoData, SPDRP_SERVICE, nullptr, (PBYTE)serviceName, sizeof(serviceName), nullptr))
+        PSP_DEVICE_INTERFACE_DETAIL_DATA detail = (PSP_DEVICE_INTERFACE_DETAIL_DATA)buffer;
+        detail->cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA);
+        if (SetupDiGetDeviceInterfaceDetail(deviceInfo, &interfaceData, detail, detailSize, nullptr, nullptr) &&
+            (StrStrI(detail->DevicePath, referenceString) != nullptr))
         {
-            if (_tcsicmp(serviceName, targetServiceName) == 0)
-            {
-                // Allocate the buffer for the device interface detail data.
-                PSP_DEVICE_INTERFACE_DETAIL_DATA deviceInterfaceDetailData = nullptr;
-
-                deviceInterfaceDetailData = (PSP_DEVICE_INTERFACE_DETAIL_DATA) new (std::nothrow) BYTE[deviceInterfaceDetailDataSize];
-
-                if (!deviceInterfaceDetailData)
-                {
-                    break;
-                }
-                (deviceInterfaceDetailData)->cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA);
-
-                if (SetupDiGetDeviceInterfaceDetail(deviceInfo, &deviceInterfaceData, deviceInterfaceDetailData, deviceInterfaceDetailDataSize, nullptr, nullptr))
-                {
-                    info_print_(_T("compare %s, %s\n"), deviceInterfaceDetailData->DevicePath, referenceString);
-                    if (StrStrI(deviceInterfaceDetailData->DevicePath, referenceString) != nullptr)
-                    {
-                        if ((desiredPath == nullptr) || ((desiredPath != nullptr && _tcsicmp(deviceInterfaceDetailData->DevicePath, desiredPath) == 0)))
-                        {
-                            HANDLE targetHandle = CreateFile(deviceInterfaceDetailData->DevicePath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
-
-                            if (targetHandle != INVALID_HANDLE_VALUE)
-                            {
-                                UAC_AUDIO_PROPERTY audioProp;
-                                result = GetAudioProperty(targetHandle, &audioProp);
-                                if (result && !((audioProp.OutputAsioChannels == 0) && (audioProp.InputAsioChannels == 0)))
-                                {
-                                    info_print_(_T("successfully opened %s\n"), deviceInterfaceDetailData->DevicePath);
-                                    delete[] (BYTE *)deviceInterfaceDetailData;
-                                    deviceInterfaceDetailData = nullptr;
-                                    SetupDiDestroyDeviceInfoList(deviceInfo);
-                                    deviceInfo = INVALID_HANDLE_VALUE;
-                                    return targetHandle;
-                                }
-                                else
-                                {
-                                    CloseHandle(targetHandle);
-                                    targetHandle = INVALID_HANDLE_VALUE;
-                                }
-                            }
-                        }
-                    }
-                }
-                if (deviceInterfaceDetailData != nullptr)
-                {
-                    delete[] (BYTE *)deviceInterfaceDetailData;
-                    deviceInterfaceDetailData = nullptr;
-                }
-            }
+            targetHandle = CreateFile(detail->DevicePath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+            info_print_(_T("open %s: %p\n"), detail->DevicePath, targetHandle);
         }
+        delete[] buffer;
     }
 
-OpenUsbDeviceCore_Error:
-    if (deviceInfo != INVALID_HANDLE_VALUE)
-    {
-        SetupDiDestroyDeviceInfoList(deviceInfo);
-        deviceInfo = INVALID_HANDLE_VALUE;
-    }
+    SetupDiDestroyDeviceInfoList(deviceInfo);
 
-    return INVALID_HANDLE_VALUE;
-}
-
-_Use_decl_annotations_
-HANDLE OpenUsbDevice(
-    const LPGUID  classGuid,
-    const TCHAR * serviceName,
-    const TCHAR * referenceString,
-    const TCHAR * desiredPath
-)
-{
-    HANDLE targetHandle = OpenUsbDeviceCore(classGuid, serviceName, referenceString, desiredPath);
-
-    if ((targetHandle == INVALID_HANDLE_VALUE) && (desiredPath != nullptr))
-    {
-        // force open
-        targetHandle = OpenUsbDeviceCore(classGuid, serviceName, referenceString, nullptr);
-    }
     return targetHandle;
 }
 
@@ -171,17 +161,7 @@ BOOL GetAudioProperty(
     UAC_AUDIO_PROPERTY * audioProperty
 )
 {
-    BOOL       result = FALSE;
-    KSPROPERTY privateProperty{};
-    ULONG      bytesReturned = 0;
-
-    privateProperty.Set = KSPROPSETID_LowLatencyAudio;
-    privateProperty.Flags = KSPROPERTY_TYPE_GET;
-    privateProperty.Id = toInt(KsPropertyUACLowLatencyAudio::GetAudioProperty);
-
-    result = DeviceIoControl(deviceHandle, IOCTL_KS_PROPERTY, &privateProperty, sizeof(KSPROPERTY), audioProperty, sizeof(UAC_AUDIO_PROPERTY), &bytesReturned, nullptr);
-
-    return result;
+    return CallDriver(deviceHandle, KsPropertyUACLowLatencyAudio::GetAudioProperty, KSPROPERTY_TYPE_GET, audioProperty, sizeof(*audioProperty));
 }
 
 _Use_decl_annotations_
@@ -190,58 +170,7 @@ BOOL GetChannelInfo(
     PUAC_GET_CHANNEL_INFO_CONTEXT * channelInfo
 )
 {
-    BOOL       result = FALSE;
-    KSPROPERTY privateProperty{};
-    ULONG      bytesReturned = 0;
-
-    if (channelInfo == nullptr)
-    {
-        return result;
-    }
-
-    *channelInfo = {};
-
-    privateProperty.Set = KSPROPSETID_LowLatencyAudio;
-    privateProperty.Flags = KSPROPERTY_TYPE_GET;
-    privateProperty.Id = toInt(KsPropertyUACLowLatencyAudio::GetChannelInfo);
-
-    result = DeviceIoControl(deviceHandle, IOCTL_KS_PROPERTY, &privateProperty, sizeof(KSPROPERTY), nullptr, 0, &bytesReturned, nullptr);
-
-    if (!result)
-    {
-        DWORD error = GetLastError();
-        if ((error == ERROR_MORE_DATA) && (bytesReturned >= sizeof(UAC_GET_CHANNEL_INFO_CONTEXT)))
-        {
-            *channelInfo = (PUAC_GET_CHANNEL_INFO_CONTEXT)(new (std::nothrow) BYTE[bytesReturned]);
-            if (*channelInfo != nullptr)
-            {
-                const ULONG allocatedSize = bytesReturned;
-
-                result = DeviceIoControl(deviceHandle, IOCTL_KS_PROPERTY, &privateProperty, sizeof(KSPROPERTY), *channelInfo, allocatedSize, &bytesReturned, nullptr);
-                if (result)
-                {
-                    const size_t headerSize = FIELD_OFFSET(UAC_GET_CHANNEL_INFO_CONTEXT, Channel);
-                    if ((bytesReturned < headerSize) ||
-                        (bytesReturned > allocatedSize) ||
-                        ((*channelInfo)->NumChannels > ((bytesReturned - headerSize) / sizeof(UAC_CHANNEL_INFO))))
-                    {
-                        result = FALSE;
-                    }
-                }
-                if (!result)
-                {
-                    delete[] (BYTE *)(*channelInfo);
-                    *channelInfo = nullptr;
-                }
-            }
-            else
-            {
-                result = FALSE;
-            }
-        }
-    }
-
-    return result;
+    return GetList<UAC_GET_CHANNEL_INFO_CONTEXT, UAC_CHANNEL_INFO>(deviceHandle, KsPropertyUACLowLatencyAudio::GetChannelInfo, FIELD_OFFSET(UAC_GET_CHANNEL_INFO_CONTEXT, Channel), &UAC_GET_CHANNEL_INFO_CONTEXT::NumChannels, channelInfo);
 }
 
 _Use_decl_annotations_
@@ -250,62 +179,7 @@ BOOL GetClockInfo(
     PUAC_GET_CLOCK_INFO_CONTEXT * clockInfo
 )
 {
-    BOOL       result = FALSE;
-    KSPROPERTY privateProperty{};
-    ULONG      bytesReturned = 0;
-
-    if (clockInfo == nullptr)
-    {
-        return result;
-    }
-
-    *clockInfo = {};
-
-    privateProperty.Set = KSPROPSETID_LowLatencyAudio;
-    privateProperty.Flags = KSPROPERTY_TYPE_GET;
-    privateProperty.Id = toInt(KsPropertyUACLowLatencyAudio::GetClockInfo);
-
-    result = DeviceIoControl(deviceHandle, IOCTL_KS_PROPERTY, &privateProperty, sizeof(KSPROPERTY), nullptr, 0, &bytesReturned, nullptr);
-
-    if (!result)
-    {
-        DWORD error = GetLastError();
-        if ((error == ERROR_MORE_DATA) && (bytesReturned >= sizeof(UAC_GET_CLOCK_INFO_CONTEXT)))
-        {
-            *clockInfo = (PUAC_GET_CLOCK_INFO_CONTEXT)(new (std::nothrow) BYTE[bytesReturned]);
-            if (*clockInfo != nullptr)
-            {
-                const ULONG allocatedSize = bytesReturned;
-
-                result = DeviceIoControl(deviceHandle, IOCTL_KS_PROPERTY, &privateProperty, sizeof(KSPROPERTY), *clockInfo, allocatedSize, &bytesReturned, nullptr);
-                if (result)
-                {
-                    const size_t headerSize = FIELD_OFFSET(UAC_GET_CLOCK_INFO_CONTEXT, ClockSource);
-                    if ((bytesReturned < headerSize) ||
-                        (bytesReturned > allocatedSize) ||
-                        ((*clockInfo)->NumClockSource > ((bytesReturned - headerSize) / sizeof(UAC_CLOCK_INFO))))
-                    {
-                        result = FALSE;
-                    }
-                }
-                if (!result)
-                {
-                    delete[] (BYTE *)(*clockInfo);
-                    *clockInfo = nullptr;
-                }
-            }
-            else
-            {
-                result = FALSE;
-            }
-        }
-        else
-        {
-            result = FALSE;
-        }
-    }
-
-    return result;
+    return GetList<UAC_GET_CLOCK_INFO_CONTEXT, UAC_CLOCK_INFO>(deviceHandle, KsPropertyUACLowLatencyAudio::GetClockInfo, FIELD_OFFSET(UAC_GET_CLOCK_INFO_CONTEXT, ClockSource), &UAC_GET_CLOCK_INFO_CONTEXT::NumClockSource, clockInfo);
 }
 
 _Use_decl_annotations_
@@ -314,37 +188,8 @@ BOOL SetClockSource(
     ULONG  index
 )
 {
-    BOOL                         result = FALSE;
-    KSPROPERTY                   privateProperty{};
-    ULONG                        bytesReturned = 0;
-    UAC_SET_CLOCK_SOURCE_CONTEXT setClockSourceContext = {index};
-
-    privateProperty.Set = KSPROPSETID_LowLatencyAudio;
-    privateProperty.Flags = KSPROPERTY_TYPE_SET;
-    privateProperty.Id = toInt(KsPropertyUACLowLatencyAudio::SetClockSource);
-
-    result = DeviceIoControl(deviceHandle, IOCTL_KS_PROPERTY, &privateProperty, sizeof(KSPROPERTY), &setClockSourceContext, sizeof(UAC_SET_CLOCK_SOURCE_CONTEXT), &bytesReturned, nullptr);
-
-    return result;
-}
-
-_Use_decl_annotations_
-BOOL SetSampleFormat(
-    HANDLE deviceHandle,
-    ULONG  sampleFormat
-)
-{
-    BOOL       result = FALSE;
-    KSPROPERTY privateProperty{};
-    ULONG      bytesReturned = 0;
-
-    privateProperty.Set = KSPROPSETID_LowLatencyAudio;
-    privateProperty.Flags = KSPROPERTY_TYPE_SET;
-    privateProperty.Id = toInt(KsPropertyUACLowLatencyAudio::SetSampleFormat);
-
-    result = DeviceIoControl(deviceHandle, IOCTL_KS_PROPERTY, &privateProperty, sizeof(KSPROPERTY), &sampleFormat, sizeof(ULONG), &bytesReturned, nullptr);
-
-    return result;
+    UAC_SET_CLOCK_SOURCE_CONTEXT context = {index};
+    return CallDriver(deviceHandle, KsPropertyUACLowLatencyAudio::SetClockSource, KSPROPERTY_TYPE_SET, &context, sizeof(context));
 }
 
 _Use_decl_annotations_
@@ -353,17 +198,7 @@ BOOL ChangeSampleRate(
     ULONG  sampleRate
 )
 {
-    BOOL       result = FALSE;
-    KSPROPERTY privateProperty{};
-    ULONG      bytesReturned = 0;
-
-    privateProperty.Set = KSPROPSETID_LowLatencyAudio;
-    privateProperty.Flags = KSPROPERTY_TYPE_SET;
-    privateProperty.Id = toInt(KsPropertyUACLowLatencyAudio::ChangeSampleRate);
-
-    result = DeviceIoControl(deviceHandle, IOCTL_KS_PROPERTY, &privateProperty, sizeof(KSPROPERTY), &sampleRate, sizeof(ULONG), &bytesReturned, nullptr);
-
-    return result;
+    return CallDriver(deviceHandle, KsPropertyUACLowLatencyAudio::ChangeSampleRate, KSPROPERTY_TYPE_SET, &sampleRate, sizeof(sampleRate));
 }
 
 _Use_decl_annotations_
@@ -371,17 +206,7 @@ BOOL GetAsioOwnership(
     HANDLE deviceHandle
 )
 {
-    BOOL       result = FALSE;
-    KSPROPERTY privateProperty{};
-    ULONG      bytesReturned = 0;
-
-    privateProperty.Set = KSPROPSETID_LowLatencyAudio;
-    privateProperty.Flags = KSPROPERTY_TYPE_SET;
-    privateProperty.Id = toInt(KsPropertyUACLowLatencyAudio::GetAsioOwnership);
-
-    result = DeviceIoControl(deviceHandle, IOCTL_KS_PROPERTY, &privateProperty, sizeof(KSPROPERTY), nullptr, 0, &bytesReturned, nullptr);
-
-    return result;
+    return CallDriver(deviceHandle, KsPropertyUACLowLatencyAudio::GetAsioOwnership, KSPROPERTY_TYPE_SET);
 }
 
 _Use_decl_annotations_
@@ -389,17 +214,7 @@ BOOL StartAsioStream(
     HANDLE deviceHandle
 )
 {
-    BOOL       result = FALSE;
-    KSPROPERTY privateProperty{};
-    ULONG      bytesReturned = 0;
-
-    privateProperty.Set = KSPROPSETID_LowLatencyAudio;
-    privateProperty.Flags = KSPROPERTY_TYPE_SET;
-    privateProperty.Id = toInt(KsPropertyUACLowLatencyAudio::StartAsioStream);
-
-    result = DeviceIoControl(deviceHandle, IOCTL_KS_PROPERTY, &privateProperty, sizeof(KSPROPERTY), nullptr, 0, &bytesReturned, nullptr);
-
-    return result;
+    return CallDriver(deviceHandle, KsPropertyUACLowLatencyAudio::StartAsioStream, KSPROPERTY_TYPE_SET);
 }
 
 _Use_decl_annotations_
@@ -407,19 +222,10 @@ BOOL StopAsioStream(
     HANDLE deviceHandle
 )
 {
-    BOOL       result = FALSE;
-    KSPROPERTY privateProperty{};
-    ULONG      bytesReturned = 0;
-
-    privateProperty.Set = KSPROPSETID_LowLatencyAudio;
-    privateProperty.Flags = KSPROPERTY_TYPE_SET;
-    privateProperty.Id = toInt(KsPropertyUACLowLatencyAudio::StopAsioStream);
-
-    result = DeviceIoControl(deviceHandle, IOCTL_KS_PROPERTY, &privateProperty, sizeof(KSPROPERTY), nullptr, 0, &bytesReturned, nullptr);
-
-    return result;
+    return CallDriver(deviceHandle, KsPropertyUACLowLatencyAudio::StopAsioStream, KSPROPERTY_TYPE_SET);
 }
 
+// The play buffer follows the request itself, so the caller leaves room for it at the front.
 _Use_decl_annotations_
 BOOL SetAsioBuffer(
     HANDLE  deviceHandle,
@@ -429,20 +235,14 @@ BOOL SetAsioBuffer(
     ULONG   driverRecBufferSize
 )
 {
-    BOOL        result = FALSE;
-    PKSPROPERTY privateProperty = (PKSPROPERTY)driverPlayBufferWithKsProperty;
+    PKSPROPERTY property = (PKSPROPERTY)driverPlayBufferWithKsProperty;
     ULONG       bytesReturned = 0;
 
-    if (driverPlayBufferWithKsPropertySize > sizeof(KSPROPERTY))
-    {
-        privateProperty->Set = KSPROPSETID_LowLatencyAudio;
-        privateProperty->Flags = KSPROPERTY_TYPE_SET;
-        privateProperty->Id = toInt(KsPropertyUACLowLatencyAudio::SetAsioBuffer);
+    property->Set = KSPROPSETID_LowLatencyAudio;
+    property->Flags = KSPROPERTY_TYPE_SET;
+    property->Id = toInt(KsPropertyUACLowLatencyAudio::SetAsioBuffer);
 
-        result = DeviceIoControl(deviceHandle, IOCTL_KS_PROPERTY, privateProperty, driverPlayBufferWithKsPropertySize, driverRecBuffer, driverRecBufferSize, &bytesReturned, nullptr);
-    }
-
-    return result;
+    return DeviceIoControl(deviceHandle, IOCTL_KS_PROPERTY, property, driverPlayBufferWithKsPropertySize, driverRecBuffer, driverRecBufferSize, &bytesReturned, nullptr);
 }
 
 _Use_decl_annotations_
@@ -450,17 +250,7 @@ BOOL UnsetAsioBuffer(
     HANDLE deviceHandle
 )
 {
-    BOOL       result = FALSE;
-    KSPROPERTY privateProperty{};
-    ULONG      bytesReturned = 0;
-
-    privateProperty.Set = KSPROPSETID_LowLatencyAudio;
-    privateProperty.Flags = KSPROPERTY_TYPE_SET;
-    privateProperty.Id = toInt(KsPropertyUACLowLatencyAudio::UnsetAsioBuffer);
-
-    result = DeviceIoControl(deviceHandle, IOCTL_KS_PROPERTY, &privateProperty, sizeof(KSPROPERTY), nullptr, 0, &bytesReturned, nullptr);
-
-    return result;
+    return CallDriver(deviceHandle, KsPropertyUACLowLatencyAudio::UnsetAsioBuffer, KSPROPERTY_TYPE_SET);
 }
 
 _Use_decl_annotations_
@@ -468,43 +258,25 @@ BOOL ReleaseAsioOwnership(
     HANDLE deviceHandle
 )
 {
-    BOOL       result = FALSE;
-    KSPROPERTY privateProperty{};
-    ULONG      bytesReturned = 0;
-
-    privateProperty.Set = KSPROPSETID_LowLatencyAudio;
-    privateProperty.Flags = KSPROPERTY_TYPE_SET;
-    privateProperty.Id = toInt(KsPropertyUACLowLatencyAudio::ReleaseAsioOwnership);
-
-    result = DeviceIoControl(deviceHandle, IOCTL_KS_PROPERTY, &privateProperty, sizeof(KSPROPERTY), nullptr, 0, &bytesReturned, nullptr);
-
-    return result;
+    return CallDriver(deviceHandle, KsPropertyUACLowLatencyAudio::ReleaseAsioOwnership, KSPROPERTY_TYPE_SET);
 }
 
 _Use_decl_annotations_
 BOOL GetPeriodFrames(
-    _In_ HANDLE  deviceHandle,
-    _Out_ LONG * periodFrames
+    HANDLE deviceHandle,
+    LONG * periodFrames
 )
 {
-    info_print_("GetPeriodFrames\n");
+    return CallDriver(deviceHandle, KsPropertyUACLowLatencyAudio::GetBufferPeriod, KSPROPERTY_TYPE_GET, periodFrames, sizeof(*periodFrames));
+}
 
-    BOOL       result = FALSE;
-    KSPROPERTY privateProperty{};
-    ULONG      bytesReturned = 0;
-
-    if (periodFrames == nullptr)
-    {
-        return result;
-    }
-
-    privateProperty.Set = KSPROPSETID_LowLatencyAudio;
-    privateProperty.Flags = KSPROPERTY_TYPE_GET;
-    privateProperty.Id = toInt(KsPropertyUACLowLatencyAudio::GetBufferPeriod);
-
-    result = DeviceIoControl(deviceHandle, IOCTL_KS_PROPERTY, &privateProperty, sizeof(KSPROPERTY), periodFrames, sizeof(LONG), &bytesReturned, nullptr);
-
-    info_print_("*periodFrames = %u\n", *periodFrames);
-
-    return result;
+_Use_decl_annotations_
+BOOL GetDriverLatency(
+    HANDLE deviceHandle,
+    LONG * inputFrames,
+    LONG * outputFrames
+)
+{
+    return CallDriver(deviceHandle, KsPropertyUACLowLatencyAudio::GetInputLatency, KSPROPERTY_TYPE_GET, inputFrames, sizeof(*inputFrames)) &&
+           CallDriver(deviceHandle, KsPropertyUACLowLatencyAudio::GetOutputLatency, KSPROPERTY_TYPE_GET, outputFrames, sizeof(*outputFrames));
 }

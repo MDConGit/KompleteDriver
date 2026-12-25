@@ -28,10 +28,9 @@ Environment:
 #include "UAC_User.h"
 
 HANDLE OpenUsbDevice(
-    _In_ const LPGUID      classGuid,
-    _In_ const TCHAR *     serviceName,
-    _In_ const TCHAR *     referenceString,
-    _In_opt_ const TCHAR * desiredPath
+    _In_ const LPGUID  classGuid,
+    _In_ const TCHAR * serviceName,
+    _In_ const TCHAR * referenceString
 );
 
 BOOL GetAudioProperty(
@@ -52,11 +51,6 @@ BOOL GetClockInfo(
 BOOL SetClockSource(
     _In_ HANDLE deviceHandle,
     _In_ ULONG  index
-);
-
-BOOL SetSampleFormat(
-    _In_ HANDLE deviceHandle,
-    _In_ ULONG  sampleFormat
 );
 
 BOOL ChangeSampleRate(
@@ -95,4 +89,11 @@ BOOL ReleaseAsioOwnership(
 BOOL GetPeriodFrames(
     _In_ HANDLE  deviceHandle,
     _Out_ LONG * periodFrames
+);
+
+_Success_(return != FALSE)
+BOOL GetDriverLatency(
+    _In_ HANDLE  deviceHandle,
+    _Out_ LONG * inputFrames,
+    _Out_ LONG * outputFrames
 );

@@ -1,6 +1,4 @@
 LIBRARY			Ka6Asio
-SECTIONS
-				.interprocess			READ WRITE SHARED
 EXPORTS	
 				DllMain
 				DllGetClassObject		PRIVATE

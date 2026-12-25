@@ -4,7 +4,6 @@
 //
 #define IDS_ERRMSG_LATENCY          101
 #define IDS_ERRMSG_CONSTRUCT        102
-#define IDS_ERRMSG_INIT             103
 #define IDS_ERRMSG_VERSION_MISMATCH 104
 
 // Next default values for new objects

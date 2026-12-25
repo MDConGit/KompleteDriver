@@ -131,15 +131,11 @@ HRESULT UnregisterAsioDriver(
     {
         return result;
     }
-#ifdef _UNICODE
-    wcsncpy_s(clsid, CLSID_STRING_LEN - 1, wszCLSID, _TRUNCATE);
-#else
     if (WideCharToMultiByte(CP_ACP, 0, (LPWSTR)wszCLSID, -1, clsid, CLSID_STRING_LEN, 0, 0) == 0)
     {
         CoTaskMemFree(wszCLSID);
         return HRESULT_FROM_WIN32(GetLastError());
     }
-#endif
     CoTaskMemFree(wszCLSID);
 
     _stprintf_s(regpath, _MAX_PATH, REGSTR_CLSID _T("\\%s"), clsid);
@@ -199,15 +195,11 @@ HRESULT RegisterAsioDriver(
     {
         return result;
     }
-#ifdef _UNICODE
-    wcsncpy_s(clsid, CLSID_STRING_LEN - 1, wszCLSID, _TRUNCATE);
-#else
     if (WideCharToMultiByte(CP_ACP, 0, (LPWSTR)wszCLSID, -1, clsid, CLSID_STRING_LEN, 0, 0) == 0)
     {
         CoTaskMemFree(wszCLSID);
         return HRESULT_FROM_WIN32(GetLastError());
     }
-#endif
     CoTaskMemFree(wszCLSID);
 
     _stprintf_s(classRegistryPath, _countof(classRegistryPath), REGSTR_CLSID _T("\\%s"), clsid);

@@ -45,9 +45,6 @@ enum : ASIOSampleType
     ASIOSTInt32LSB18 = 25,
     ASIOSTInt32LSB20 = 26,
     ASIOSTInt32LSB24 = 27,
-    ASIOSTDSDInt8LSB1 = 32,
-    ASIOSTDSDInt8MSB1 = 33,
-    ASIOSTDSDInt8NER8 = 40,
 };
 
 // Driver to host, through ASIOCallbacks::asioMessage.
@@ -95,7 +92,6 @@ enum : ASIOIoFormatType
 {
     kASIOFormatInvalid = -1,
     kASIOPCMFormat = 0,
-    kASIODSDFormat = 1,
 };
 
 enum : std::uint32_t // ASIOTimeInfo::flags

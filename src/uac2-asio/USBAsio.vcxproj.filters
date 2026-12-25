@@ -13,9 +13,6 @@
       <UniqueIdentifier>{67DA6AB6-F800-4c08-8B7A-83BB121AAD01}</UniqueIdentifier>
       <Extensions>rc;ico;cur;bmp;dlg;rc2;rct;bin;rgs;gif;jpg;jpeg;jpe;resx;tiff;tif;png;wav;mfcribbon-ms</Extensions>
     </Filter>
-    <Filter Include="asio">
-      <UniqueIdentifier>{d8f44afb-3b76-40c9-a1cd-11c7f20eb6f5}</UniqueIdentifier>
-    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="resource.h">
@@ -27,21 +24,6 @@
     <ClInclude Include="framework.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="asio\asio.h">
-      <Filter>asio</Filter>
-    </ClInclude>
-    <ClInclude Include="asio\asiosys.h">
-      <Filter>asio</Filter>
-    </ClInclude>
-    <ClInclude Include="asio\combase.h">
-      <Filter>asio</Filter>
-    </ClInclude>
-    <ClInclude Include="asio\iasiodrv.h">
-      <Filter>asio</Filter>
-    </ClInclude>
-    <ClInclude Include="asio\wxdebug.h">
-      <Filter>asio</Filter>
-    </ClInclude>
     <ClInclude Include="USBDevice.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -51,7 +33,7 @@
     <ClInclude Include="ChannelName.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="..\Inc\UAC_User.h">
+    <ClInclude Include="..\shared\UAC_User.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>
@@ -64,9 +46,6 @@
     </ClCompile>
     <ClCompile Include="USBAsio.cpp">
       <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="asio\combase.cpp">
-      <Filter>asio</Filter>
     </ClCompile>
     <ClCompile Include="USBDevice.cpp">
       <Filter>Source Files</Filter>
@@ -88,9 +67,5 @@
       <Filter>Source Files</Filter>
     </None>
     <None Include="packages.config" />
-  </ItemGroup>
-  <ItemGroup>
-    <Natvis Include="$(MSBuildThisFileDirectory)..\..\natvis\wil.natvis" />
-    <Natvis Include="$(MSBuildThisFileDirectory)..\..\natvis\wil.natstepfilter" />
   </ItemGroup>
 </Project>

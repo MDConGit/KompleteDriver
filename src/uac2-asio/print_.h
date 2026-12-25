@@ -47,17 +47,10 @@ extern "C"
 #endif //_cplusplus
 
     void message_print_(const TCHAR * pTextForPrint, ...);
-    void get_formatted_error_message_(TCHAR * buffer, ULONG length);
 
 #if defined(__cplusplus)
 }
 #endif //_cplusplus
-
-#if defined(VERBOSE_PRINT_)
-#define verbose_print_(textForPrint, ...) message_print_(textForPrint, __VA_ARGS__)
-#else
-#define verbose_print_(textForPrint, ...)
-#endif
 
 #if defined(INFO_PRINT_)
 #define info_print_(textForPrint, ...) message_print_(textForPrint, __VA_ARGS__)

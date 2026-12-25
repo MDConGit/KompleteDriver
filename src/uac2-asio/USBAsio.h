@@ -40,20 +40,15 @@ Environment:
 #include <cstdint>
 #include <type_traits>
 
-#define ASIO_THREAD_STATISTICS
-
 #define ERROR_MESSAGE_LENGTH      128
 #define DRIVER_NAME_LENGTH        (32 - 1)
 #define CLOCK_SOURCE_NAME_LENGTH  32
 #define CHANNEL_INFO_NAME_LENGTH  32
-#define SUPPORTED_INPUT_CHANNELS  2
-#define SUPPORTED_OUTPUT_CHANNELS 2
 #define NOTIFICATION_TIMEOUT      3000
 #define ASIO_RESET_TIMEOUT        1000
 
 enum
 {
-    BLOCKFRAMES = UAC_DEFAULT_ASIO_BUFFER_SIZE,
     NUMOFINPUTS = 64,
     NUMOFOUTPUTS = 64
 };
@@ -152,24 +147,16 @@ class CUSBAsio : public IASIO, public CUnknown
     void BufferSwitch();
 
   private:
-    bool         InputOpen();
     bool         ThreadStart();
     void         ThreadStop();
     DWORD        GetBlockPeriodMs() const;
     void         BufferSwitchX();
-    static ULONG GetSupportedSampleFormats();
 
     double                        m_samplePosition{0};
     double                        m_sampleRate{UAC_DEFAULT_SAMPLE_RATE};
     ASIOCallbacks *               m_callbacks{nullptr};
     ASIOTime                      m_asioTime{0};
     ASIOTimeStamp                 m_theSystemTime{0};
-    volatile UCHAR *              m_inputBuffers[NUMOFINPUTS * 2]{};
-    UCHAR *                       m_outputBuffers[NUMOFOUTPUTS * 2]{};
-    DWORD                         m_initialSystemTime{0};
-    DWORD                         m_calculatedSystemTime{0};
-    ULONGLONG                     m_initialKernelTime{0};
-    TCHAR *                       m_desiredPath{nullptr};
     long                          m_inMap[NUMOFINPUTS]{};
     long                          m_outMap[NUMOFOUTPUTS]{};
     long                          m_blockFrames{UAC_DEFAULT_ASIO_BUFFER_SIZE};
@@ -181,19 +168,16 @@ class CUSBAsio : public IASIO, public CUnknown
     bool                          m_isActive{false};
     bool                          m_isStarted{false};
     bool                          m_isTimeInfoMode{false};
-    bool                          m_isTcRead{false};
     TCHAR                         m_errorMessage[ERROR_MESSAGE_LENGTH]{};
     bool                          m_requireSampleRateChange{0.};
     ASIOSampleRate                m_nextSampleRate{0.};
     bool                          m_isRequireAsioReset{false};
-    bool                          m_isDropoutDetectionSetting{true};
     bool                          m_isSupportDropoutDetection{false};
     LONG                          m_isRequireReportDropout{FALSE};
     bool                          m_isRequireLatencyChange{false};
     LONG                          m_outputReadyBlock{0};
     HANDLE                        m_usbDeviceHandle{INVALID_HANDLE_VALUE};
     UAC_AUDIO_PROPERTY            m_audioProperty{0};
-    ASIOIoFormatType              m_requestedSampleFormat{0};
     ULONG                         m_inAvailableChannels{0};
     ULONG                         m_outAvailableChannels{0};
     PUAC_GET_CHANNEL_INFO_CONTEXT m_channelInfo{nullptr};
@@ -210,7 +194,6 @@ class CUSBAsio : public IASIO, public CUnknown
     HANDLE                        m_deviceReadyEvent{nullptr};
     HANDLE                        m_stopEvent{nullptr};
     HANDLE                        m_workerThread{nullptr};
-    LONG                          m_threadPriority{-2};
     HANDLE                        m_asioResetEvent{nullptr};
     HANDLE                        m_terminateAsioResetEvent{nullptr};
     HANDLE                        m_asioResetThread{nullptr};
@@ -223,34 +206,13 @@ class CUSBAsio : public IASIO, public CUnknown
         _In_ void * Param
     );
 
-    bool  GetLatency();
-    bool  ExecuteControlPanel();
-    ULONG CalcInputLatency(
-        _In_ ULONG SamplingRate,
-        _In_ ULONG PeriodFrames,
-        _In_ ULONG ClassicFramesPerIrp,
-        _In_ LONG  OutputFrameDelay,
-        _In_ LONG  LatencyOffset,
-        _In_ ULONG BufferOperationThread,
-        _In_ ULONG InBufferOperationOffset,
-        _In_ ULONG OutBufferOperationOffset,
-        _In_ ULONG PacketsPerMs
-    );
-    ULONG calcOutputLatency(
-        _In_ ULONG SamplingRate,
-        _In_ ULONG PeriodFrames,
-        _In_ ULONG ClassicFramesPerIrp,
-        _In_ LONG  OutputFrameDelay,
-        _In_ LONG  LatencyOffset,
-        _In_ ULONG BufferOperationThread,
-        _In_ ULONG InBufferOperationOffset,
-        _In_ ULONG OutBufferOperationOffset,
-        _In_ ULONG PacketsPerMs
-    );
-    LONG m_InstanceIndex;
+    bool IsReady() const;
+    void SetErrorMessage(_In_ UINT id);
+    bool GiveUpDevice(_In_ UINT id);
+    bool GetLatency();
+    bool ExecuteControlPanel();
 
     bool RequestClockInfoChange();
 
-    bool GetDesiredPath();
     bool ObtainDeviceParameter();
 };
