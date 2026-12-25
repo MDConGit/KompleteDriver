@@ -354,6 +354,11 @@ typedef struct _DEVICE_CONTEXT
     ULONG           Ka6FramePhaseAge;
     LONG            Ka6WriteMarginUs;
     ULONG           Ka6LateWrites;
+    ULONG           Ka6LateByApp;
+    ULONG           Ka6LateByWake;
+    ULONG           Ka6LateLastMs;
+    ULONG           Ka6LateLastGapUs;
+    LONGLONG        Ka6WriteStartUs;     // first write of this stream
     ULONG           Ka6EarlyOption;      // KA6_OPTIONS::EarlyInput
     volatile LONG   Ka6EarlyPackets;
     volatile LONG   Ka6EarlyWrong;

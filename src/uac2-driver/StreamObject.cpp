@@ -1785,6 +1785,7 @@ void StreamObject::MixingEngineThreadMain(
     const ULONG     inputLag = earlyInput ? Ka6EarlyGap(deviceContext->Ka6SendInUse.EarlyInput) : outputPacketsPerIrp; // how far the input position is behind the bus
     const bool      takeLastPacket = (deviceContext->Ka6SendInUse.EarlyInput == 2);
     ULONG           earlyStatsAge = 0;
+    bool            waitedForApp = false; // the last wake-up had no output from the application left to send
     const ULONG     basePacketsPerMs = hasInputIsochronousInterface ? inputPacketsPerMs : outputPacketsPerMs;
 
     PAGED_CODE();
@@ -2353,10 +2354,11 @@ void StreamObject::MixingEngineThreadMain(
                 Ka6FinishOutput(m_deviceContext, outBufferStart, transferSize, bytesPerBlock, m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.BytesPerSample);
                 if ((bufIndex == 0) && (streamStatus == c_ioSteady))
                 {
-                    Ka6RecordWrite(m_deviceContext, m_outputBuffers[0].TransferObject->GetStartFrameInThisIrp(), m_outputBuffers[0].Packet);
+                    Ka6RecordWrite(m_deviceContext, m_outputBuffers[0].TransferObject->GetStartFrameInThisIrp(), m_outputBuffers[0].Packet, waitedForApp, pcDiffUs);
                 }
             }
         }
+        waitedForApp = (outLoopExitReason == PacketLoopReason::ExitLoopNoMoreAsioBuffers);
         if ((m_audioIsochronousEngine->GetAsioBufferObject() != nullptr) && m_audioIsochronousEngine->GetAsioBufferObject()->IsRecBufferReady())
         {
             if (m_audioIsochronousEngine->GetAsioBufferObject()->EvaluatePositionAndNotifyIfNeeded(currentTimePCUs, lastAsioNotifyPCUs, asioNotifyCount, prevAsioMeasuredPeriodUs, curClientProcessingTimeUs, curAsioMeasuredPeriodUs, hasInputIsochronousInterface, hasOutputIsochronousInterface))

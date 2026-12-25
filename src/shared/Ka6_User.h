@@ -121,6 +121,10 @@ typedef struct KA6_STREAM_STATS_
     ULONG SendDelayUs;      // from mixing to the USB bus: reserve plus queued transfers, or the lead
     LONG  WriteMarginUs;    // writing into queued transfers: least time left before a block was due, this stream. MAXLONG: none yet
     ULONG LateWrites;       // blocks written after they were due
+    ULONG LateByApp;        // of those, how many had to wait for the ASIO application
+    ULONG LateByWake;       // of the others, how many followed a wake-up of our thread that came more than 0.3 ms after the last
+    ULONG LateLastMs;       // when the latest one was, counted from the start of its stream
+    ULONG LateLastGapUs;    // time between the last two wake-ups at the latest one
     ULONG EarlyPackets;     // input packets read before their transfer finished
     ULONG EarlyWrong;       // of those, how many turned out to have another length or content
     LONG  InputBehind;      // finished input packets (1/8 ms) that the ASIO application has not been given yet

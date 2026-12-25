@@ -509,6 +509,10 @@ VOID Ka6EvtStreamStatsProcessRequest(
         stats.SendDelayUs = deviceContext->Ka6FillBeforeSend ? deviceContext->Ka6SendDelayUs : (deviceContext->Ka6SendInUse.LeadEighths * 125);
         stats.WriteMarginUs = deviceContext->Ka6WriteMarginUs;
         stats.LateWrites = deviceContext->Ka6LateWrites;
+        stats.LateByApp = deviceContext->Ka6LateByApp;
+        stats.LateByWake = deviceContext->Ka6LateByWake;
+        stats.LateLastMs = deviceContext->Ka6LateLastMs;
+        stats.LateLastGapUs = deviceContext->Ka6LateLastGapUs;
         stats.EarlyPackets = static_cast<ULONG>(deviceContext->Ka6EarlyPackets);
         stats.EarlyWrong = static_cast<ULONG>(deviceContext->Ka6EarlyWrong);
         stats.InputBehind = deviceContext->Ka6InputBehind;
@@ -584,7 +588,7 @@ void Ka6ResetSendBuffer(PDEVICE_CONTEXT deviceContext)
 
 PAGED_CODE_SEG
 _Use_decl_annotations_
-void Ka6RecordWrite(PDEVICE_CONTEXT deviceContext, ULONG startFrame, ULONG packet)
+void Ka6RecordWrite(PDEVICE_CONTEXT deviceContext, ULONG startFrame, ULONG packet, bool waitedForApp, ULONG wakeGapUs)
 {
     PAGED_CODE();
 
@@ -598,6 +602,10 @@ void Ka6RecordWrite(PDEVICE_CONTEXT deviceContext, ULONG startFrame, ULONG packe
     // Reading the bus clock is slow, so once the start is known only some of the calls check it.
     const LONGLONG nowUs = static_cast<LONGLONG>(USBAudioAcxDriverStreamGetCurrentTimeUs(deviceContext, nullptr));
     const ULONG    age = ++deviceContext->Ka6FramePhaseAge;
+    if (age == 1)
+    {
+        deviceContext->Ka6WriteStartUs = nowUs;
+    }
     if ((age % 48 == 0) && (deviceContext->Ka6FramePhaseUs != MAXLONGLONG))
     {
         ++deviceContext->Ka6FramePhaseUs; // follow the drift between the two clocks
@@ -625,6 +633,16 @@ void Ka6RecordWrite(PDEVICE_CONTEXT deviceContext, ULONG startFrame, ULONG packe
     if (marginUs < 0)
     {
         ++deviceContext->Ka6LateWrites;
+        if (waitedForApp)
+        {
+            ++deviceContext->Ka6LateByApp;
+        }
+        else if (wakeGapUs > 300)
+        {
+            ++deviceContext->Ka6LateByWake;
+        }
+        deviceContext->Ka6LateLastMs = static_cast<ULONG>((nowUs - deviceContext->Ka6WriteStartUs) / 1000);
+        deviceContext->Ka6LateLastGapUs = wakeGapUs;
     }
 }
 

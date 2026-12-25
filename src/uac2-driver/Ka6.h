@@ -94,7 +94,7 @@ constexpr ULONG Ka6EarlyGap(ULONG earlyInput)
 
 // Notes how long before it is due a block was written into a queued transfer.
 PAGED_CODE_SEG
-void Ka6RecordWrite(_In_ PDEVICE_CONTEXT deviceContext, _In_ ULONG startFrame, _In_ ULONG packet);
+void Ka6RecordWrite(_In_ PDEVICE_CONTEXT deviceContext, _In_ ULONG startFrame, _In_ ULONG packet, _In_ bool waitedForApp, _In_ ULONG wakeGapUs);
 
 // Forgets audio left over from the previous stream. Call with no transfers running.
 NONPAGED_CODE_SEG
