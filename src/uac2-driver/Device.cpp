@@ -58,17 +58,6 @@ UNICODE_STRING g_RegistryPath{}; // This is used to store the registry settings 
 //
 // If operational changes are required for each model, they will be defined here.
 //
-// If there are differences in the control method for each USB Audio Device,
-// they are added to this array to support them.
-//
-// At this time, all devices operate correctly with a unified behavior,
-// so only the default parameters are defined.
-//
-static const UAC_SUPPORTED_CONTROL_LIST g_SupportedControlList[] = {
-    {0xffff, 0xffff, 0x0000, 0x0000, true, true, true, false, 5000 /* 5sec */, 3, 1},
-};
-
-//
 // Latency offsets are defined according to the device's connection status.
 //
 static const UAC_LATENCY_OFFSET_LIST g_LatencyOffsetList[] = {
@@ -449,20 +438,6 @@ Return Value:
         return status;
     }
 
-    deviceContext->SupportedControl = g_SupportedControlList[0];
-    for (int i = 1; i < ARRAYSIZE(g_SupportedControlList); ++i)
-    {
-        if ((g_SupportedControlList[i].VendorId == deviceContext->UsbDeviceDescriptor.idVendor) &&
-            (g_SupportedControlList[i].ProductId == deviceContext->UsbDeviceDescriptor.idProduct) &&
-            (g_SupportedControlList[i].DeviceRelease ==
-             (deviceContext->UsbDeviceDescriptor.bcdDevice & g_SupportedControlList[i].DeviceReleaseMask)))
-        {
-            deviceContext->SupportedControl = g_SupportedControlList[i];
-            TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "This device %s CLASS control requests.", deviceContext->SupportedControl.ClassRequestSupported ? "supports" : "does not support");
-            TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "This device %s VENDOR control requests.", deviceContext->SupportedControl.VendorRequestSupported ? "supports" : "does not support");
-        }
-    }
-
     deviceContext->UsbAudioConfiguration = USBAudioConfiguration::Create(deviceContext, &deviceContext->UsbDeviceDescriptor);
     RETURN_NTSTATUS_IF_TRUE(deviceContext->UsbAudioConfiguration == nullptr, STATUS_INSUFFICIENT_RESOURCES);
 
@@ -561,49 +536,36 @@ Return Value:
         }
         RETURN_NTSTATUS_IF_FAILED(status);
 
-        deviceContext->NumberOfAudioIsochronousEngines = 1;
-
-        WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
-        attributes.ParentObject = device;
-
-        RETURN_NTSTATUS_IF_FAILED(WdfMemoryCreate(&attributes, NonPagedPoolNx, DRIVER_TAG, sizeof(AudioIsochronousEngine *) * deviceContext->NumberOfAudioIsochronousEngines, &deviceContext->AudioIsochronousEnginesMemory, nullptr));
-        deviceContext->AudioIsochronousEngines = (AudioIsochronousEngine **)WdfMemoryGetBuffer(deviceContext->AudioIsochronousEnginesMemory, nullptr);
-
-        RtlZeroMemory(deviceContext->AudioIsochronousEngines, sizeof(AudioIsochronousEngine *) * deviceContext->NumberOfAudioIsochronousEngines);
-
         auto usbAudioStreamInterfaceGroup = deviceContext->UsbAudioConfiguration->GetStreamInterfaceGroup();
-        for (ULONG index = 0; index < deviceContext->NumberOfAudioIsochronousEngines; index++)
-        {
-            deviceContext->AudioIsochronousEngines[index] = AudioIsochronousEngine::Create(deviceContext, usbAudioStreamInterfaceGroup);
-            RETURN_NTSTATUS_IF_TRUE_ACTION(deviceContext->AudioIsochronousEngines[index] == nullptr, status = STATUS_INSUFFICIENT_RESOURCES, status);
-            RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioIsochronousEngines[index]->Initialize());
+        deviceContext->AudioEngine = AudioIsochronousEngine::Create(deviceContext, usbAudioStreamInterfaceGroup);
+        RETURN_NTSTATUS_IF_TRUE_ACTION(deviceContext->AudioEngine == nullptr, status = STATUS_INSUFFICIENT_RESOURCES, status);
+        RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioEngine->Initialize());
 
-            RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioIsochronousEngines[index]->AddStaticRender(device, &CODEC_RENDER_COMPONENT_GUID, index));
+        RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioEngine->AddStaticRender(device, &CODEC_RENDER_COMPONENT_GUID, 0));
 
-            //
-            // The driver uses this DDI to associate a circuit to a device. After
-            // this call the circuit is not visible until the device goes in D0.
-            // For a real driver there should be a check here to make sure the
-            // circuit has not been added already (there could be a situation where
-            // prepareHardware is called multiple times and releaseHardware is only
-            // called once).
-            //
-            RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioIsochronousEngines[index]->AddRenderCircuit(device));
+        //
+        // The driver uses this DDI to associate a circuit to a device. After
+        // this call the circuit is not visible until the device goes in D0.
+        // For a real driver there should be a check here to make sure the
+        // circuit has not been added already (there could be a situation where
+        // prepareHardware is called multiple times and releaseHardware is only
+        // called once).
+        //
+        RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioEngine->AddRenderCircuit(device));
 
-            RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioIsochronousEngines[index]->AddStaticCapture(device, &CODEC_CAPTURE_COMPONENT_GUID, &MIC_CUSTOM_NAME, index));
+        RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioEngine->AddStaticCapture(device, &CODEC_CAPTURE_COMPONENT_GUID, &MIC_CUSTOM_NAME, 0));
 
-            //
-            // The driver uses this DDI to associate a circuit to a device. After
-            // this call the circuit is not visible until the device goes in D0.
-            // For a real driver there should be a check here to make sure the
-            // circuit has not been added already (there could be a situation where
-            // prepareHardware is called multiple times and releaseHardware is only
-            // called once).
-            //
-            RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioIsochronousEngines[index]->AddCaptureCircuit(device));
+        //
+        // The driver uses this DDI to associate a circuit to a device. After
+        // this call the circuit is not visible until the device goes in D0.
+        // For a real driver there should be a check here to make sure the
+        // circuit has not been added already (there could be a situation where
+        // prepareHardware is called multiple times and releaseHardware is only
+        // called once).
+        //
+        RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioEngine->AddCaptureCircuit(device));
 
-            deviceContext->AudioIsochronousEngines[index]->ReportInternalParameters();
-        }
+        deviceContext->AudioEngine->ReportInternalParameters();
     }
     ReportInternalParameters(deviceContext);
 
@@ -670,28 +632,18 @@ Return Value:
     Ka6SetHardwareReady(deviceContext, false);
     Ka6MidiReleaseHardware(deviceContext);
 
-    if ((deviceContext->AudioIsochronousEnginesMemory != nullptr) && (deviceContext->AudioIsochronousEngines != nullptr))
+    if (deviceContext->AudioEngine != nullptr)
     {
-        for (ULONG index = 0; index < deviceContext->NumberOfAudioIsochronousEngines; index++)
-        {
-            if (deviceContext->AudioIsochronousEngines[index] != nullptr)
-            {
-                //
-                // The driver uses this DDI to delete a circuit from the current device.
-                //
-                // Release the device's reference to the engine. Additional references held by circuit, pin, and request contexts ensure that the object remains alive until all users have completed their cleanup.
-                //
-                deviceContext->AudioIsochronousEngines[index]->RemoveRenderCircuit(device);
-                deviceContext->AudioIsochronousEngines[index]->RemoveCaptureCircuit(device);
-                deviceContext->AudioIsochronousEngines[index]->CleanupBeforeDestroy();
-                deviceContext->AudioIsochronousEngines[index]->Release();
-                deviceContext->AudioIsochronousEngines[index] = nullptr;
-            }
-        }
-        WdfObjectDelete(deviceContext->AudioIsochronousEnginesMemory);
-        deviceContext->AudioIsochronousEnginesMemory = nullptr;
-        deviceContext->AudioIsochronousEngines = nullptr;
-        deviceContext->NumberOfAudioIsochronousEngines = 0;
+        //
+        // The driver uses this DDI to delete a circuit from the current device.
+        //
+        // Release the device's reference to the engine. Additional references held by circuit, pin, and request contexts ensure that the object remains alive until all users have completed their cleanup.
+        //
+        deviceContext->AudioEngine->RemoveRenderCircuit(device);
+        deviceContext->AudioEngine->RemoveCaptureCircuit(device);
+        deviceContext->AudioEngine->CleanupBeforeDestroy();
+        deviceContext->AudioEngine->Release();
+        deviceContext->AudioEngine = nullptr;
     }
 
     if (deviceContext->UsbAudioConfiguration != nullptr)
@@ -758,15 +710,9 @@ VOID USBAudioAcxDriverEvtDeviceSurpriseRemoval(
     deviceContext = GetDeviceContext(device);
     NT_ASSERT(deviceContext != nullptr);
 
-    if (deviceContext->AudioIsochronousEngines != nullptr)
+    if (deviceContext->AudioEngine != nullptr)
     {
-        for (ULONG index = 0; index < deviceContext->NumberOfAudioIsochronousEngines; index++)
-        {
-            if (deviceContext->AudioIsochronousEngines[index] != nullptr)
-            {
-                deviceContext->AudioIsochronousEngines[index]->SetTerminateStream();
-            }
-        }
+        deviceContext->AudioEngine->SetTerminateStream();
     }
 
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
@@ -790,15 +736,9 @@ USBAudioAcxDriverEvtDeviceD0Entry(
     deviceContext = GetDeviceContext(device);
     ASSERT(deviceContext != nullptr);
 
-    if (deviceContext->AudioIsochronousEngines != nullptr)
+    if (deviceContext->AudioEngine != nullptr)
     {
-        for (ULONG index = 0; index < deviceContext->NumberOfAudioIsochronousEngines; index++)
-        {
-            if (deviceContext->AudioIsochronousEngines[index] != nullptr)
-            {
-                deviceContext->AudioIsochronousEngines[index]->D0Entry();
-            }
-        }
+        deviceContext->AudioEngine->D0Entry();
     }
 
     if (deviceContext->InterruptMessageProperty.IsValid && deviceContext->InterruptInterfaceAndPipe.Pipe != nullptr)
@@ -841,15 +781,9 @@ USBAudioAcxDriverEvtDeviceD0Exit(
     deviceContext = GetDeviceContext(device);
     ASSERT(deviceContext != nullptr);
 
-    if (deviceContext->AudioIsochronousEngines != nullptr)
+    if (deviceContext->AudioEngine != nullptr)
     {
-        for (ULONG index = 0; index < deviceContext->NumberOfAudioIsochronousEngines; index++)
-        {
-            if (deviceContext->AudioIsochronousEngines[index] != nullptr)
-            {
-                deviceContext->AudioIsochronousEngines[index]->D0Exit();
-            }
-        }
+        deviceContext->AudioEngine->D0Exit();
     }
 
     if (deviceContext->InterruptMessageProperty.IsValid && deviceContext->InterruptInterfaceAndPipe.Pipe != nullptr)
@@ -1809,64 +1743,6 @@ VOID EvtUSBAudioAcxDriverSetClockSource(
 
         status = circuitContext->AudioIsochronousEngine->SetClockSource(clockSource, params.Parameters.Property.ValueCb, minValueSize);
         outDataCb = minValueSize;
-    }
-
-Exit:
-    WdfRequestCompleteWithInformation(request, status, outDataCb);
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
-VOID EvtUSBAudioAcxDriverSetSampleFormat(
-    WDFOBJECT  object,
-    WDFREQUEST request
-)
-{
-    NTSTATUS               status = STATUS_NOT_SUPPORTED;
-    ACX_REQUEST_PARAMETERS params{};
-    ULONG_PTR              outDataCb = 0;
-    // ACXSTREAM              stream = static_cast<ACXSTREAM>(object);
-    // ASSERT(stream != nullptr);
-
-    CODEC_CIRCUIT_CONTEXT * circuitContext = GetCircuitContext((ACXCIRCUIT)object);
-    ASSERT(circuitContext != nullptr);
-
-    PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
-
-    ACX_REQUEST_PARAMETERS_INIT(&params);
-    AcxRequestGetParameters(request, &params);
-
-    ASSERT(params.Type == AcxRequestTypeProperty);
-    ASSERT(params.Parameters.Property.Verb == AcxPropertyVerbSet);
-    ASSERT(params.Parameters.Property.Control == nullptr);
-    ASSERT(params.Parameters.Property.ControlCb == 0);
-    ASSERT(params.Parameters.Property.Value != nullptr);
-    ASSERT(params.Parameters.Property.ValueCb >= sizeof(ULONG));
-
-    IF_TRUE_ACTION_JUMP(((circuitContext == nullptr) ||
-                         (params.Parameters.Property.Verb != AcxPropertyVerbSet) ||
-                         (params.Parameters.Property.Control != nullptr) ||
-                         (params.Parameters.Property.ControlCb != 0) ||
-                         (params.Parameters.Property.Value == nullptr) ||
-                         (params.Parameters.Property.ValueCb < sizeof(ULONG))),
-                        ASSERT(FALSE);
-                        outDataCb = 0; status = STATUS_INVALID_PARAMETER;,
-                                                                         Exit);
-
-    if (circuitContext->AudioIsochronousEngine != nullptr)
-    {
-        const ULONG sampleFormatValue = *static_cast<PULONG>(params.Parameters.Property.Value);
-
-        IF_TRUE_ACTION_JUMP(
-            (sampleFormatValue >= toULong(UACSampleFormat::UAC_SAMPLE_FORMAT_LAST_ENTRY)),
-            status = STATUS_INVALID_PARAMETER;
-            ,
-            Exit
-        );
-
-        status = circuitContext->AudioIsochronousEngine->SetSampleFormat(static_cast<UACSampleFormat>(sampleFormatValue));
     }
 
 Exit:
@@ -2853,9 +2729,9 @@ Return Value:
     {
         PDEVICE_CONTEXT deviceContext = fileContext->DeviceContext;
 
-        if ((deviceContext->AudioIsochronousEngines != nullptr) && (deviceContext->AudioIsochronousEngines[0] != nullptr))
+        if (deviceContext->AudioEngine != nullptr)
         {
-            status = deviceContext->AudioIsochronousEngines[0]->FileCleanup((WDFFILEOBJECT)fileObject);
+            status = deviceContext->AudioEngine->FileCleanup((WDFFILEOBJECT)fileObject);
         }
     }
 

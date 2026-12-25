@@ -281,20 +281,6 @@ class TransferObject
         _In_ ULONG bytesCopiedUpToBoundary
     );
 
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    void SetLockDelayCount(
-        _In_ ULONG lockDelayCount
-    );
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    ULONG GetLockDelayCount();
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    bool DecrementLockDelayCount();
-
     static __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     TransferObject * Create(
@@ -340,7 +326,6 @@ class TransferObject
     ULONG                    m_transferredBytesInThisIrp{0};
     LONG                     m_asyncPacketsCount{0};
     LONG                     m_syncPacketsCount{0};
-    ULONG                    m_lockDelayCount{0};
     PUCHAR                   m_isoPacketBuffer[UAC_MAX_CLASSIC_FRAMES_PER_IRP * UAC_MAX_FRAMES_PER_MS]{0};
     ULONG                    m_isoPacketLength[UAC_MAX_CLASSIC_FRAMES_PER_IRP * UAC_MAX_FRAMES_PER_MS]{0};
     ULONG                    m_totalProcessedBytesSoFar[UAC_MAX_CLASSIC_FRAMES_PER_IRP * UAC_MAX_FRAMES_PER_MS]{0};

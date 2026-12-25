@@ -259,7 +259,6 @@ class StreamObject
         _In_ PURB        urb,
         _In_ const ULONG startFrame,
         _In_ const ULONG numPackets,
-        _In_ const ULONG lockDelayCount,
         _In_ LONG *      asyncPacketsCount,
         _In_ LONG *      syncPacketsCount
     );
@@ -329,8 +328,7 @@ class StreamObject
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
     void SetOutputStreaming(
-        _In_ ULONG index,
-        _In_ ULONG lockDelayCount
+        _In_ ULONG index
     );
 
     __drv_maxIRQL(DISPATCH_LEVEL)
@@ -503,14 +501,6 @@ class StreamObject
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    bool
-    IsOutputPacketAtEstimatedPosition(
-        _In_ const ULONG inputInterval,
-        _In_ const ULONG outputInterval
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
     void IncrementInputProcessedPacket();
 
     __drv_maxIRQL(PASSIVE_LEVEL)
@@ -526,16 +516,6 @@ class StreamObject
     void ReportPacketLoopReason(
         _In_ LPCSTR           label,
         _In_ PacketLoopReason packetLoopReason
-    );
-
-    static __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    void ClearOutputBuffer(
-        _In_ UACSampleFormat                               currentSampleFormat,
-        _Out_writes_bytes_(bytesPerBlock * samples) PUCHAR outBuffer,
-        _In_ ULONG                                         outChannels,
-        _In_ ULONG                                         bytesPerBlock,
-        _In_ ULONG                                         samples
     );
 
     static __drv_maxIRQL(PASSIVE_LEVEL)

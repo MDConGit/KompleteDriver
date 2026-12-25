@@ -36,19 +36,6 @@ Environment:
 #endif
 
 static constexpr USHORT Ka6LanguageId = 0x0409; // US English
-static constexpr ULONG  Ka6MinSampleRate = 44100;
-static constexpr ULONG  Ka6MaxSampleRate = 96000;
-
-PAGED_CODE_SEG
-static bool Ka6IsStreamFormat(
-    _In_ ULONG formatType,
-    _In_ ULONG format
-)
-{
-    PAGED_CODE();
-
-    return (formatType == NS_USBAudio0200::FORMAT_TYPE_I) && ((format & NS_USBAudio0200::PCM) != 0);
-}
 
 // ======================================================================
 
@@ -69,26 +56,9 @@ USBAudioStreamInterfaceGroup::~USBAudioStreamInterfaceGroup()
     PAGED_CODE();
 }
 
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS USBAudioStreamInterfaceGroup::Initialize()
-{
-    USBAudioDataFormat * usbAudioDataFormat = nullptr;
-    UCHAR                formats[4] = {NS_USBAudio0200::PCM, 0, 0, 0};
-
-    PAGED_CODE();
-
-    RETURN_NTSTATUS_IF_FAILED(m_inputUsbAudioDataFormatManager.SetUSBAudioDataFormat(NS_USBAudio0200::FORMAT_TYPE_I, formats, Ka6BytesPerSample, Ka6ValidBitsPerSample, usbAudioDataFormat));
-    RETURN_NTSTATUS_IF_FAILED(m_outputUsbAudioDataFormatManager.SetUSBAudioDataFormat(NS_USBAudio0200::FORMAT_TYPE_I, formats, Ka6BytesPerSample, Ka6ValidBitsPerSample, usbAudioDataFormat));
-
-    return STATUS_SUCCESS;
-}
-
 PAGED_CODE_SEG
 static void Ka6FillStreamProperty(
-    _In_ const KA6_STREAM_LAYOUT & layout,
-    _In_ ULONG                     formatType,
-    _In_ ULONG                     format,
+    _In_ const STREAM_LAYOUT & layout,
     _In_ ULONG                     sampleRate,
     _Inout_ AUDIO_PROPERTY &       property
 )
@@ -96,21 +66,18 @@ static void Ka6FillStreamProperty(
     PAGED_CODE();
 
     property.InterfaceNumber = layout.InterfaceNumber;
-    property.AlternateSetting = Ka6StreamAlternateSetting;
+    property.AlternateSetting = Layout.AlternateSetting;
     property.EndpointNumber = layout.EndpointAddress;
-    property.BytesPerBlock = Ka6Channels * Ka6BytesPerSample;
-    property.MaxSamplesPerPacket = Ka6MaxPacketSize / (Ka6Channels * Ka6BytesPerSample);
-    property.FormatType = formatType;
-    property.Format = format;
-    property.BytesPerSample = Ka6BytesPerSample;
-    property.ValidBitsPerSample = Ka6ValidBitsPerSample;
-    property.PacketsPerSec = Ka6PacketsPerSecond;
-    property.SamplesPerPacket = sampleRate / Ka6PacketsPerSecond;
-    property.UsbChannels = Ka6Channels;
+    property.BytesPerBlock = Layout.Channels * Layout.BytesPerSample;
+    property.MaxSamplesPerPacket = Layout.MaxPacketSize / (Layout.Channels * Layout.BytesPerSample);
+    property.BytesPerSample = Layout.BytesPerSample;
+    property.ValidBitsPerSample = Layout.ValidBitsPerSample;
+    property.PacketsPerSec = Layout.PacketsPerSecond;
+    property.SamplesPerPacket = sampleRate / Layout.PacketsPerSecond;
+    property.UsbChannels = Layout.Channels;
     property.ChannelNames = layout.ChannelNames;
-    property.IsoPacketSize = Ka6MaxPacketSize;
-    property.LockDelay = 0;
-    property.CalcMaxSampleRate = (ULONG)Ka6PacketsPerSecond * Ka6MaxPacketSize / (Ka6Channels * Ka6BytesPerSample);
+    property.IsoPacketSize = Layout.MaxPacketSize;
+    property.CalcMaxSampleRate = (ULONG)Layout.PacketsPerSecond * Layout.MaxPacketSize / (Layout.Channels * Layout.BytesPerSample);
 }
 
 _Use_decl_annotations_
@@ -118,12 +85,6 @@ PAGED_CODE_SEG
 NTSTATUS USBAudioStreamInterfaceGroup::ActivateAudioInterface(
     AUDIO_STREAM_PROPERTY_SET & audioStreamPropertySet,
     ULONG                       desiredSampleRate,
-    ULONG                       desiredFormatType,
-    ULONG                       desiredFormat,
-    ULONG                       inputDesiredBytesPerSample,
-    ULONG                       inputDesiredValidBitsPerSample,
-    ULONG                       outputDesiredBytesPerSample,
-    ULONG                       outputDesiredValidBitsPerSample,
     bool                        forceSetSampleRate
 )
 {
@@ -133,14 +94,11 @@ NTSTATUS USBAudioStreamInterfaceGroup::ActivateAudioInterface(
     PAGED_CODE();
 
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Entry");
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - desired sample rate %u, format type %u, format %u, in bytes per sample %u, in valid bits per sample %u, out bytes per sample %u, out valid bits per sample %u", desiredSampleRate, desiredFormatType, desiredFormat, inputDesiredBytesPerSample, inputDesiredValidBitsPerSample, outputDesiredBytesPerSample, outputDesiredValidBitsPerSample);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - desired sample rate %u", desiredSampleRate);
 
     RETURN_NTSTATUS_IF_FAILED(GetNearestSupportedSampleRate(audioStreamPropertySet, nearestSampleRate));
     RETURN_NTSTATUS_IF_TRUE(nearestSampleRate != desiredSampleRate, STATUS_INVALID_PARAMETER);
 
-    RETURN_NTSTATUS_IF_TRUE(!Ka6IsStreamFormat(desiredFormatType, desiredFormat), STATUS_NOT_SUPPORTED);
-    RETURN_NTSTATUS_IF_TRUE((inputDesiredBytesPerSample != Ka6BytesPerSample) || (inputDesiredValidBitsPerSample != Ka6ValidBitsPerSample), STATUS_NOT_SUPPORTED);
-    RETURN_NTSTATUS_IF_TRUE((outputDesiredBytesPerSample != Ka6BytesPerSample) || (outputDesiredValidBitsPerSample != Ka6ValidBitsPerSample), STATUS_NOT_SUPPORTED);
 
     RETURN_NTSTATUS_IF_FAILED(GetCurrentSampleFrequency(sampleRate));
 
@@ -150,7 +108,7 @@ NTSTATUS USBAudioStreamInterfaceGroup::ActivateAudioInterface(
     if (((sampleRate != desiredSampleRate) || forceSetSampleRate) && CanSetSampleFrequency())
     {
         // If this fails, the device keeps its old rate, and that is the one to use.
-        NTSTATUS status = ControlRequestSetSampleFrequency(m_deviceContext, Ka6ControlInterface, m_targetClockSourceID, desiredSampleRate);
+        NTSTATUS status = ControlRequestSetSampleFrequency(m_deviceContext, Layout.ControlInterface, m_targetClockSourceID, desiredSampleRate);
         if (NT_SUCCESS(status))
         {
             sampleRate = desiredSampleRate;
@@ -161,22 +119,17 @@ NTSTATUS USBAudioStreamInterfaceGroup::ActivateAudioInterface(
         }
     }
 
-    Ka6FillStreamProperty(Ka6InputLayout, desiredFormatType, desiredFormat, sampleRate, audioStreamPropertySet.InputProperty);
-    Ka6FillStreamProperty(Ka6OutputLayout, desiredFormatType, desiredFormat, sampleRate, audioStreamPropertySet.OutputProperty);
+    Ka6FillStreamProperty(Layout.Input, sampleRate, audioStreamPropertySet.InputProperty);
+    Ka6FillStreamProperty(Layout.Output, sampleRate, audioStreamPropertySet.OutputProperty);
 
-    audioStreamPropertySet.FeedbackProperty.FeedbackInterfaceNumber = Ka6OutputLayout.InterfaceNumber;
-    audioStreamPropertySet.FeedbackProperty.FeedbackAlternateSetting = Ka6StreamAlternateSetting;
-    audioStreamPropertySet.FeedbackProperty.FeedbackEndpointNumber = Ka6FeedbackEndpoint;
-    audioStreamPropertySet.FeedbackProperty.FeedbackInterval = Ka6FeedbackInterval;
-
-    // The KA6 is asynchronous: its own clock sets the pace, and the feedback endpoint reports it.
-    audioStreamPropertySet.IsDeviceAdaptive = false;
-    audioStreamPropertySet.IsDeviceSynchronous = false;
+    audioStreamPropertySet.FeedbackProperty.FeedbackInterfaceNumber = Layout.Output.InterfaceNumber;
+    audioStreamPropertySet.FeedbackProperty.FeedbackAlternateSetting = Layout.AlternateSetting;
+    audioStreamPropertySet.FeedbackProperty.FeedbackEndpointNumber = Layout.FeedbackEndpoint;
+    audioStreamPropertySet.FeedbackProperty.FeedbackInterval = Layout.FeedbackInterval;
 
     audioStreamPropertySet.AudioProperty.SampleRate = sampleRate;
-    audioStreamPropertySet.DesiredSampleFormat = USBAudioDataFormat::ConvertFormatToSampleFormat(desiredFormatType, desiredFormat);
-    audioStreamPropertySet.AudioProperty.CurrentSampleFormat = audioStreamPropertySet.DesiredSampleFormat;
-    audioStreamPropertySet.AudioProperty.SampleType = USBAudioDataFormat::ConverSampleFormatToSampleType(audioStreamPropertySet.AudioProperty.CurrentSampleFormat, Ka6BytesPerSample, Ka6ValidBitsPerSample);
+    audioStreamPropertySet.AudioProperty.CurrentSampleFormat = UACSampleFormat::UAC_SAMPLE_FORMAT_PCM;
+    audioStreamPropertySet.AudioProperty.SampleType = UACSampleType::UACSTInt32LSB; // The 24 bits are at the top
 
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Exit, %u", sampleRate);
 
@@ -194,23 +147,23 @@ NTSTATUS USBAudioStreamInterfaceGroup::QueryRangeAttributeAll(
     PAGED_CODE();
 
     // Audio starts on the internal clock. Ka6.cpp goes back to S/PDIF if the user chose it.
-    RETURN_NTSTATUS_IF_FAILED(ControlRequestGetClockSelector(m_deviceContext, Ka6ControlInterface, Ka6ClockSelector, pin));
-    if (pin != Ka6ClockSelectorPinInternal)
+    RETURN_NTSTATUS_IF_FAILED(ControlRequestGetClockSelector(m_deviceContext, Layout.ControlInterface, Layout.ClockSelector, pin));
+    if (pin != Layout.ClockSelectorPinInternal)
     {
-        RETURN_NTSTATUS_IF_FAILED(ControlRequestSetClockSelector(m_deviceContext, Ka6ControlInterface, Ka6ClockSelector, Ka6ClockSelectorPinInternal));
+        RETURN_NTSTATUS_IF_FAILED(ControlRequestSetClockSelector(m_deviceContext, Layout.ControlInterface, Layout.ClockSelector, Layout.ClockSelectorPinInternal));
     }
     RETURN_NTSTATUS_IF_FAILED(UpdateTargetClockSource());
 
     audioStreamPropertySet.AudioProperty.SupportedSampleRate = 0;
     for (ULONG index = 0; index < c_SampleRateCount; ++index)
     {
-        if ((c_SampleRateList[index] >= Ka6MinSampleRate) && (c_SampleRateList[index] <= Ka6MaxSampleRate))
+        if ((c_SampleRateList[index] >= Layout.MinSampleRate) && (c_SampleRateList[index] <= Layout.MaxSampleRate))
         {
             audioStreamPropertySet.AudioProperty.SupportedSampleRate |= 1UL << index;
         }
     }
 
-    audioStreamPropertySet.AudioProperty.SupportedSampleFormats = m_inputUsbAudioDataFormatManager.GetSupportedSampleFormats() & m_outputUsbAudioDataFormatManager.GetSupportedSampleFormats();
+    audioStreamPropertySet.AudioProperty.SupportedSampleFormats = 1UL << toULong(UACSampleFormat::UAC_SAMPLE_FORMAT_PCM);
 
     return STATUS_SUCCESS;
 }
@@ -224,7 +177,7 @@ NTSTATUS USBAudioStreamInterfaceGroup::GetCurrentSampleFrequency(
     PAGED_CODE();
 
     sampleRate = 0;
-    return ControlRequestGetSampleFrequency(m_deviceContext, Ka6ControlInterface, m_targetClockSourceID, sampleRate);
+    return ControlRequestGetSampleFrequency(m_deviceContext, Layout.ControlInterface, m_targetClockSourceID, sampleRate);
 }
 
 _Use_decl_annotations_
@@ -235,14 +188,14 @@ NTSTATUS USBAudioStreamInterfaceGroup::UpdateTargetClockSource()
 
     PAGED_CODE();
 
-    RETURN_NTSTATUS_IF_FAILED(ControlRequestGetClockSelector(m_deviceContext, Ka6ControlInterface, Ka6ClockSelector, pin));
+    RETURN_NTSTATUS_IF_FAILED(ControlRequestGetClockSelector(m_deviceContext, Layout.ControlInterface, Layout.ClockSelector, pin));
     switch (pin)
     {
-    case Ka6ClockSelectorPinInternal:
-        m_targetClockSourceID = Ka6ClockSourceInternal;
+    case Layout.ClockSelectorPinInternal:
+        m_targetClockSourceID = Layout.ClockSourceInternal;
         break;
-    case Ka6ClockSelectorPinExternal:
-        m_targetClockSourceID = Ka6ClockSourceExternal;
+    case Layout.ClockSelectorPinExternal:
+        m_targetClockSourceID = Layout.ClockSourceExternal;
         break;
     default:
         RETURN_NTSTATUS_IF_FAILED(STATUS_UNSUCCESSFUL);
@@ -257,139 +210,7 @@ bool USBAudioStreamInterfaceGroup::CanSetSampleFrequency()
 {
     PAGED_CODE();
 
-    return m_targetClockSourceID == Ka6ClockSourceInternal;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-USBAudioDataFormatManager *
-USBAudioStreamInterfaceGroup::GetUSBAudioDataFormatManager(
-    bool isInput
-)
-{
-    PAGED_CODE();
-
-    return isInput ? &m_inputUsbAudioDataFormatManager : &m_outputUsbAudioDataFormatManager;
-}
-
-_Use_decl_annotations_
-NONPAGED_CODE_SEG
-bool USBAudioStreamInterfaceGroup::HasInputIsochronousInterface() const
-{
-    return true;
-}
-
-_Use_decl_annotations_
-NONPAGED_CODE_SEG
-bool USBAudioStreamInterfaceGroup::HasOutputIsochronousInterface() const
-{
-    return true;
-}
-
-_Use_decl_annotations_
-NONPAGED_CODE_SEG
-bool USBAudioStreamInterfaceGroup::HasFeedbackIsochronousInterface() const
-{
-    return true;
-}
-
-_Use_decl_annotations_
-NONPAGED_CODE_SEG
-bool USBAudioStreamInterfaceGroup::HasInputAndOutputIsochronousInterfaces() const
-{
-    return true;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-USBAudioStreamInterfaceGroup::GetStreamChannelInfo(
-    bool isInput,
-    const AUDIO_STREAM_PROPERTY_SET & /* audioStreamPropertySet */,
-    UCHAR &  numOfChannels,
-    USHORT & terminalType,
-    UCHAR &  terminalID,
-    UCHAR &  volumeUnitID,
-    UCHAR &  muteUnitID
-)
-{
-    const KA6_STREAM_LAYOUT & layout = isInput ? Ka6InputLayout : Ka6OutputLayout;
-
-    PAGED_CODE();
-
-    numOfChannels = Ka6Channels;
-    terminalType = layout.TerminalType;
-    terminalID = layout.TerminalID;
-
-    // The KA6 has no volume or mute controls for its streams. Windows does them in software.
-    volumeUnitID = USBAudioConfiguration::InvalidID;
-    muteUnitID = USBAudioConfiguration::InvalidID;
-
-    return STATUS_SUCCESS;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-USBAudioStreamInterfaceGroup::GetStreamChannelInfoAdjusted(
-    bool                              isInput,
-    const AUDIO_STREAM_PROPERTY_SET & audioStreamPropertySet,
-    UCHAR &                           numOfChannels,
-    USHORT &                          terminalType,
-    UCHAR &                           terminalID,
-    UCHAR &                           volumeUnitID,
-    UCHAR &                           muteUnitID
-)
-{
-    PAGED_CODE();
-
-    return GetStreamChannelInfo(isInput, audioStreamPropertySet, numOfChannels, terminalType, terminalID, volumeUnitID, muteUnitID);
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-USBAudioStreamInterfaceGroup::GetStreamDevices(
-    bool /* isInput */,
-    const AUDIO_STREAM_PROPERTY_SET & /* audioStreamPropertySet */,
-    ULONG & numOfDevices
-)
-{
-    PAGED_CODE();
-
-    numOfDevices = Ka6Channels / 2;
-
-    return STATUS_SUCCESS;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-USBAudioStreamInterfaceGroup::GetStreamDevicesAdjusted(
-    bool                              isInput,
-    const AUDIO_STREAM_PROPERTY_SET & audioStreamPropertySet,
-    ULONG &                           numOfDevices
-)
-{
-    PAGED_CODE();
-
-    return GetStreamDevices(isInput, audioStreamPropertySet, numOfDevices);
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-USBAudioStreamInterfaceGroup::GetStreamChannels(
-    bool /* isInput */,
-    const AUDIO_STREAM_PROPERTY_SET & /* audioStreamPropertySet */,
-    UCHAR & numOfChannels
-)
-{
-    PAGED_CODE();
-
-    numOfChannels = Ka6Channels;
-
-    return STATUS_SUCCESS;
+    return m_targetClockSourceID == Layout.ClockSourceInternal;
 }
 
 _Use_decl_annotations_
@@ -401,62 +222,7 @@ USBAudioStreamInterfaceGroup::GetMaxPacketSize(
 {
     PAGED_CODE();
 
-    return (direction == IsoDirection::Feedback) ? Ka6FeedbackPacketSize : Ka6MaxPacketSize;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-USBAudioStreamInterfaceGroup::GetMaxSupportedValidBitsPerSample(
-    bool /* isInput */,
-    ULONG   desiredFormatType,
-    ULONG   desiredFormat,
-    ULONG & maxSupportedBytesPerSample,
-    ULONG & maxSupportedValidBitsPerSample
-)
-{
-    PAGED_CODE();
-
-    maxSupportedBytesPerSample = 0;
-    maxSupportedValidBitsPerSample = 0;
-
-    if (!Ka6IsStreamFormat(desiredFormatType, desiredFormat))
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    maxSupportedBytesPerSample = Ka6BytesPerSample;
-    maxSupportedValidBitsPerSample = Ka6ValidBitsPerSample;
-
-    return STATUS_SUCCESS;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-USBAudioStreamInterfaceGroup::GetNearestSupportedValidBitsPerSamples(
-    bool /* isInput */,
-    ULONG   desiredFormatType,
-    ULONG   desiredFormat,
-    ULONG & nearestSupportedBytesPerSample,
-    ULONG & nearestSupportedValidBitsPerSample
-)
-{
-    PAGED_CODE();
-
-    if (!Ka6IsStreamFormat(desiredFormatType, desiredFormat))
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    // 24 bits in 3 bytes is left alone, so that ActivateAudioInterface refuses it. The stream is 24 bits in 4 bytes.
-    if (nearestSupportedValidBitsPerSample != Ka6ValidBitsPerSample)
-    {
-        nearestSupportedBytesPerSample = Ka6BytesPerSample;
-        nearestSupportedValidBitsPerSample = Ka6ValidBitsPerSample;
-    }
-
-    return STATUS_SUCCESS;
+    return (direction == IsoDirection::Feedback) ? Layout.FeedbackPacketSize : Layout.MaxPacketSize;
 }
 
 _Use_decl_annotations_
@@ -487,16 +253,6 @@ USBAudioStreamInterfaceGroup::GetNearestSupportedSampleRate(
     sampleRate = nearest;
 
     return STATUS_SUCCESS;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-ULONG
-USBAudioStreamInterfaceGroup::GetGroupIndex()
-{
-    PAGED_CODE();
-
-    return 0;
 }
 
 // ======================================================================
@@ -558,9 +314,9 @@ NTSTATUS USBAudioConfiguration::CheckLayout(
         UCHAR  Interval;
         USHORT MaxPacketSize;
     } expected[] = {
-        {Ka6OutputLayout.InterfaceNumber, Ka6StreamAlternateSetting, Ka6OutputLayout.EndpointAddress, 1, Ka6MaxPacketSize},
-        {Ka6OutputLayout.InterfaceNumber, Ka6StreamAlternateSetting, Ka6FeedbackEndpoint, Ka6FeedbackInterval, Ka6FeedbackPacketSize},
-        {Ka6InputLayout.InterfaceNumber, Ka6StreamAlternateSetting, Ka6InputLayout.EndpointAddress, 1, Ka6MaxPacketSize},
+        {Layout.Output.InterfaceNumber, Layout.AlternateSetting, Layout.Output.EndpointAddress, 1, Layout.MaxPacketSize},
+        {Layout.Output.InterfaceNumber, Layout.AlternateSetting, Layout.FeedbackEndpoint, Layout.FeedbackInterval, Layout.FeedbackPacketSize},
+        {Layout.Input.InterfaceNumber, Layout.AlternateSetting, Layout.Input.EndpointAddress, 1, Layout.MaxPacketSize},
     };
     const PUCHAR bytes = (PUCHAR)usbConfigurationDescriptor;
     const ULONG  totalLength = usbConfigurationDescriptor->wTotalLength;
@@ -641,12 +397,10 @@ USBAudioConfiguration::ParseDescriptors(PUSB_CONFIGURATION_DESCRIPTOR usbConfigu
     }
 
     m_deviceContext->InterruptMessageProperty.IsValid = true;
-    m_deviceContext->InterruptMessageProperty.InterfaceNumber = Ka6ControlInterface;
-    m_deviceContext->InterruptMessageProperty.EndpointNumber = Ka6InterruptEndpoint;
-    m_deviceContext->InterruptMessageProperty.Interval = Ka6InterruptInterval;
+    m_deviceContext->InterruptMessageProperty.InterfaceNumber = Layout.ControlInterface;
+    m_deviceContext->InterruptMessageProperty.EndpointNumber = Layout.InterruptEndpoint;
+    m_deviceContext->InterruptMessageProperty.Interval = Layout.InterruptInterval;
     m_isInterruptDataMessageInterfaceExists = true;
-
-    RETURN_NTSTATUS_IF_FAILED(m_usbAudioStreamInterfaceGroup.Initialize());
 
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Exit");
 
@@ -661,10 +415,10 @@ NTSTATUS USBAudioConfiguration::QueryDeviceFeatures()
 
     PAGED_CODE();
 
-    RETURN_NTSTATUS_IF_FAILED(ControlRequestGetClockSelector(m_deviceContext, Ka6ControlInterface, Ka6ClockSelector, pin));
+    RETURN_NTSTATUS_IF_FAILED(ControlRequestGetClockSelector(m_deviceContext, Layout.ControlInterface, Layout.ClockSelector, pin));
     if (pin == 0)
     {
-        RETURN_NTSTATUS_IF_FAILED(ControlRequestSetClockSelector(m_deviceContext, Ka6ControlInterface, Ka6ClockSelector, Ka6ClockSelectorPinInternal));
+        RETURN_NTSTATUS_IF_FAILED(ControlRequestSetClockSelector(m_deviceContext, Layout.ControlInterface, Layout.ClockSelector, Layout.ClockSelectorPinInternal));
     }
 
     return STATUS_SUCCESS;

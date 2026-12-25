@@ -45,14 +45,6 @@ class RtPacketObject
     ~RtPacketObject();
 
     __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    SetDataFormat(
-        _In_ bool          isInput,
-        _In_ ACXDATAFORMAT DataFormat
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
     NONPAGED_CODE_SEG
     void ResetInternal(
         _In_ bool  isInput,
@@ -209,10 +201,6 @@ class RtPacketObject
     WDFMEMORY                m_inputRtPacketInfoMemory{nullptr};
     WDFMEMORY                m_outputRtPacketInfoMemory{nullptr};
 
-    PWAVEFORMATEX m_inputWaveFormat{nullptr};  // The origin of WAVEFORMATEX used by Acx Audio
-    PWAVEFORMATEX m_outputWaveFormat{nullptr}; // The origin of WAVEFORMATEX used by Acx Audio
-    ULONG         m_inputBytesPerSample{0};    // The number of bytes per sample per channel in Acx Audio. 3 for samples packed in 24bit.
-    ULONG         m_outputBytesPerSample{0};   // The number of bytes per sample per channel in Acx Audio. 3 for samples packed in 24bit.
 
     WDFWAITLOCK m_rtPacketLock{nullptr};
 };

@@ -109,38 +109,24 @@ PAGED_CODE_SEG
 NTSTATUS
 Codec_AllocateSupportedFormats(
     AudioIsochronousEngine *    AudioIsochronousEngine,
-    bool                        IsInput,
     WDFDEVICE                   Device,
     ACXPIN                      Pin,
     ACXCIRCUIT                  Circuit,
     const ULONG                 SupportedSampleRate,
-    const ULONG                 Channels,
-    USBAudioDataFormatManager * UsbAudioDataFormatManager
+    const ULONG                 Channels
 )
 {
     NTSTATUS                            status = STATUS_SUCCESS;
     ACXDATAFORMAT                       acxDataFormat{};
     ACXDATAFORMAT                       currentDataFormat = nullptr;
     ACXDATAFORMATLIST                   formatList;
-    KSDATAFORMAT_WAVEFORMATEXTENSIBLE * ksDataFormatWaveFormatExtensible = nullptr;
-    WDFMEMORY                           ksDataFormatWaveFormatExtensibleMemory = nullptr;
 
     PAGED_CODE();
 
     // The format the device runs at while the pin is created. It becomes the pin's default format below.
     const AUDIO_STREAM_PROPERTY_SET & audioStreamPropertySet = AudioIsochronousEngine->GetAudioStreamPropertySet();
-    const AUDIO_PROPERTY &            currentProperty = IsInput ? audioStreamPropertySet.InputProperty : audioStreamPropertySet.OutputProperty;
 
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Entry");
-
-    auto allocateSupportedFormatsScope = wil::scope_exit([&]() {
-        if (ksDataFormatWaveFormatExtensibleMemory != nullptr)
-        {
-            WdfObjectDelete(ksDataFormatWaveFormatExtensibleMemory);
-            ksDataFormatWaveFormatExtensibleMemory = nullptr;
-        }
-        ksDataFormatWaveFormatExtensible = nullptr;
-    });
 
     ///////////////////////////////////////////////////////////
     //
@@ -158,63 +144,27 @@ Codec_AllocateSupportedFormats(
     //
     // Register ACXDATAFORMAT objects in ascending order to ensure that Windows correctly evaluates KSDATARANGE_AUDIO.
     //
-    for (ULONG formatIndex = 0; formatIndex < UsbAudioDataFormatManager->GetNumOfUSBAudioDataFormats(); formatIndex++)
+    for (ULONG mask = 1, index = 0; mask != 0; mask <<= 1, index++)
     {
-        for (ULONG mask = 1, index = 0; mask != 0; mask <<= 1, index++)
+        if (mask & SupportedSampleRate)
         {
-            if (mask & SupportedSampleRate)
+            ULONG sampleRate = GetSampleRateFromIndex(index);
+
+            ///////////////////////////////////////////////////////////
+            //
+            // Allocate the formats this circuit supports.
+            //
+            KSDATAFORMAT_WAVEFORMATEXTENSIBLE waveFormat;
+            Ka6BuildWaveFormat(sampleRate, Channels, waveFormat);
+            RETURN_NTSTATUS_IF_FAILED(AllocateFormat(&waveFormat, Circuit, Device, &acxDataFormat));
+
+            // The driver uses this DDI to add data formats to the raw
+            // processing mode list associated with the current circuit.
+            RETURN_NTSTATUS_IF_FAILED(AcxDataFormatListAddDataFormat(formatList, acxDataFormat));
+
+            if (sampleRate == audioStreamPropertySet.AudioProperty.SampleRate)
             {
-                ULONG sampleRate = GetSampleRateFromIndex(index);
-
-                ///////////////////////////////////////////////////////////
-                //
-                // Allocate the formats this circuit supports.
-                //
-                UCHAR bytesPerSample = UsbAudioDataFormatManager->GetBytesPerSample(formatIndex);
-                UCHAR validBits = UsbAudioDataFormatManager->GetValidBits(formatIndex);
-
-                status = USBAudioDataFormat::BuildWaveFormatExtensible(
-                    Device,
-                    sampleRate,
-                    (UCHAR)Channels,
-                    bytesPerSample,
-                    validBits,
-                    UsbAudioDataFormatManager->GetFormatType(formatIndex),
-                    UsbAudioDataFormatManager->GetFormat(formatIndex),
-                    false,
-                    ksDataFormatWaveFormatExtensible,
-                    ksDataFormatWaveFormatExtensibleMemory
-                );
-
-                if (NT_SUCCESS(status))
-                {
-                    RETURN_NTSTATUS_IF_FAILED(AllocateFormat(ksDataFormatWaveFormatExtensible, Circuit, Device, &acxDataFormat));
-
-                    // The driver uses this DDI to add data formats to the raw
-                    // processing mode list associated with the current circuit.
-                    RETURN_NTSTATUS_IF_FAILED(AcxDataFormatListAddDataFormat(formatList, acxDataFormat));
-
-                    if ((currentDataFormat == nullptr) &&
-                        (sampleRate == audioStreamPropertySet.AudioProperty.SampleRate) &&
-                        (bytesPerSample == currentProperty.BytesPerSample) &&
-                        (validBits == currentProperty.ValidBitsPerSample) &&
-                        (UsbAudioDataFormatManager->GetFormatType(formatIndex) == currentProperty.FormatType) &&
-                        (UsbAudioDataFormatManager->GetFormat(formatIndex) == currentProperty.Format))
-                    {
-                        currentDataFormat = acxDataFormat;
-                    }
-                }
-                else if (status != STATUS_NOT_SUPPORTED)
-                {
-                    RETURN_NTSTATUS_IF_FAILED(status);
-                }
-
-                if (ksDataFormatWaveFormatExtensibleMemory != nullptr)
-                {
-                    WdfObjectDelete(ksDataFormatWaveFormatExtensibleMemory);
-                    ksDataFormatWaveFormatExtensibleMemory = nullptr;
-                }
-                ksDataFormatWaveFormatExtensible = nullptr;
+                currentDataFormat = acxDataFormat;
             }
         }
     }

@@ -86,8 +86,6 @@ Arguments:
 
     usbAudioStreamInterfaceGroup - USB Audio Stream Interface Group class
 
-    maxBurstOverride -
-
     maxClassicFramesPerIrp -
 
     framesPerMs -
@@ -99,7 +97,6 @@ Return Value:
 --*/
 ContiguousMemory::Allocate(
     USBAudioStreamInterfaceGroup * usbAudioStreamInterfaceGroup,
-    ULONG                          maxBurstOverride,
     ULONG                          maxClassicFramesPerIrp,
     ULONG                          framesPerMs
 )
@@ -120,19 +117,6 @@ ContiguousMemory::Allocate(
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - this, m_contiguousMemory, %p, %p", this, m_contiguousMemory);
     for (ULONG direction = 0; direction < toULONG(IsoDirection::NumOfIsoDirection); ++direction)
     {
-        if ((static_cast<IsoDirection>(direction) == IsoDirection::In) && !usbAudioStreamInterfaceGroup->HasInputIsochronousInterface())
-        {
-            continue;
-        }
-        if ((static_cast<IsoDirection>(direction) == IsoDirection::Out) && !usbAudioStreamInterfaceGroup->HasOutputIsochronousInterface())
-        {
-            continue;
-        }
-        if ((static_cast<IsoDirection>(direction) == IsoDirection::Feedback) && !usbAudioStreamInterfaceGroup->HasFeedbackIsochronousInterface())
-        {
-            continue;
-        }
-
         ULONG maxPacketSize = GetMaxPacketSize(usbAudioStreamInterfaceGroup, static_cast<IsoDirection>(direction));
         if (maxPacketSize == 0)
         {
@@ -141,7 +125,7 @@ ContiguousMemory::Allocate(
         TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - maxPaccketSize %s = %d", GetDirectionString((IsoDirection)direction), maxPacketSize);
 
         // >>comment-001<<
-        m_contiguousMemorySize[direction] = maxPacketSize * maxBurstOverride * maxClassicFramesPerIrp * framesPerMs;
+        m_contiguousMemorySize[direction] = maxPacketSize * maxClassicFramesPerIrp * framesPerMs;
         TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - Max Contiguous Memory Size = %d", m_contiguousMemorySize[direction]);
 
         for (ULONG index = 0; index < c_maxIrpNumber; ++index)

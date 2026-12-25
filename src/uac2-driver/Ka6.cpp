@@ -18,8 +18,6 @@
 #include "Ka6.tmh"
 #endif
 
-static constexpr USHORT Ka6VendorId = 0x17cc;
-static constexpr USHORT Ka6ProductId = 0x1001;
 
 // The monitor path runs through feature unit 0x0C. Its mute controls switch the path on and off.
 static constexpr UCHAR Ka6MonitorFeatureUnit = 0x0c;
@@ -180,7 +178,7 @@ bool Ka6IsClockMessage(UCHAR info, UCHAR attribute, USHORT value, USHORT index)
     // The rate or the validity of either clock source.
     return (info == 0) && (attribute == NS_USBAudio0200::CUR) &&
            ((control == NS_USBAudio0200::CS_SAM_FREQ_CONTROL) || (control == NS_USBAudio0200::CS_CLOCK_VALID_CONTROL)) &&
-           ((entity == Ka6ClockSourceInternal) || (entity == Ka6ClockSourceExternal));
+           ((entity == Layout.ClockSourceInternal) || (entity == Layout.ClockSourceExternal));
 }
 
 NONPAGED_CODE_SEG
@@ -204,8 +202,7 @@ void Ka6ProcessClockCheck(PDEVICE_CONTEXT deviceContext)
     PAGED_CODE();
 
     const LONG reason = InterlockedExchange(&deviceContext->Ka6ClockCheck, 0);
-    if ((reason == 0) || (deviceContext->AudioIsochronousEngines == nullptr) ||
-        (deviceContext->NumberOfAudioIsochronousEngines == 0) || (deviceContext->AudioIsochronousEngines[0] == nullptr))
+    if ((reason == 0) || (deviceContext->AudioEngine == nullptr))
     {
         return;
     }
@@ -223,7 +220,7 @@ void Ka6ProcessClockCheck(PDEVICE_CONTEXT deviceContext)
             KeDelayExecutionThread(KernelMode, FALSE, &interval);
         }
         WdfWaitLockAcquire(deviceContext->Ka6ControlLock, nullptr);
-        status = deviceContext->AudioIsochronousEngines[0]->Ka6FollowClock(isPowerUp ? KA6_CLOCK_LOCK_WAIT_MS : 0, isPowerUp, fellBack);
+        status = deviceContext->AudioEngine->Ka6FollowClock(isPowerUp ? KA6_CLOCK_LOCK_WAIT_MS : 0, isPowerUp, fellBack);
         WdfWaitLockRelease(deviceContext->Ka6ControlLock);
         if (NT_SUCCESS(status))
         {
@@ -243,7 +240,7 @@ NTSTATUS Ka6GetSelectedClock(PDEVICE_CONTEXT deviceContext, ULONG & source)
     PAGED_CODE();
 
     source = KA6_CLOCK_INTERNAL;
-    RETURN_NTSTATUS_IF_FAILED(ControlRequestGetClockSelector(deviceContext, Ka6ControlInterface, Ka6ClockSelector, selector));
+    RETURN_NTSTATUS_IF_FAILED(ControlRequestGetClockSelector(deviceContext, Layout.ControlInterface, Layout.ClockSelector, selector));
     source = (selector > 1) ? KA6_CLOCK_SPDIF : KA6_CLOCK_INTERNAL;
     return STATUS_SUCCESS;
 }
@@ -254,7 +251,7 @@ NTSTATUS Ka6SelectClock(PDEVICE_CONTEXT deviceContext, ULONG source)
 {
     PAGED_CODE();
 
-    return ControlRequestSetClockSelector(deviceContext, Ka6ControlInterface, Ka6ClockSelector, static_cast<UCHAR>(source + 1));
+    return ControlRequestSetClockSelector(deviceContext, Layout.ControlInterface, Layout.ClockSelector, static_cast<UCHAR>(source + 1));
 }
 
 PAGED_CODE_SEG
@@ -268,7 +265,7 @@ bool Ka6WaitForExternalClock(PDEVICE_CONTEXT deviceContext, ULONG timeoutMs)
     for (ULONG waitedMs = 0;; waitedMs += intervalMs)
     {
         bool isValid = false;
-        if (!NT_SUCCESS(ControlRequestGetClockValid(deviceContext, Ka6ControlInterface, Ka6ClockSourceExternal, isValid)))
+        if (!NT_SUCCESS(ControlRequestGetClockValid(deviceContext, Layout.ControlInterface, Layout.ClockSourceExternal, isValid)))
         {
             isValid = false; // may work once the device has settled
         }
@@ -311,8 +308,8 @@ _Use_decl_annotations_
 bool Ka6IsDevice(PDEVICE_CONTEXT deviceContext)
 {
     return (deviceContext != nullptr) &&
-           (deviceContext->UsbDeviceDescriptor.idVendor == Ka6VendorId) &&
-           (deviceContext->UsbDeviceDescriptor.idProduct == Ka6ProductId);
+           (deviceContext->UsbDeviceDescriptor.idVendor == Layout.VendorId) &&
+           (deviceContext->UsbDeviceDescriptor.idProduct == Layout.ProductId);
 }
 
 // The order matters, and matches NI's software. Turning monitoring on, or changing the outputs, writes only the two
@@ -330,15 +327,15 @@ static NTSTATUS Ka6GetDirectMonitor(_In_ PDEVICE_CONTEXT deviceContext, _Out_ PK
 
     RtlZeroMemory(monitor, sizeof(*monitor));
 
-    RETURN_NTSTATUS_IF_FAILED(ControlRequestGetMute(deviceContext, Ka6ControlInterface, Ka6MonitorFeatureUnit, Ka6MonitorChannelMaster, masterMute));
+    RETURN_NTSTATUS_IF_FAILED(ControlRequestGetMute(deviceContext, Layout.ControlInterface, Ka6MonitorFeatureUnit, Ka6MonitorChannelMaster, masterMute));
 
     if (!masterMute)
     {
         bool output12Mute = true;
         bool output34Mute = true;
 
-        RETURN_NTSTATUS_IF_FAILED(ControlRequestGetMute(deviceContext, Ka6ControlInterface, Ka6MonitorFeatureUnit, Ka6MonitorChannelOutput12, output12Mute));
-        RETURN_NTSTATUS_IF_FAILED(ControlRequestGetMute(deviceContext, Ka6ControlInterface, Ka6MonitorFeatureUnit, Ka6MonitorChannelOutput34, output34Mute));
+        RETURN_NTSTATUS_IF_FAILED(ControlRequestGetMute(deviceContext, Layout.ControlInterface, Ka6MonitorFeatureUnit, Ka6MonitorChannelOutput12, output12Mute));
+        RETURN_NTSTATUS_IF_FAILED(ControlRequestGetMute(deviceContext, Layout.ControlInterface, Ka6MonitorFeatureUnit, Ka6MonitorChannelOutput34, output34Mute));
 
         monitor->Enabled = 1;
         deviceContext->Ka6MonitorOutput12 = output12Mute ? 0 : 1;
@@ -361,20 +358,20 @@ static NTSTATUS Ka6SetDirectMonitor(_In_ PDEVICE_CONTEXT deviceContext, _In_ con
     if (!monitor.Enabled)
     {
         bool masterMute = false;
-        RETURN_NTSTATUS_IF_FAILED(ControlRequestGetMute(deviceContext, Ka6ControlInterface, Ka6MonitorFeatureUnit, Ka6MonitorChannelMaster, masterMute));
+        RETURN_NTSTATUS_IF_FAILED(ControlRequestGetMute(deviceContext, Layout.ControlInterface, Ka6MonitorFeatureUnit, Ka6MonitorChannelMaster, masterMute));
         if (!masterMute)
         {
-            RETURN_NTSTATUS_IF_FAILED(ControlRequestSetMute(deviceContext, Ka6ControlInterface, Ka6MonitorFeatureUnit, Ka6MonitorChannelMaster, true));
+            RETURN_NTSTATUS_IF_FAILED(ControlRequestSetMute(deviceContext, Layout.ControlInterface, Ka6MonitorFeatureUnit, Ka6MonitorChannelMaster, true));
         }
     }
     else if (monitor.Output12 || monitor.Output34)
     {
-        RETURN_NTSTATUS_IF_FAILED(ControlRequestSetMute(deviceContext, Ka6ControlInterface, Ka6MonitorFeatureUnit, Ka6MonitorChannelOutput12, !monitor.Output12));
-        RETURN_NTSTATUS_IF_FAILED(ControlRequestSetMute(deviceContext, Ka6ControlInterface, Ka6MonitorFeatureUnit, Ka6MonitorChannelOutput34, !monitor.Output34));
+        RETURN_NTSTATUS_IF_FAILED(ControlRequestSetMute(deviceContext, Layout.ControlInterface, Ka6MonitorFeatureUnit, Ka6MonitorChannelOutput12, !monitor.Output12));
+        RETURN_NTSTATUS_IF_FAILED(ControlRequestSetMute(deviceContext, Layout.ControlInterface, Ka6MonitorFeatureUnit, Ka6MonitorChannelOutput34, !monitor.Output34));
     }
     else
     {
-        RETURN_NTSTATUS_IF_FAILED(ControlRequestSetMute(deviceContext, Ka6ControlInterface, Ka6MonitorFeatureUnit, Ka6MonitorChannelMaster, false));
+        RETURN_NTSTATUS_IF_FAILED(ControlRequestSetMute(deviceContext, Layout.ControlInterface, Ka6MonitorFeatureUnit, Ka6MonitorChannelMaster, false));
     }
 
     deviceContext->Ka6MonitorOutput12 = monitor.Output12;
@@ -635,12 +632,9 @@ static void Ka6RefreshSendSettings(_In_ PDEVICE_CONTEXT deviceContext)
     PAGED_CODE();
 
     WdfWaitLockAcquire(deviceContext->Ka6ControlLock, nullptr);
-    for (ULONG index = 0; deviceContext->Ka6HardwareReady && (deviceContext->AudioIsochronousEngines != nullptr) && (index < deviceContext->NumberOfAudioIsochronousEngines); ++index)
+    if (deviceContext->Ka6HardwareReady && (deviceContext->AudioEngine != nullptr))
     {
-        if (deviceContext->AudioIsochronousEngines[index] != nullptr)
-        {
-            deviceContext->AudioIsochronousEngines[index]->Ka6RefreshSendSettings();
-        }
+        deviceContext->AudioEngine->Ka6RefreshSendSettings();
     }
     WdfWaitLockRelease(deviceContext->Ka6ControlLock);
 }
@@ -675,12 +669,9 @@ VOID Ka6EvtDeviceInfoProcessRequest(
         info.FillBeforeSend = deviceContext->Ka6FillBeforeSend ? 1 : 0;
         Ka6MidiGetInfo(deviceContext, &info);
         WdfWaitLockAcquire(deviceContext->Ka6ControlLock, nullptr);
-        for (ULONG index = 0; deviceContext->Ka6HardwareReady && (deviceContext->AudioIsochronousEngines != nullptr) && (index < deviceContext->NumberOfAudioIsochronousEngines); ++index)
+        if (deviceContext->Ka6HardwareReady && (deviceContext->AudioEngine != nullptr) && deviceContext->AudioEngine->Ka6HasAsioOwner())
         {
-            if ((deviceContext->AudioIsochronousEngines[index] != nullptr) && deviceContext->AudioIsochronousEngines[index]->Ka6HasAsioOwner())
-            {
-                info.AsioInUse = 1;
-            }
+            info.AsioInUse = 1;
         }
         WdfWaitLockRelease(deviceContext->Ka6ControlLock);
 

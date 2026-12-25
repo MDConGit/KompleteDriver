@@ -395,7 +395,6 @@ TransferObject::SetUrbIsochronousParametersInput(
 
         TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - classic frames per irp       = %u", m_audioIsochronousEngine->GetAudioStreamPropertySet().ClassicFramesPerIrp);
         TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - frames per ms                = %u", m_deviceContext->FramesPerMs);
-        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - max burst override           = %u", m_deviceContext->SupportedControl.MaxBurstOverride);
         TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - bInterval                    = %u", m_audioIsochronousEngine->GetInputInterfaceAndPipe().PipeInfo.Interval);
         TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - maximum packet size          = %u", m_audioIsochronousEngine->GetInputInterfaceAndPipe().PipeInfo.MaximumPacketSize);
         TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - transfer size per frame      = %u", pipeContext->TransferSizePerFrame);
@@ -567,7 +566,6 @@ TransferObject::SetUrbIsochronousParametersOutput(
 
         TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - classic frames per irp       = %u", m_audioIsochronousEngine->GetAudioStreamPropertySet().ClassicFramesPerIrp);
         TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - frames per ms                = %u", m_deviceContext->FramesPerMs);
-        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - max burst override           = %u", m_deviceContext->SupportedControl.MaxBurstOverride);
         TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - bInterval                    = %u", m_audioIsochronousEngine->GetOutputInterfaceAndPipe().PipeInfo.Interval);
         TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - maximum packet size          = %u", m_audioIsochronousEngine->GetOutputInterfaceAndPipe().PipeInfo.MaximumPacketSize);
         TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - transfer size per frame      = %u", pipeContext->TransferSizePerFrame);
@@ -595,9 +593,7 @@ TransferObject::SetUrbIsochronousParametersOutput(
     {
         ULONG totalProcessedBytes = 0;
         m_urb->UrbIsochronousTransfer.TransferFlags = USBD_TRANSFER_DIRECTION_OUT | (asap ? USBD_START_ISO_TRANSFER_ASAP : 0);
-        m_urb->UrbIsochronousTransfer.TransferBufferLength = m_streamObject->CalculateTransferSizeAndSetURB(m_index, m_urb, startFrame, m_numIsoPackets, GetLockDelayCount(), &m_asyncPacketsCount, &m_syncPacketsCount);
-
-        DecrementLockDelayCount();
+        m_urb->UrbIsochronousTransfer.TransferBufferLength = m_streamObject->CalculateTransferSizeAndSetURB(m_index, m_urb, startFrame, m_numIsoPackets, &m_asyncPacketsCount, &m_syncPacketsCount);
 
         for (ULONG i = 0; i < m_urb->UrbIsochronousTransfer.NumberOfPackets; ++i)
         {
@@ -749,7 +745,6 @@ TransferObject::SetUrbIsochronousParametersFeedback(
 
         TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - classic frames per irp       = %u", m_audioIsochronousEngine->GetAudioStreamPropertySet().ClassicFramesPerIrp);
         TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - frames per ms                = %u", m_deviceContext->FramesPerMs);
-        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - max burst override           = %u", m_deviceContext->SupportedControl.MaxBurstOverride);
         TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - bInterval                    = %u", m_audioIsochronousEngine->GetFeedbackInterfaceAndPipe().PipeInfo.Interval);
         TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - maximum packet size          = %u", m_audioIsochronousEngine->GetFeedbackInterfaceAndPipe().PipeInfo.MaximumPacketSize);
         TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - transfer size per frame      = %u", pipeContext->TransferSizePerFrame);
@@ -1114,26 +1109,19 @@ TransferObject::UpdateTransferredBytesInThisIrp(ULONG & transferredBytesInThisIr
                     if (((length % (m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.BytesPerBlock) != 0) || (((length < m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.BytesPerBlock * (m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.SamplesPerPacket - 1)) ||
                                                                                                                                   (length > m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.BytesPerBlock * (m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.SamplesPerPacket + 1))))))
                     {
-                        if (m_lockDelayCount == 0)
+                        if (length != 0)
                         {
-                            if (length != 0)
-                            {
-                                TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "in frame %u iso packet %d : invalid length %u bytes, in %u bytes per sample, %u samples per packet", m_urb->UrbIsochronousTransfer.StartFrame, i, length, m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.BytesPerBlock, m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.SamplesPerPacket);
+                            TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "in frame %u iso packet %d : invalid length %u bytes, in %u bytes per sample, %u samples per packet", m_urb->UrbIsochronousTransfer.StartFrame, i, length, m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.BytesPerBlock, m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.SamplesPerPacket);
 
-                                if (invalidPacket != nullptr)
-                                {
-                                    ++(*invalidPacket);
-                                }
-                                // SPEC-COMPLIANT: No error handling needed for now - may be revisited if requirements change
-                            }
-                            else
+                            if (invalidPacket != nullptr)
                             {
-                                TraceEvents(TRACE_LEVEL_WARNING, TRACE_DEVICE, "in frame %u iso packet %d : zero length, in %u bytes per sample, %u samples per packet", m_urb->UrbIsochronousTransfer.StartFrame, i, m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.BytesPerBlock, m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.SamplesPerPacket);
+                                ++(*invalidPacket);
                             }
+                            // SPEC-COMPLIANT: No error handling needed for now - may be revisited if requirements change
                         }
                         else
                         {
-                            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "in frame %u iso packet %d : invalid length %u bytes , LOCK DELAY ENABLE", m_urb->UrbIsochronousTransfer.StartFrame, i, length);
+                            TraceEvents(TRACE_LEVEL_WARNING, TRACE_DEVICE, "in frame %u iso packet %d : zero length, in %u bytes per sample, %u samples per packet", m_urb->UrbIsochronousTransfer.StartFrame, i, m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.BytesPerBlock, m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.SamplesPerPacket);
                         }
                     }
                     if (length != 0)
@@ -1390,13 +1378,10 @@ ULONG TransferObject::GetFeedbackSum(ULONG & validFeedback)
 
         // A packet that failed or came back empty leaves old data in the buffer, so it must not be counted.
         const bool received = USBD_SUCCESS(m_urb->UrbIsochronousTransfer.IsoPacket[i].Status) && (m_urb->UrbIsochronousTransfer.IsoPacket[i].Length >= 3);
-        if (m_lockDelayCount == 0)
+        InterlockedIncrement(&m_deviceContext->Ka6FeedbackPackets);
+        if (!received)
         {
-            InterlockedIncrement(&m_deviceContext->Ka6FeedbackPackets);
-            if (!received)
-            {
-                InterlockedIncrement(&m_deviceContext->Ka6FeedbackMissing);
-            }
+            InterlockedIncrement(&m_deviceContext->Ka6FeedbackMissing);
         }
         if (!received)
         {
@@ -1413,7 +1398,7 @@ ULONG TransferObject::GetFeedbackSum(ULONG & validFeedback)
             // If the length is any other value, the value is treated as a 32-bit fixed-point number in 16.16 format.
             feedbackValue = *(PULONG)inBuffer;
         }
-        if ((m_lockDelayCount == 0) && (m_urb->UrbIsochronousTransfer.IsoPacket[i].Length != 3) && (feedbackValue != 0))
+        if ((m_urb->UrbIsochronousTransfer.IsoPacket[i].Length != 3) && (feedbackValue != 0))
         {
             // A clock can't be off by more than an eighth. Believing such a report would upset the size of many packets to come.
             const ULONG nominal = static_cast<ULONG>((static_cast<ULONGLONG>(m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SampleRate) << 16) / (m_deviceContext->FramesPerMs * 1000));
@@ -1424,25 +1409,18 @@ ULONG TransferObject::GetFeedbackSum(ULONG & validFeedback)
                 continue;
             }
         }
-        if (m_lockDelayCount != 0)
+        if (feedbackValue != 0)
         {
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "feedback frame %u, value %08x, LOCK DELAY ENABLED.", m_urb->UrbIsochronousTransfer.StartFrame, feedbackValue);
+            m_deviceContext->Ka6FeedbackLast = feedbackValue;
+            m_deviceContext->Ka6FeedbackMin = (m_deviceContext->Ka6FeedbackMin == 0) ? feedbackValue : min(m_deviceContext->Ka6FeedbackMin, feedbackValue);
+            m_deviceContext->Ka6FeedbackMax = max(m_deviceContext->Ka6FeedbackMax, feedbackValue);
+            m_deviceContext->Ka6DriverRate = m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SampleRate;
+            m_streamObject->SetFeedbackStale(m_urb->UrbIsochronousTransfer.StartFrame, feedbackValue);
         }
-        else
+        if (m_streamObject->IsFeedbackStable())
         {
-            if (feedbackValue != 0)
-            {
-                m_deviceContext->Ka6FeedbackLast = feedbackValue;
-                m_deviceContext->Ka6FeedbackMin = (m_deviceContext->Ka6FeedbackMin == 0) ? feedbackValue : min(m_deviceContext->Ka6FeedbackMin, feedbackValue);
-                m_deviceContext->Ka6FeedbackMax = max(m_deviceContext->Ka6FeedbackMax, feedbackValue);
-                m_deviceContext->Ka6DriverRate = m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SampleRate;
-                m_streamObject->SetFeedbackStale(m_urb->UrbIsochronousTransfer.StartFrame, feedbackValue);
-            }
-            if (m_streamObject->IsFeedbackStable())
-            {
-                feedbackSum += feedbackValue;
-                ++validFeedback;
-            }
+            feedbackSum += feedbackValue;
+            ++validFeedback;
         }
     }
 
@@ -1669,40 +1647,6 @@ TransferObject::CalculateEstimatedQPCPosition(
     }
 
     return estimatedQPCPosition;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-void TransferObject::SetLockDelayCount(
-    _In_ ULONG lockDelayCount
-)
-{
-    PAGED_CODE();
-
-    m_lockDelayCount = lockDelayCount;
-
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - lock delay count = %u", m_lockDelayCount);
-}
-
-_Use_decl_annotations_
-NONPAGED_CODE_SEG
-ULONG TransferObject::GetLockDelayCount()
-{
-    return m_lockDelayCount;
-}
-
-_Use_decl_annotations_
-NONPAGED_CODE_SEG
-bool TransferObject::DecrementLockDelayCount()
-{
-    bool isLockDelay = false;
-
-    if (m_lockDelayCount != 0)
-    {
-        --m_lockDelayCount;
-        isLockDelay = true;
-    }
-    return isLockDelay;
 }
 
 _Use_decl_annotations_

@@ -88,17 +88,12 @@ const GUID * ConvertTerminalType(
     _In_ USHORT TerminalType
 );
 
+// The KA6's only format, 24-bit PCM in 4 bytes, for a stereo pair or all 6 channels.
 PAGED_CODE_SEG
-const GUID * ConvertAudioDataFormat(
-    _In_ ULONG FormatType,
-    _In_ ULONG Format
-);
-
-PAGED_CODE_SEG
-NTSTATUS ConvertAudioDataFormat(
-    _In_ const ACXDATAFORMAT & DataFormat,
-    _Out_ ULONG &              FormatType,
-    _Out_ ULONG &              Format
+void Ka6BuildWaveFormat(
+    _In_ ULONG                                sampleRate,
+    _In_ ULONG                                channels,
+    _Out_ KSDATAFORMAT_WAVEFORMATEXTENSIBLE & waveFormat
 );
 
 PAGED_CODE_SEG

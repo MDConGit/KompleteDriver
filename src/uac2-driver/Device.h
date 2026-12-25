@@ -38,7 +38,6 @@ Environment:
 
 #define UAC_DEFAULT_SUGGESTED_BUFFER_PERIOD UAC_DEFAULT_ASIO_BUFFER_SIZE
 #define UAC_DEFAULT_MAX_PACKET_SIZE         1024 // The minimum size is USB3 packet size * UAC_MAX_CLASSIC_FRAMES_PER_IRP * FramesPerMs.
-#define UAC_DEFAULT_LOCK_DELAY              10
 
 #if (UAC_DEFAULT_MAX_IRP_NUMBER > UAC_MAX_IRP_NUMBER)
 #error "Invalid configuration: UAC_DEFAULT_MAX_IRP_NUMBER is greater than UAC_MAX_IRP_NUMBER."
@@ -87,21 +86,6 @@ typedef struct UAC_LATENCY_OFFSET_LIST_
     ULONG OutputHubOffset;
 } UAC_LATENCY_OFFSET_LIST, *PUAC_LATENCY_OFFSET_LIST;
 
-typedef struct UAC_SUPPORTED_CONTROL_LIST_
-{
-    USHORT VendorId;
-    USHORT ProductId;
-    USHORT DeviceRelease;
-    USHORT DeviceReleaseMask;
-    bool   ClassRequestSupported;
-    bool   VendorRequestSupported;
-    bool   AvoidToSetSameAlternate;
-    bool   SkipInitialSamples;
-    ULONG  RequestTimeOut;
-    ULONG  RequestRetry;
-    ULONG  MaxBurstOverride;
-} UAC_SUPPORTED_CONTROL_LIST, *PUAC_SUPPORTED_CONTROL_LIST;
-
 typedef struct UAC_USB_LATENCY_
 {
     ULONG InputOffsetMs;
@@ -136,8 +120,6 @@ typedef struct AUDIO_PROPERTY_
     UCHAR          EndpointNumber;      // Currently selected input endpoint number
     ULONG          BytesPerBlock;       // Bytes per block for input (usually InChannels * BytesPerSample)
     ULONG          MaxSamplesPerPacket; // Number of frames transferable per micro frame for input
-    ULONG          FormatType;
-    ULONG          Format;
     ULONG          BytesPerSample;      // Bytes per sample
     ULONG          ValidBitsPerSample;  // Valid bits per sample
     volatile ULONG MeasuredSampleRate;  // Measured input sampling rate (1-second average)
@@ -147,7 +129,6 @@ typedef struct AUDIO_PROPERTY_
     ULONG          UsbChannels;
     UCHAR          ChannelNames;
     ULONG          IsoPacketSize;
-    ULONG          LockDelay;
     ULONG          CalcMaxSampleRate;
 } AUDIO_PROPERTY;
 
@@ -234,10 +215,7 @@ typedef struct _AUDIO_STREAM_PROPERTY_SET
     AUDIO_PROPERTY      OutputProperty;
     FEEDBACK_PROPERTY   FeedbackProperty;
     INTERNAL_PARAMETERS InternalParameters;
-    UACSampleFormat     DesiredSampleFormat;
     ULONG               ClassicFramesPerIrp;
-    bool                IsDeviceAdaptive;    // True if the output Endpoint is Adaptive
-    bool                IsDeviceSynchronous; // True if the output Endpoint is Synchronous
 } AUDIO_STREAM_PROPERTY_SET, *PAUDIO_STREAM_PROPERTY_SET;
 
 typedef struct _SELECTED_INTERFACE_AND_PIPE
@@ -291,15 +269,12 @@ typedef struct _DEVICE_CONTEXT
     PWDF_USB_INTERFACE_SETTING_PAIR    Pairs;
     UCHAR                              NumberOfConfiguredInterfaces;
     USBAudioConfiguration *            UsbAudioConfiguration;
-    AudioIsochronousEngine **          AudioIsochronousEngines;
-    WDFMEMORY                          AudioIsochronousEnginesMemory;
-    ULONG                              NumberOfAudioIsochronousEngines;
+    AudioIsochronousEngine *           AudioEngine;
     LARGE_INTEGER                      PerformanceCounterFrequency;
     PWSTR                              DeviceName;
     WDFMEMORY                          DeviceNameMemory;
     PWSTR                              SerialNumber;
     WDFMEMORY                          SerialNumberMemory;
-    UAC_SUPPORTED_CONTROL_LIST         SupportedControl;
     INTERRUPT_MESSAGE_PROPERTY         InterruptMessageProperty;
     WorkerThread *                     InterruptMessageWorkerThread;
     ULONG                              FramesPerMs; // Number of (micro)frames per ms. 1 or 8
@@ -537,9 +512,6 @@ EVT_ACX_OBJECT_PROCESS_REQUEST EvtUSBAudioAcxDriverGetClockInfo;
 
 PAGED_CODE_SEG
 EVT_ACX_OBJECT_PROCESS_REQUEST EvtUSBAudioAcxDriverSetClockSource;
-
-PAGED_CODE_SEG
-EVT_ACX_OBJECT_PROCESS_REQUEST EvtUSBAudioAcxDriverSetSampleFormat;
 
 PAGED_CODE_SEG
 EVT_ACX_OBJECT_PROCESS_REQUEST EvtUSBAudioAcxDriverChangeSampleRate;

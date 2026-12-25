@@ -239,9 +239,6 @@ Return Value:
     deviceContext = GetDeviceContext(Device);
     ASSERT(deviceContext != nullptr);
 
-    USBAudioDataFormatManager * usbAudioDataFormatManager = AudioIsochronousEngine->GetUSBAudioDataFormatManager(true);
-    RETURN_NTSTATUS_IF_TRUE_ACTION(usbAudioDataFormatManager == nullptr, status = STATUS_INVALID_PARAMETER, status);
-
     //
     // Init output value.
     //
@@ -310,14 +307,6 @@ Return Value:
         RETURN_NTSTATUS_IF_FAILED(AcxCircuitInitAssignAcxCreateStreamCallback(circuitInit, CodecC_EvtCircuitCreateStream));
 
         //
-        // Private Property Handler
-        //
-        if (!AudioIsochronousEngine->HasOutputIsochronousInterface())
-        {
-            RETURN_NTSTATUS_IF_FAILED(AcxCircuitInitAssignProperties(circuitInit, s_CircuitPropertyItems, s_CircuitPropertyCount));
-        }
-
-        //
         // The driver uses this DDI to create a new ACX circuit.
         //
         WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attributes, CODEC_CIRCUIT_CONTEXT);
@@ -337,14 +326,10 @@ Return Value:
     ACXPIN *         pins = nullptr;
     WDFMEMORY        connectionsMemory = nullptr;
     ACX_CONNECTION * connections = nullptr;
-    UCHAR            numOfChannels = 0;
-    USHORT           terminalType = 0;
-    UCHAR            terminalLink = USBAudioConfiguration::InvalidID;
-    UCHAR            volumeUnitID = USBAudioConfiguration::InvalidID;
-    UCHAR            muteUnitID = USBAudioConfiguration::InvalidID;
-    ULONG            numOfDevices = 0;
+    const USHORT     terminalType = Layout.Input.TerminalType;
+    const UCHAR      terminalLink = Layout.Input.TerminalID;
+    const ULONG      numOfDevices = Layout.StereoPairs;
     ULONG            numOfConnections = 0;
-    ULONG            numOfRemainingChannels = 0;
 
     auto createCaptureCircuitScope = wil::scope_exit([&]() {
         if (pinsMemory != nullptr)
@@ -362,15 +347,6 @@ Return Value:
         }
     });
 
-    RETURN_NTSTATUS_IF_FAILED(AudioIsochronousEngine->GetStreamChannelInfo(true, numOfChannels, terminalType, terminalLink, volumeUnitID, muteUnitID));
-    RETURN_NTSTATUS_IF_FAILED(AudioIsochronousEngine->GetStreamDevices(true, numOfDevices));
-    numOfRemainingChannels = numOfChannels;
-
-    if (numOfChannels == 0)
-    {
-        return STATUS_SUCCESS;
-    }
-
     WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
     attributes.ParentObject = Device;
     RETURN_NTSTATUS_IF_FAILED(WdfMemoryCreate(&attributes, NonPagedPoolNx, DRIVER_TAG, sizeof(ACXPIN) * CodecCapturePinCount * numOfDevices, &pinsMemory, (PVOID *)&pins));
@@ -383,7 +359,7 @@ Return Value:
     RETURN_NTSTATUS_IF_FAILED(WdfMemoryCreate(&attributes, NonPagedPoolNx, DRIVER_TAG, sizeof(ACX_CONNECTION) * numOfConnections, &connectionsMemory, nullptr));
     connections = (ACX_CONNECTION *)WdfMemoryGetBuffer(connectionsMemory, nullptr);
     RtlZeroMemory(connections, sizeof(ACX_CONNECTION) * numOfConnections);
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CIRCUIT, " - num of channels = %u, num of connections = %u, num of devices = %u", numOfChannels, numOfConnections, numOfDevices);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CIRCUIT, " - num of connections = %u, num of devices = %u", numOfConnections, numOfDevices);
 
     circuitContext->NumOfDevices = numOfDevices;
 
@@ -392,18 +368,6 @@ Return Value:
     //
     for (ULONG index = 0; index < numOfDevices; index++)
     {
-        UCHAR numOfChannelsPerDevice;
-
-        if (numOfRemainingChannels > 2)
-        {
-            numOfChannelsPerDevice = 2;
-        }
-        else
-        {
-            numOfChannelsPerDevice = (UCHAR)numOfRemainingChannels;
-        }
-        numOfRemainingChannels -= numOfChannelsPerDevice;
-
         ///////////////////////////////////////////////////////////
         //
         // Create the pins for the circuit.
@@ -412,13 +376,13 @@ Return Value:
         //
         // Create capture streaming pin.
         //
-        RETURN_NTSTATUS_IF_FAILED(Codec_CreateCaptureStreamingPin(AudioIsochronousEngine, Device, circuit, pins[index * CodecCapturePinCount + CodecCaptureHostPin], index * CodecCapturePinCount + CodecCaptureHostPin, index, index * 2, numOfChannelsPerDevice));
+        RETURN_NTSTATUS_IF_FAILED(Codec_CreateCaptureStreamingPin(AudioIsochronousEngine, Device, circuit, pins[index * CodecCapturePinCount + CodecCaptureHostPin], index * CodecCapturePinCount + CodecCaptureHostPin, index, index * 2, 2));
 
         ///////////////////////////////////////////////////////////
         //
         // Create capture endpoint pin.
         //
-        RETURN_NTSTATUS_IF_FAILED(Codec_CreateCaptureEndpointPin(AudioIsochronousEngine, Device, circuit, pins[index * CodecCapturePinCount + CodecCaptureBridgePin], index * CodecCapturePinCount + CodecCaptureBridgePin, index, index * 2, numOfChannelsPerDevice, terminalType, terminalLink));
+        RETURN_NTSTATUS_IF_FAILED(Codec_CreateCaptureEndpointPin(AudioIsochronousEngine, Device, circuit, pins[index * CodecCapturePinCount + CodecCaptureBridgePin], index * CodecCapturePinCount + CodecCaptureBridgePin, index, index * 2, 2, terminalType, terminalLink));
 
         ///////////////////////////////////////////////////////////
         //
@@ -427,7 +391,7 @@ Return Value:
         //
         RETURN_NTSTATUS_IF_FAILED(Codec_AddAudioDummyJackToBridgePin(pins[index * CodecCapturePinCount + CodecCaptureBridgePin]));
 
-        RETURN_NTSTATUS_IF_FAILED(Codec_AllocateSupportedFormats(AudioIsochronousEngine, true, Device, pins[index * CodecCapturePinCount + CodecCaptureHostPin], circuit, SupportedSampleRate, numOfChannelsPerDevice, usbAudioDataFormatManager));
+        RETURN_NTSTATUS_IF_FAILED(Codec_AllocateSupportedFormats(AudioIsochronousEngine, Device, pins[index * CodecCapturePinCount + CodecCaptureHostPin], circuit, SupportedSampleRate, 2));
     }
 
     ///////////////////////////////////////////////////////////

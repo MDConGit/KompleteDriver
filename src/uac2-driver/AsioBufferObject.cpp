@@ -29,7 +29,7 @@ Environment:
 #include "Common.h"
 #include "ErrorStatistics.h"
 #include "AsioBufferObject.h"
-#include "USBAudioDataFormat.h"
+#include "USBAudioConfiguration.h"
 #include "AudioIsochronousEngine.h"
 
 #ifndef __INTELLISENSE__
@@ -243,7 +243,6 @@ AsioBufferObject::SetBuffer(
     RETURN_NTSTATUS_IF_TRUE_ACTION(playBufferHeader.PeriodSamples > UAC_MAX_ASIO_PERIOD_SAMPLES, status = STATUS_INVALID_PARAMETER, status);
     RETURN_NTSTATUS_IF_TRUE_ACTION(playBufferHeader.PeriodSamples < UAC_MIN_ASIO_PERIOD_SAMPLES, status = STATUS_INVALID_PARAMETER, status);
     RETURN_NTSTATUS_IF_TRUE_ACTION((playBufferHeader.RecChannels > m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.InputAsioChannels) || (playBufferHeader.PlayChannels > m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.OutputAsioChannels), status = STATUS_INVALID_PARAMETER, status);
-    RETURN_NTSTATUS_IF_TRUE_ACTION((m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.CurrentSampleFormat != UACSampleFormat::UAC_SAMPLE_FORMAT_PCM), status = STATUS_NO_MATCH, status);
 
     systemAddress = nullptr;
     status = LockAndGetSystemAddress(true, recBuffer + recBufferOffset, actualRecBufferLength, m_recMdl, m_recMdlLocked, systemAddress);
@@ -258,8 +257,7 @@ AsioBufferObject::SetBuffer(
     m_recBuffer = static_cast<PBYTE>(systemAddress) + recBufferHeader.HeaderLength;
     m_recBufferSize = actualRecBufferLength - recBufferHeader.HeaderLength;
 
-    m_bytesPerSample = USBAudioDataFormat::ConvertSampleTypeToBytesPerSample(m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SampleType);
-    RETURN_NTSTATUS_IF_TRUE_ACTION((m_bytesPerSample == 0) || (m_bytesPerSample > 4), status = STATUS_INVALID_DEVICE_STATE, status);
+    m_bytesPerSample = Layout.BytesPerSample;
 
     ULONG bufferSizeBytes = playBufferHeader.PeriodSamples;
 
@@ -569,7 +567,7 @@ AsioBufferObject::CopyFromAsioToOutputData(
 
     const ULONG samples = length / bytesPerBlock;
 
-    IF_TRUE_ACTION_JUMP((usbBytesPerSample == 0) || (usbBytesPerSample > m_bytesPerSample), status = STATUS_INVALID_DEVICE_STATE, CopyFromAsioToOutputData_Exit);
+    IF_TRUE_ACTION_JUMP((usbBytesPerSample != sizeof(ULONG)) || (usbBytesPerSample != m_bytesPerSample), status = STATUS_INVALID_DEVICE_STATE, CopyFromAsioToOutputData_Exit);
     IF_TRUE_ACTION_JUMP(samples >= m_bufferLength, status = STATUS_INVALID_PARAMETER, CopyFromAsioToOutputData_Exit);
 
     const ULONG usbChannels = m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.UsbChannels;
@@ -581,98 +579,38 @@ AsioBufferObject::CopyFromAsioToOutputData(
     const ULONG asioReadStartIndex = (ULONG)((asioPosition + m_audioIsochronousEngine->GetAudioStreamPropertySet().InternalParameters.PreSendFrames) % (m_bufferLength));
     const ULONG asioReadEndIndex = (ULONG)((asioPosition + samples + m_audioIsochronousEngine->GetAudioStreamPropertySet().InternalParameters.PreSendFrames) % (m_bufferLength));
     const ULONG asioSampleSize = m_bytesPerSample;
-    const ULONG asioByteOffset = asioSampleSize - usbBytesPerSample;
 
     //
     // ASIO provides audio samples in a non-interleaved format. These samples
     // are converted and copied into an interleaved format suitable for USB
     // isochronous transfer.
     //
-    switch (m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.CurrentSampleFormat)
+    for (ULONG asioCh = 0; asioCh < m_playChannels; ++asioCh)
     {
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_PCM: {
-        for (ULONG asioCh = 0; asioCh < m_playChannels; ++asioCh)
+        ULONG usbCh = asioCh;
+        if (usbCh >= usbChannels)
         {
-            ULONG usbCh = asioCh;
-            if (usbCh >= usbChannels)
+            // TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_ASIO, "ASIO OUT channel %u is not mapped", asioCh);
+            continue;
+        }
+        ULONG samplesFirst = samples;
+        if (asioReadStartIndex > asioReadEndIndex)
+        {
+            samplesFirst = m_bufferLength - asioReadStartIndex;
+        }
+
+        if ((m_playChannelsMap & (1ULL << asioCh)) != 0)
+        {
+            volatile BYTE * asioBuffer = m_playBuffer + (m_bufferLength * asioSampleSize * asioCh);
+            for (ULONG index = 0; index < samplesFirst; ++index)
             {
-                // TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_ASIO, "ASIO OUT channel %u is not mapped", asioCh);
-                continue;
+                *(ULONG *)&(outBuffer[index * bytesPerBlock + usbCh * usbBytesPerSample]) = *(ULONG *)&(asioBuffer[(asioReadStartIndex + index) * asioSampleSize]);
             }
-            ULONG samplesFirst = samples;
-            if (asioReadStartIndex > asioReadEndIndex)
+            for (ULONG index = samplesFirst; index < samples; ++index)
             {
-                samplesFirst = m_bufferLength - asioReadStartIndex;
-            }
-
-            if ((m_playChannelsMap & (1ULL << asioCh)) != 0)
-            {
-                volatile BYTE * asioBuffer = m_playBuffer + (m_bufferLength * asioSampleSize * asioCh);
-                switch (usbBytesPerSample)
-                {
-                case 1:
-                    for (ULONG index = 0; index < samplesFirst; ++index)
-                    {
-                        volatile BYTE * src = &(asioBuffer[(asioReadStartIndex + index) * asioSampleSize + asioByteOffset]);
-                        BYTE *          dst = &(outBuffer[index * bytesPerBlock + usbCh * usbBytesPerSample]);
-
-                        *dst = *src;
-                    }
-                    for (ULONG index = samplesFirst; index < samples; ++index)
-                    {
-                        volatile BYTE * src = &(asioBuffer[(index - samplesFirst) * asioSampleSize + asioByteOffset]);
-                        BYTE *          dst = &(outBuffer[index * bytesPerBlock + usbCh * usbBytesPerSample]);
-
-                        *dst = *src;
-                    }
-                    break;
-                case 2:
-                    for (ULONG index = 0; index < samplesFirst; ++index)
-                    {
-                        *(USHORT *)&(outBuffer[index * bytesPerBlock + usbCh * usbBytesPerSample]) = *(USHORT *)&(asioBuffer[(asioReadStartIndex + index) * asioSampleSize + asioByteOffset]);
-                    }
-                    for (ULONG index = samplesFirst; index < samples; ++index)
-                    {
-                        *(USHORT *)&(outBuffer[index * bytesPerBlock + usbCh * usbBytesPerSample]) = *(USHORT *)&(asioBuffer[(index - samplesFirst) * asioSampleSize + asioByteOffset]);
-                    }
-                    break;
-                case 3:
-                    for (ULONG index = 0; index < samplesFirst; ++index)
-                    {
-                        volatile BYTE * src = &(asioBuffer[(asioReadStartIndex + index) * asioSampleSize + asioByteOffset]);
-                        BYTE *          dst = &(outBuffer[index * bytesPerBlock + usbCh * usbBytesPerSample]);
-                        *dst++ = *src++;
-                        *dst++ = *src++;
-                        *dst++ = *src++;
-                    }
-                    for (ULONG index = samplesFirst; index < samples; ++index)
-                    {
-                        volatile BYTE * src = &(asioBuffer[(index - samplesFirst) * asioSampleSize + asioByteOffset]);
-                        BYTE *          dst = &(outBuffer[index * bytesPerBlock + usbCh * usbBytesPerSample]);
-                        *dst++ = *src++;
-                        *dst++ = *src++;
-                        *dst++ = *src++;
-                    }
-                    break;
-                case 4:
-                    for (ULONG index = 0; index < samplesFirst; ++index)
-                    {
-                        *(ULONG *)&(outBuffer[index * bytesPerBlock + usbCh * usbBytesPerSample]) = *(ULONG *)&(asioBuffer[(asioReadStartIndex + index) * asioSampleSize + asioByteOffset]);
-                    }
-                    for (ULONG index = samplesFirst; index < samples; ++index)
-                    {
-                        *(ULONG *)&(outBuffer[index * bytesPerBlock + usbCh * usbBytesPerSample]) = *(ULONG *)&(asioBuffer[(index - samplesFirst) * asioSampleSize + asioByteOffset]);
-                    }
-                    break;
-                default:
-                    break; // max 32bit
-                }
+                *(ULONG *)&(outBuffer[index * bytesPerBlock + usbCh * usbBytesPerSample]) = *(ULONG *)&(asioBuffer[(index - samplesFirst) * asioSampleSize]);
             }
         }
-    }
-    break;
-    default:
-        break;
     }
 
     _InterlockedExchange64((volatile LONG64 *)&m_recHeader->PlayBufferPosition, asioPosition + samples);
@@ -710,7 +648,7 @@ AsioBufferObject::CopyToAsioFromInputData(
 
     const ULONG samples = length / bytesPerBlock;
 
-    IF_TRUE_ACTION_JUMP((usbBytesPerSample == 0) || (usbBytesPerSample > m_bytesPerSample), status = STATUS_INVALID_DEVICE_STATE, CopyToAsioFromInputData_Exit);
+    IF_TRUE_ACTION_JUMP((usbBytesPerSample != sizeof(ULONG)) || (usbBytesPerSample != m_bytesPerSample), status = STATUS_INVALID_DEVICE_STATE, CopyToAsioFromInputData_Exit);
     IF_TRUE_ACTION_JUMP(samples >= m_bufferLength, status = STATUS_INVALID_PARAMETER, CopyToAsioFromInputData_Exit);
 
     const ULONG usbChannels = m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.UsbChannels;
@@ -723,110 +661,34 @@ AsioBufferObject::CopyToAsioFromInputData(
     const ULONG asioWriteStartIndex = (ULONG)((asioPosition) % (m_bufferLength));
     const ULONG asioWriteEndIndex = (ULONG)((asioPosition + samples) % (m_bufferLength));
     const ULONG asioSampleSize = m_bytesPerSample;
-    const ULONG asioByteOffset = asioSampleSize - usbBytesPerSample;
 
-    switch (m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.CurrentSampleFormat)
+    for (ULONG asioCh = 0; asioCh < m_recChannels; ++asioCh)
     {
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_PCM: {
-        for (ULONG asioCh = 0; asioCh < m_recChannels; ++asioCh)
+        ULONG usbCh = asioCh;
+        if (usbCh >= usbChannels)
         {
-            ULONG usbCh = asioCh;
-            if (usbCh >= usbChannels)
+            // TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_ASIO, "ASIO IN channel %u is not mapped", asioCh);
+            continue;
+        }
+        if ((m_recChannelsMap & (1ULL << asioCh)) != 0)
+        {
+            ULONG samplesFirst = samples;
+            PBYTE asioBuffer = (PBYTE)m_recBuffer + (m_bufferLength * asioSampleSize * asioCh);
+
+            if (asioWriteStartIndex > asioWriteEndIndex)
             {
-                // TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_ASIO, "ASIO IN channel %u is not mapped", asioCh);
-                continue;
+                samplesFirst = m_bufferLength - asioWriteStartIndex;
             }
-            if ((m_recChannelsMap & (1ULL << asioCh)) != 0)
+
+            for (ULONG index = 0; index < samplesFirst; ++index)
             {
-                ULONG samplesFirst = samples;
-                PBYTE asioBuffer = (PBYTE)m_recBuffer + (m_bufferLength * asioSampleSize * asioCh);
-
-                if (asioWriteStartIndex > asioWriteEndIndex)
-                {
-                    samplesFirst = m_bufferLength - asioWriteStartIndex;
-                }
-
-                // Since asioSampleSize and usbBytesPerSample are usually the same,
-                // zero-clearing is not necessary. However, if asioSampleSize is larger,
-                // we clear the entire buffer once.
-                //
-                // To improve efficiency, instead of writing zeros sparsely,
-                // we use RtlZeroMemory to clear the entire buffer at once.
-                if (asioSampleSize > usbBytesPerSample)
-                {
-                    if (asioWriteStartIndex > asioWriteEndIndex)
-                    {
-                        RtlZeroMemory(&(asioBuffer[asioWriteStartIndex * asioSampleSize + asioByteOffset]), samplesFirst * usbBytesPerSample);
-                        RtlZeroMemory(&(asioBuffer[asioByteOffset]), (samples - samplesFirst) * usbBytesPerSample);
-                    }
-                    else
-                    {
-                        RtlZeroMemory(&(asioBuffer[asioWriteStartIndex * asioSampleSize + asioByteOffset]), samplesFirst * usbBytesPerSample);
-                    }
-                }
-                switch (usbBytesPerSample)
-                {
-                case 1:
-                    for (ULONG index = 0; index < samplesFirst; ++index)
-                    {
-                        BYTE * src = &(inBuffer[index * bytesPerBlock + usbCh * usbBytesPerSample]);
-                        BYTE * dst = &(asioBuffer[(asioWriteStartIndex + index) * asioSampleSize + asioByteOffset]);
-                        *dst = *src;
-                    }
-                    for (ULONG index = samplesFirst; index < samples; ++index)
-                    {
-                        BYTE * src = &(inBuffer[index * bytesPerBlock + usbCh * usbBytesPerSample]);
-                        BYTE * dst = &(asioBuffer[(index - samplesFirst) * asioSampleSize + asioByteOffset]);
-                        *dst = *src;
-                    }
-                    break;
-                case 2:
-                    for (ULONG index = 0; index < samplesFirst; ++index)
-                    {
-                        *(USHORT *)&(asioBuffer[(asioWriteStartIndex + index) * asioSampleSize + asioByteOffset]) = *(USHORT *)&(inBuffer[index * bytesPerBlock + usbCh * usbBytesPerSample]);
-                    }
-                    for (ULONG index = samplesFirst; index < samples; ++index)
-                    {
-                        *(USHORT *)&(asioBuffer[(index - samplesFirst) * asioSampleSize + asioByteOffset]) = *(USHORT *)&(inBuffer[index * bytesPerBlock + usbCh * usbBytesPerSample]);
-                    }
-                    break;
-                case 3:
-                    for (ULONG index = 0; index < samplesFirst; ++index)
-                    {
-                        BYTE * src = &(inBuffer[index * bytesPerBlock + usbCh * usbBytesPerSample]);
-                        BYTE * dst = &(asioBuffer[(asioWriteStartIndex + index) * asioSampleSize + asioByteOffset]);
-                        *dst++ = *src++;
-                        *dst++ = *src++;
-                        *dst++ = *src++;
-                    }
-                    for (ULONG index = samplesFirst; index < samples; ++index)
-                    {
-                        BYTE * src = &(inBuffer[index * bytesPerBlock + usbCh * usbBytesPerSample]);
-                        BYTE * dst = &(asioBuffer[(index - samplesFirst) * asioSampleSize + asioByteOffset]);
-                        *dst++ = *src++;
-                        *dst++ = *src++;
-                        *dst++ = *src++;
-                    }
-                    break;
-                case 4:
-                    for (ULONG index = 0; index < samplesFirst; ++index)
-                    {
-                        *(ULONG *)&(asioBuffer[(asioWriteStartIndex + index) * asioSampleSize + asioByteOffset]) = *(ULONG *)&(inBuffer[index * bytesPerBlock + usbCh * usbBytesPerSample]);
-                    }
-                    for (ULONG index = samplesFirst; index < samples; ++index)
-                    {
-                        *(ULONG *)&(asioBuffer[(index - samplesFirst) * asioSampleSize + asioByteOffset]) = *(ULONG *)&(inBuffer[index * bytesPerBlock + usbCh * usbBytesPerSample]);
-                    }
-                    break;
-                default:
-                    break; // max 32bit
-                }
+                *(ULONG *)&(asioBuffer[(asioWriteStartIndex + index) * asioSampleSize]) = *(ULONG *)&(inBuffer[index * bytesPerBlock + usbCh * usbBytesPerSample]);
+            }
+            for (ULONG index = samplesFirst; index < samples; ++index)
+            {
+                *(ULONG *)&(asioBuffer[(index - samplesFirst) * asioSampleSize]) = *(ULONG *)&(inBuffer[index * bytesPerBlock + usbCh * usbBytesPerSample]);
             }
         }
-    }
-    break;
-    default:
-        break;
     }
 
     _InterlockedExchange64((volatile LONG64 *)&m_recHeader->RecCurrentPosition, asioPosition + samples);
@@ -860,9 +722,7 @@ bool AsioBufferObject::EvaluatePositionAndNotifyIfNeeded(
     ULONGLONG  asioNotifyCount,
     LONG       prevAsioMeasuredPeriodUs,
     LONG       curClientProcessingTimeUs,
-    LONG &     curAsioMeasuredPeriodUs,
-    const bool hasInputIsochronousInterface,
-    const bool hasOutputIsochronousInterface
+    LONG &     curAsioMeasuredPeriodUs
 )
 {
     bool     asioNotify = false;
@@ -872,20 +732,7 @@ bool AsioBufferObject::EvaluatePositionAndNotifyIfNeeded(
 
     curAsioMeasuredPeriodUs = 0;
 
-    if (hasInputIsochronousInterface && hasOutputIsochronousInterface)
-    {
-        asioNotify = ((m_writePosition - asioNotifyPosition) >= m_bufferPeriod) && ((m_readPosition - asioNotifyPosition) >= m_bufferPeriod);
-    }
-    else if (!hasInputIsochronousInterface)
-    {
-        // output only
-        asioNotify = ((m_readPosition - asioNotifyPosition) >= m_bufferPeriod);
-    }
-    else if (!hasOutputIsochronousInterface)
-    {
-        // input only
-        asioNotify = ((m_writePosition - asioNotifyPosition) >= m_bufferPeriod);
-    }
+    asioNotify = ((m_writePosition - asioNotifyPosition) >= m_bufferPeriod) && ((m_readPosition - asioNotifyPosition) >= m_bufferPeriod);
 
     if (asioNotify)
     {

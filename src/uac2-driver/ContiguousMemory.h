@@ -43,7 +43,6 @@ class ContiguousMemory
     NTSTATUS
     Allocate(
         _In_ USBAudioStreamInterfaceGroup * usbAudioStreamInterfaceGroup,
-        _In_ ULONG                          maxBurstOverride,
         _In_ ULONG                          maxClassicFramesPerIrp,
         _In_ ULONG                          framesPerMs
     );

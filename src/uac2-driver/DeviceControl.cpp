@@ -77,13 +77,7 @@ ControlRequest(
     ULONG direction = (requestType >> 7) & 0x1;
     ULONG type = requestType & 0x7f;
 
-    if (((type & 0x60) == 0x20 && !deviceContext->SupportedControl.ClassRequestSupported) ||
-        ((type & 0x60) == 0x40 && !deviceContext->SupportedControl.VendorRequestSupported))
-    {
-        return STATUS_UNSUCCESSFUL;
-    }
-
-    ULONG  requestTimeoutMs = deviceContext->SupportedControl.RequestTimeOut;
+    ULONG  requestTimeoutMs = 5000;
     USHORT function;
     switch (type)
     {
@@ -136,7 +130,7 @@ ControlRequest(
 
     bool bubbleDetected = false;
 
-    ULONG maxRetry = deviceContext->SupportedControl.RequestRetry;
+    ULONG maxRetry = 3;
     for (ULONG retry = 0; retry < maxRetry; ++retry)
     {
         if (type < 0x10)

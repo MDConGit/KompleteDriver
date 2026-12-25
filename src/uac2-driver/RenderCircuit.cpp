@@ -88,15 +88,6 @@ ACX_PROPERTY_ITEM s_CircuitPropertyItems[] = {
     },
     {
         &KSPROPSETID_LowLatencyAudio,             // const GUID * Set;
-        toInt(KsPropertyUACLowLatencyAudio::SetSampleFormat),
-        ACX_PROPERTY_ITEM_FLAG_SET,               // ULONG Flags;
-        EvtUSBAudioAcxDriverSetSampleFormat,      // PFN_ACX_OBJECT_PROCESS_REQUEST EvtAcxObjectProcessRequest;
-        0,                                        // PVOID Reserved;
-        0,                                        // ULONG ControlCb;
-        sizeof(ULONG),                            // ULONG ValueCb;
-    },
-    {
-        &KSPROPSETID_LowLatencyAudio,             // const GUID * Set;
         toInt(KsPropertyUACLowLatencyAudio::ChangeSampleRate),
         ACX_PROPERTY_ITEM_FLAG_SET,               // ULONG Flags;
         EvtUSBAudioAcxDriverChangeSampleRate,     // PFN_ACX_OBJECT_PROCESS_REQUEST EvtAcxObjectProcessRequest;
@@ -460,9 +451,6 @@ Return Value:
     deviceContext = GetDeviceContext(Device);
     ASSERT(deviceContext != nullptr);
 
-    USBAudioDataFormatManager * usbAudioDataFormatManager = AudioIsochronousEngine->GetUSBAudioDataFormatManager(false);
-    RETURN_NTSTATUS_IF_TRUE_ACTION(usbAudioDataFormatManager == nullptr, status = STATUS_INVALID_PARAMETER, status);
-
     //
     // Init output value.
     //
@@ -555,14 +543,10 @@ Return Value:
     ACXPIN *         pins = nullptr;
     WDFMEMORY        connectionsMemory = nullptr;
     ACX_CONNECTION * connections = nullptr;
-    UCHAR            numOfChannels = 0;
-    USHORT           terminalType = 0;
-    UCHAR            terminalLink = USBAudioConfiguration::InvalidID;
-    UCHAR            volumeUnitID = USBAudioConfiguration::InvalidID;
-    UCHAR            muteUnitID = USBAudioConfiguration::InvalidID;
-    ULONG            numOfDevices = 0;
+    const USHORT     terminalType = Layout.Output.TerminalType;
+    const UCHAR      terminalLink = Layout.Output.TerminalID;
+    const ULONG      numOfDevices = Layout.StereoPairs;
     ULONG            numOfConnections = 0;
-    ULONG            numOfRemainingChannels = 0;
 
     auto createRenderCircuitScope = wil::scope_exit([&]() {
         if (pinsMemory != nullptr)
@@ -580,10 +564,6 @@ Return Value:
         }
     });
 
-    RETURN_NTSTATUS_IF_FAILED(AudioIsochronousEngine->GetStreamChannelInfoAdjusted(false, numOfChannels, terminalType, terminalLink, volumeUnitID, muteUnitID));
-    RETURN_NTSTATUS_IF_FAILED(AudioIsochronousEngine->GetStreamDevicesAdjusted(false, numOfDevices));
-    numOfRemainingChannels = numOfChannels;
-
     WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
     attributes.ParentObject = Device;
     RETURN_NTSTATUS_IF_FAILED(WdfMemoryCreate(&attributes, NonPagedPoolNx, DRIVER_TAG, sizeof(ACXPIN) * CodecRenderPinCount * numOfDevices, &pinsMemory, (PVOID *)&pins));
@@ -596,7 +576,7 @@ Return Value:
     RETURN_NTSTATUS_IF_FAILED(WdfMemoryCreate(&attributes, NonPagedPoolNx, DRIVER_TAG, sizeof(ACX_CONNECTION) * numOfConnections, &connectionsMemory, nullptr));
     connections = (ACX_CONNECTION *)WdfMemoryGetBuffer(connectionsMemory, nullptr);
     RtlZeroMemory(connections, sizeof(ACX_CONNECTION) * numOfConnections);
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CIRCUIT, " - num of channels = %u, num of connections = %u, num of devices = %u", numOfChannels, numOfConnections, numOfDevices);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CIRCUIT, " - num of connections = %u, num of devices = %u", numOfConnections, numOfDevices);
 
     circuitContext->NumOfDevices = numOfDevices;
 
@@ -605,18 +585,6 @@ Return Value:
     //
     for (ULONG index = 0; index < numOfDevices; index++)
     {
-        UCHAR numOfChannelsPerDevice;
-
-        if (numOfRemainingChannels > 2)
-        {
-            numOfChannelsPerDevice = 2;
-        }
-        else
-        {
-            numOfChannelsPerDevice = (UCHAR)numOfRemainingChannels;
-        }
-        numOfRemainingChannels -= numOfChannelsPerDevice;
-
         ///////////////////////////////////////////////////////////
         //
         // Create the pins for the circuit.
@@ -626,13 +594,13 @@ Return Value:
         //
         // Create Render Pin.
         //
-        RETURN_NTSTATUS_IF_FAILED(Codec_CreateRenderPin(AudioIsochronousEngine, Device, circuit, pins[index * CodecRenderPinCount + CodecRenderHostPin], index * CodecRenderPinCount + CodecRenderHostPin, index, index * 2, numOfChannelsPerDevice));
+        RETURN_NTSTATUS_IF_FAILED(Codec_CreateRenderPin(AudioIsochronousEngine, Device, circuit, pins[index * CodecRenderPinCount + CodecRenderHostPin], index * CodecRenderPinCount + CodecRenderHostPin, index, index * 2, 2));
 
         ///////////////////////////////////////////////////////////
         //
         // Create Device Bridge Pin.
         //
-        RETURN_NTSTATUS_IF_FAILED(Codec_CreateBridgePin(AudioIsochronousEngine, Device, circuit, pins[index * CodecRenderPinCount + CodecRenderBridgePin], index * CodecRenderPinCount + CodecRenderBridgePin, index, index * 2, numOfChannelsPerDevice, terminalType, terminalLink));
+        RETURN_NTSTATUS_IF_FAILED(Codec_CreateBridgePin(AudioIsochronousEngine, Device, circuit, pins[index * CodecRenderPinCount + CodecRenderBridgePin], index * CodecRenderPinCount + CodecRenderBridgePin, index, index * 2, 2, terminalType, terminalLink));
 
         ///////////////////////////////////////////////////////////
         //
@@ -641,10 +609,7 @@ Return Value:
         //
         RETURN_NTSTATUS_IF_FAILED(Codec_AddAudioDummyJackToBridgePin(pins[index * CodecRenderPinCount + CodecRenderBridgePin]));
 
-        if (AudioIsochronousEngine->HasOutputIsochronousInterface())
-        {
-            RETURN_NTSTATUS_IF_FAILED(Codec_AllocateSupportedFormats(AudioIsochronousEngine, false, Device, pins[index * CodecRenderPinCount + CodecRenderHostPin], circuit, SupportedSampleRate, numOfChannelsPerDevice, usbAudioDataFormatManager));
-        }
+        RETURN_NTSTATUS_IF_FAILED(Codec_AllocateSupportedFormats(AudioIsochronousEngine, Device, pins[index * CodecRenderPinCount + CodecRenderHostPin], circuit, SupportedSampleRate, 2));
     }
 
     ///////////////////////////////////////////////////////////

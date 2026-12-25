@@ -119,9 +119,7 @@ class AsioBufferObject
         _In_ ULONGLONG  asioNotifyCount,
         _In_ LONG       prevAsioMeasuredPeriodUs,
         _In_ LONG       curClientProcessingTimeUs,
-        _Out_ LONG &    curAsioMeasuredPeriodUs,
-        _In_ const bool hasInputIsochronousInterface,
-        _In_ const bool hasOutputIsochronousInterface
+        _Out_ LONG &    curAsioMeasuredPeriodUs
     );
 
     __drv_maxIRQL(DISPATCH_LEVEL)

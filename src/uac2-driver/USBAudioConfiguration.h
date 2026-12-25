@@ -30,40 +30,10 @@ Environment:
 
 #include <acx.h>
 #include "UAC_User.h"
-#include "USBAudio.h"
-#include "USBAudioDataFormat.h"
-
-// One direction of audio. Both use alternate setting 1: 6 channels of 24-bit PCM in 4 bytes.
-struct KA6_STREAM_LAYOUT
-{
-    UCHAR  InterfaceNumber;
-    UCHAR  EndpointAddress;
-    UCHAR  ChannelNames; // String index of the first channel's name
-    UCHAR  TerminalID;
-    USHORT TerminalType;
-};
-
-constexpr UCHAR  Ka6ControlInterface = 0;
-constexpr UCHAR  Ka6InterruptEndpoint = 0x84;
-constexpr UCHAR  Ka6InterruptInterval = 1;
-constexpr UCHAR  Ka6StreamAlternateSetting = 1;
-constexpr UCHAR  Ka6Channels = 6;
-constexpr ULONG  Ka6BytesPerSample = 4;
-constexpr ULONG  Ka6ValidBitsPerSample = 24;
-constexpr USHORT Ka6MaxPacketSize = 360;
-constexpr ULONG  Ka6PacketsPerSecond = 8000;
-constexpr UCHAR  Ka6FeedbackEndpoint = 0x81; // On the output interface
-constexpr USHORT Ka6FeedbackPacketSize = 4;
-constexpr UCHAR  Ka6FeedbackInterval = 4; // Every 2^(4-1) = 8 microframes
-
-constexpr UCHAR Ka6ClockSourceInternal = 0x28;
-constexpr UCHAR Ka6ClockSourceExternal = 0x29; // S/PDIF
-constexpr UCHAR Ka6ClockSelector = 0x2a;
-constexpr UCHAR Ka6ClockSelectorPinInternal = 1;
-constexpr UCHAR Ka6ClockSelectorPinExternal = 2;
-
-constexpr KA6_STREAM_LAYOUT Ka6OutputLayout{1, 0x01, 0x10, 0x14, NS_USBAudio0200::SPEAKER};
-constexpr KA6_STREAM_LAYOUT Ka6InputLayout{2, 0x82, 0x1c, 0x01, NS_USBAudio0200::MICROPHONE};
+#include "DeviceLayout.h"
+#include <acx.h>
+#include "UAC_User.h"
+#include "DeviceLayout.h"
 
 // The input and output streams, which share one clock.
 class USBAudioStreamInterfaceGroup
@@ -79,22 +49,12 @@ class USBAudioStreamInterfaceGroup
     PAGED_CODE_SEG
     virtual ~USBAudioStreamInterfaceGroup();
 
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS Initialize();
-
     // Checks the request, sets the sample rate and fills in audioStreamPropertySet. Changes nothing if it fails.
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     NTSTATUS ActivateAudioInterface(
         _Inout_ AUDIO_STREAM_PROPERTY_SET & audioStreamPropertySet,
         _In_ ULONG                          desiredSampleRate,
-        _In_ ULONG                          desiredFormatType,
-        _In_ ULONG                          desiredFormat,
-        _In_ ULONG                          inputDesiredBytesPerSample,
-        _In_ ULONG                          inputDesiredValidBitsPerSample,
-        _In_ ULONG                          outputDesiredBytesPerSample,
-        _In_ ULONG                          outputDesiredValidBitsPerSample,
         _In_ bool                           forceSetSampleRate
     );
 
@@ -107,108 +67,9 @@ class USBAudioStreamInterfaceGroup
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    USBAudioDataFormatManager *
-    GetUSBAudioDataFormatManager(
-        _In_ bool isInput
-    );
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    bool HasInputIsochronousInterface() const;
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    bool HasOutputIsochronousInterface() const;
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    bool HasFeedbackIsochronousInterface() const;
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    bool HasInputAndOutputIsochronousInterfaces() const;
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    GetStreamChannelInfo(
-        _In_ bool                              isInput,
-        _In_ const AUDIO_STREAM_PROPERTY_SET & audioStreamPropertySet,
-        _Out_ UCHAR &                          numOfChannels,
-        _Out_ USHORT &                         terminalType,
-        _Out_ UCHAR &                          terminalID,
-        _Out_ UCHAR &                          volumeUnitID,
-        _Out_ UCHAR &                          muteUnitID
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    GetStreamChannelInfoAdjusted(
-        _In_ bool                              isInput,
-        _In_ const AUDIO_STREAM_PROPERTY_SET & audioStreamPropertySet,
-        _Out_ UCHAR &                          numOfChannels,
-        _Out_ USHORT &                         terminalType,
-        _Out_ UCHAR &                          terminalID,
-        _Out_ UCHAR &                          volumeUnitID,
-        _Out_ UCHAR &                          muteUnitID
-    );
-
-    // The number of stereo pairs, each of which is a Windows device.
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    GetStreamDevices(
-        _In_ bool                              isInput,
-        _In_ const AUDIO_STREAM_PROPERTY_SET & audioStreamPropertySet,
-        _Out_ ULONG &                          numOfDevices
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    GetStreamDevicesAdjusted(
-        _In_ bool                              isInput,
-        _In_ const AUDIO_STREAM_PROPERTY_SET & audioStreamPropertySet,
-        _Out_ ULONG &                          numOfDevices
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    GetStreamChannels(
-        _In_ bool                              isInput,
-        _In_ const AUDIO_STREAM_PROPERTY_SET & audioStreamPropertySet,
-        _Out_ UCHAR &                          numOfChannels
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
     ULONG
     GetMaxPacketSize(
         _In_ IsoDirection direction
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    GetMaxSupportedValidBitsPerSample(
-        _In_ bool     isInput,
-        _In_ ULONG    desiredFormatType,
-        _In_ ULONG    desiredFormat,
-        _Out_ ULONG & maxSupportedBytesPerSample,
-        _Out_ ULONG & maxSupportedValidBitsPerSample
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    GetNearestSupportedValidBitsPerSamples(
-        _In_ bool       isInput,
-        _In_ ULONG      desiredFormatType,
-        _In_ ULONG      desiredFormat,
-        _Inout_ ULONG & nearestSupportedBytesPerSample,
-        _Inout_ ULONG & nearestSupportedValidBitsPerSample
     );
 
     // The next rate up that the KA6 has, or its highest.
@@ -236,15 +97,9 @@ class USBAudioStreamInterfaceGroup
     PAGED_CODE_SEG
     bool CanSetSampleFrequency();
 
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    ULONG GetGroupIndex();
-
   protected:
     PDEVICE_CONTEXT           m_deviceContext{nullptr};
-    USBAudioDataFormatManager m_inputUsbAudioDataFormatManager;
-    USBAudioDataFormatManager m_outputUsbAudioDataFormatManager;
-    UCHAR                     m_targetClockSourceID{Ka6ClockSourceInternal};
+    UCHAR                     m_targetClockSourceID{Layout.ClockSourceInternal};
 };
 
 class USBAudioConfiguration

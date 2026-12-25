@@ -33,7 +33,6 @@ Environment:
 #include "UAC_User.h"
 #include "USBAudio.h"
 
-class USBAudioDataFormatManager;
 class USBAudioStreamInterfaceGroup;
 
 class AudioIsochronousEngine
@@ -60,12 +59,6 @@ class AudioIsochronousEngine
     NTSTATUS
     ActivateAudioInterface(
         _In_ ULONG desiredSampleRate,
-        _In_ ULONG desiredFormatType,
-        _In_ ULONG desiredFormat,
-        _In_ ULONG desiredBytesPerSampleIn,
-        _In_ ULONG desiredValidBitsPerSampleIn,
-        _In_ ULONG desiredBytesPerSampleOut,
-        _In_ ULONG desiredValidBitsPerSampleOut,
         _In_ bool  forceSetSampleRate = false
     );
 
@@ -144,30 +137,6 @@ class AudioIsochronousEngine
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    NTSTATUS
-    GetStreamDevices(
-        _In_ bool     isInput,
-        _Out_ ULONG & numOfDevices
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    GetStreamDevicesAdjusted(
-        _In_ bool     isInput,
-        _Out_ ULONG & numOfDevices
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    GetStreamChannels(
-        _In_ bool     isInput,
-        _Out_ UCHAR & numOfChannels
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
     NTSTATUS GetChannelName(
         _In_ bool         isInput,
         _In_ ULONG        channel,
@@ -186,58 +155,10 @@ class AudioIsochronousEngine
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    USBAudioDataFormatManager *
-    GetUSBAudioDataFormatManager(
-        _In_ bool isInput
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
     NTSTATUS
     GetCurrentDataFormat(
         _In_ bool             isInput,
         _Out_ ACXDATAFORMAT & dataFormat
-    );
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    bool
-    HasInputIsochronousInterface() const;
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    bool
-    HasOutputIsochronousInterface() const;
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    bool
-    HasInputAndOutputIsochronousInterfaces() const;
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    _Success_(NT_SUCCESS(return))
-    GetStreamChannelInfo(
-        _In_ bool      isInput,
-        _Out_ UCHAR &  numOfChannels,
-        _Out_ USHORT & terminalType,
-        _Out_ UCHAR &  terminalID,
-        _Out_ UCHAR &  volumeUnitID,
-        _Out_ UCHAR &  muteUnitID
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    _Success_(NT_SUCCESS(return))
-    GetStreamChannelInfoAdjusted(
-        _In_ bool      isInput,
-        _Out_ UCHAR &  numOfChannels,
-        _Out_ USHORT & terminalType,
-        _Out_ UCHAR &  terminalID,
-        _Out_ UCHAR &  volumeUnitID,
-        _Out_ UCHAR &  muteUnitID
     );
 
     // Render Circuit
@@ -491,14 +412,6 @@ class AudioIsochronousEngine
     PAGED_CODE_SEG
     _Success_(NT_SUCCESS(return))
     NTSTATUS
-    SetSampleFormat(
-        _In_ UACSampleFormat sampleFormat
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    _Success_(NT_SUCCESS(return))
-    NTSTATUS
     ChangeSampleRate(
         _In_ ULONG desiredSampleRate
     );
@@ -726,15 +639,8 @@ class AudioIsochronousEngine
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     NTSTATUS IsCurrentDataFormatLocked(
-        _In_ bool          isInput,
         _In_ ACXDATAFORMAT dataFormat,
-        _Out_ bool &       isMatched,
-        _Out_ ULONG &      formatType,
-        _Out_ ULONG &      format,
-        _Out_ ULONG &      desiredBytesPerSampleIn,
-        _Out_ ULONG &      desiredValidBitsPerSampleIn,
-        _Out_ ULONG &      desiredBytesPerSampleOut,
-        _Out_ ULONG &      desiredValidBitsPerSampleOut
+        _Out_ bool &       isMatched
     );
 
     __drv_maxIRQL(PASSIVE_LEVEL)
@@ -818,13 +724,7 @@ class AudioIsochronousEngine
     _Requires_lock_held_(m_streamWaitLock)
     _Success_(NT_SUCCESS(return))
     NTSTATUS ActivateAudioInterfaceWithStreamStopped(
-        _In_ ULONG desiredSampleRate,
-        _In_ ULONG desiredFormatType,
-        _In_ ULONG desiredFormat,
-        _In_ ULONG desiredBytesPerSampleIn,
-        _In_ ULONG desiredValidBitsPerSampleIn,
-        _In_ ULONG desiredBytesPerSampleOut,
-        _In_ ULONG desiredValidBitsPerSampleOut
+        _In_ ULONG desiredSampleRate
     );
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG

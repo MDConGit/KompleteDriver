@@ -152,7 +152,6 @@ typedef int BOOL;
 #endif
 
 
-class USBAudioDataFormatManager;
 class AudioIsochronousEngine;
 
 //
@@ -361,13 +360,11 @@ PAGED_CODE_SEG
 NTSTATUS
 Codec_AllocateSupportedFormats(
     _In_ AudioIsochronousEngine *    AudioIsochronousEngine,
-    _In_ bool                        IsInput,
     _In_ WDFDEVICE                   Device,
     _In_ ACXPIN                      Pin,
     _In_ ACXCIRCUIT                  Circuit,
     _In_ const ULONG                 SupportedSampleRate,
-    _In_ const ULONG                 Channels,
-    _In_ USBAudioDataFormatManager * UsbAudioDataFormatManager
+    _In_ const ULONG                 Channels
 );
 
 // Render callbacks.

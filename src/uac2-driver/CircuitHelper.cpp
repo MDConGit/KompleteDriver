@@ -25,7 +25,7 @@ Environment:
 #include "Private.h"
 #include "Public.h"
 #include "CircuitHelper.h"
-#include "USBAudio.h"
+#include "DeviceLayout.h"
 
 #ifndef __INTELLISENSE__
 #include "CircuitHelper.tmh"
@@ -73,70 +73,6 @@ const DSP_DEVPROPERTY c_InterfaceProperties[] =
 };
 
 const ULONG c_InterfacePropertiesCount = ARRAYSIZE(c_InterfaceProperties);
-
-typedef struct _TERMINALTYPE_TO_PINCATEGORY_ENTRY
-{
-    const USHORT TerminalType;
-    const GUID * PinCategory;
-} TERMINALTYPE_TO_PINCATEGORY_ENTRY, *PTERMINALTYPE_TO_PINCATEGORY_ENTRY;
-
-static const TERMINALTYPE_TO_PINCATEGORY_ENTRY s_TerminalTypeToPinCategoryEntries[] = {
-    {NS_USBAudio0200::MICROPHONE, &KSNODETYPE_MICROPHONE},
-    {NS_USBAudio0200::DESKTOP_MICROPHONE, &KSNODETYPE_DESKTOP_MICROPHONE},
-    {NS_USBAudio0200::PERSONAL_MICROPHONE, &KSNODETYPE_PERSONAL_MICROPHONE},
-    {NS_USBAudio0200::OMNI_DIRECTIONAL_MICROPHONE, &KSNODETYPE_OMNI_DIRECTIONAL_MICROPHONE},
-    {NS_USBAudio0200::MICROPHONE_ARRAY, &KSNODETYPE_MICROPHONE_ARRAY},
-    {NS_USBAudio0200::PROCESSING_MICROPHONE_ARRAY, &KSNODETYPE_PROCESSING_MICROPHONE_ARRAY},
-    {NS_USBAudio0200::SPEAKER, &KSNODETYPE_SPEAKER},
-    {NS_USBAudio0200::HEADPHONES, &KSNODETYPE_HEADPHONES},
-    {NS_USBAudio0200::HEAD_MOUNTED_DISPLAY_AUDIO, &KSNODETYPE_HEAD_MOUNTED_DISPLAY_AUDIO},
-    {NS_USBAudio0200::DESKTOP_SPEAKER, &KSNODETYPE_DESKTOP_SPEAKER},
-    {NS_USBAudio0200::ROOM_SPEAKER, &KSNODETYPE_ROOM_SPEAKER},
-    {NS_USBAudio0200::COMMUNICATION_SPEAKER, &KSNODETYPE_COMMUNICATION_SPEAKER},
-    {NS_USBAudio0200::LOW_FREQUENCY_EFFECTS_SPEAKER, &KSNODETYPE_LOW_FREQUENCY_EFFECTS_SPEAKER},
-    {NS_USBAudio0200::HANDSET, &KSNODETYPE_HANDSET},
-    {NS_USBAudio0200::HEADSET, &KSNODETYPE_HEADSET},
-    {NS_USBAudio0200::SPEAKERPHONE_NO_ECHO_REDUCTION, &KSNODETYPE_SPEAKERPHONE_NO_ECHO_REDUCTION},
-    {NS_USBAudio0200::ECHO_SUPPRESSING_SPEAKERPHONE, &KSNODETYPE_ECHO_SUPPRESSING_SPEAKERPHONE},
-    {NS_USBAudio0200::ECHO_CANCELING_SPEAKERPHONE, &KSNODETYPE_ECHO_CANCELING_SPEAKERPHONE},
-    {NS_USBAudio0200::PHONE_LINE, &KSNODETYPE_PHONE_LINE},
-    {NS_USBAudio0200::TELEPHONE, &KSNODETYPE_TELEPHONE},
-    {NS_USBAudio0200::DOWN_LINE_PHONE, &KSNODETYPE_DOWN_LINE_PHONE},
-    {NS_USBAudio0200::ANALOG_CONNECTOR, &KSNODETYPE_ANALOG_CONNECTOR},
-    {NS_USBAudio0200::DIGITAL_AUDIO_INTERFACE, &KSNODETYPE_DIGITAL_AUDIO_INTERFACE},
-    {NS_USBAudio0200::LINE_CONNECTOR, &KSNODETYPE_LINE_CONNECTOR},
-    {NS_USBAudio0200::LEGACY_AUDIO_CONNECTOR, &KSNODETYPE_LEGACY_AUDIO_CONNECTOR},
-    {NS_USBAudio0200::SPDIF_INTERFACE, &KSNODETYPE_SPDIF_INTERFACE},
-    {NS_USBAudio0200::_1394_DA_STREAM, &KSNODETYPE_1394_DA_STREAM},
-    {NS_USBAudio0200::_1394_DV_STREAM_SOUNDTRACK, &KSNODETYPE_1394_DV_STREAM_SOUNDTRACK},
-    {NS_USBAudio0200::EMBEDDED_UNDEFINED, &KSNODETYPE_EMBEDDED_UNDEFINED},
-    {NS_USBAudio0200::LEVEL_CALIBRATION_NOISE_SOURCE, &KSNODETYPE_LEVEL_CALIBRATION_NOISE_SOURCE},
-    {NS_USBAudio0200::EQUALIZATION_NOISE, &KSNODETYPE_EQUALIZATION_NOISE},
-    {NS_USBAudio0200::CD_PLAYER, &KSNODETYPE_CD_PLAYER},
-    {NS_USBAudio0200::DAT, &KSNODETYPE_DAT_IO_DIGITAL_AUDIO_TAPE},
-    {NS_USBAudio0200::DCC, &KSNODETYPE_DCC_IO_DIGITAL_COMPACT_CASSETTE},
-    {NS_USBAudio0200::COMPRESSED_AUDIO_PLAYER, &KSNODETYPE_MINIDISK},
-    {NS_USBAudio0200::ANALOG_TAPE, &KSNODETYPE_ANALOG_TAPE},
-    {NS_USBAudio0200::PHONOGRAPH, &KSNODETYPE_PHONOGRAPH},
-    {NS_USBAudio0200::VCR_AUDIO, &KSNODETYPE_VCR_AUDIO},
-    {NS_USBAudio0200::VIDEO_DISC_AUDIO, &KSNODETYPE_VIDEO_DISC_AUDIO},
-    {NS_USBAudio0200::DVD_AUDIO, &KSNODETYPE_DVD_AUDIO},
-    {NS_USBAudio0200::TV_TUNER_AUDIO, &KSNODETYPE_TV_TUNER_AUDIO},
-    {NS_USBAudio0200::SATELLITE_RECEIVER_AUDIO, &KSNODETYPE_SATELLITE_RECEIVER_AUDIO},
-    {NS_USBAudio0200::CABLE_TUNER_AUDIO, &KSNODETYPE_CABLE_TUNER_AUDIO},
-    {NS_USBAudio0200::DSS_AUDIO, &KSNODETYPE_DSS_AUDIO},
-    {NS_USBAudio0200::RADIO_RECEIVER, &KSNODETYPE_RADIO_RECEIVER},
-    {NS_USBAudio0200::RADIO_TRANSMITTER, &KSNODETYPE_RADIO_TRANSMITTER},
-    {NS_USBAudio0200::MULTITRACK_RECORDER, &KSNODETYPE_MULTITRACK_RECORDER},
-    {NS_USBAudio0200::SYNTHESIZER, &KSNODETYPE_SYNTHESIZER},
-    // {  NS_USBAudio0200::ADAT_LIGHTPIPE, nullptr },
-    // {  NS_USBAudio0200::TDIF, nullptr },
-    // {  NS_USBAudio0200::MADI, nullptr },
-    // {  NS_USBAudio0200::PIANO, nullptr },
-    // {  NS_USBAudio0200::GUITAR, nullptr },
-    // {  NS_USBAudio0200::DRUMS_RHYTHM, nullptr },
-    // {  NS_USBAudio0200::OTHER_MUSICAL_INSTRUMENT, nullptr },
-};
 
 PAGED_CODE_SEG
 NTSTATUS AllocateFormat(
@@ -238,78 +174,46 @@ const GUID * ConvertTerminalType(
     _In_ USHORT TerminalType
 )
 {
-    const GUID * pinCategory = nullptr;
-
     PAGED_CODE();
 
-    for (ULONG index = 0; index < SIZEOF_ARRAY(s_TerminalTypeToPinCategoryEntries); index++)
+    switch (TerminalType)
     {
-        if (TerminalType == s_TerminalTypeToPinCategoryEntries[index].TerminalType)
-        {
-            pinCategory = s_TerminalTypeToPinCategoryEntries[index].PinCategory;
-            break;
-        }
-    }
-    if (pinCategory == nullptr)
-    {
-        pinCategory = &KSNODETYPE_LINE_CONNECTOR;
-    }
-
-    return pinCategory;
-}
-
-PAGED_CODE_SEG
-const GUID * ConvertAudioDataFormat(
-    _In_ ULONG FormatType,
-    _In_ ULONG Format
-)
-{
-    const GUID * ksDataFormatSubType = nullptr;
-
-    PAGED_CODE();
-
-    switch (FormatType)
-    {
-    case NS_USBAudio0200::FORMAT_TYPE_I:
-        switch (Format)
-        {
-        case NS_USBAudio0200::PCM:
-            ksDataFormatSubType = &KSDATAFORMAT_SUBTYPE_PCM;
-            break;
-        default:
-            break;
-        }
-        break;
+    case NS_USBAudio0200::MICROPHONE:
+        return &KSNODETYPE_MICROPHONE;
+    case NS_USBAudio0200::SPEAKER:
+        return &KSNODETYPE_SPEAKER;
     default:
-        break;
+        return &KSNODETYPE_LINE_CONNECTOR;
     }
-
-    return ksDataFormatSubType;
 }
 
 PAGED_CODE_SEG
-NTSTATUS ConvertAudioDataFormat(
-    _In_ const ACXDATAFORMAT & DataFormat,
-    _Out_ ULONG &              FormatType,
-    _Out_ ULONG &              Format
+void Ka6BuildWaveFormat(
+    _In_ ULONG                                sampleRate,
+    _In_ ULONG                                channels,
+    _Out_ KSDATAFORMAT_WAVEFORMATEXTENSIBLE & waveFormat
 )
 {
-    NTSTATUS status = STATUS_INVALID_PARAMETER;
-    GUID     ksDataFormatSubType = AcxDataFormatGetSubFormat(DataFormat);
+    const ULONG blockAlign = channels * Layout.BytesPerSample;
 
     PAGED_CODE();
 
-    //
-    // https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/subformat-guids-for-compressed-audio-formats
-    //
-    if (IsEqualGUIDAligned(ksDataFormatSubType, KSDATAFORMAT_SUBTYPE_PCM))
-    {
-        FormatType = NS_USBAudio0200::FORMAT_TYPE_I;
-        Format = NS_USBAudio0200::PCM;
-        status = STATUS_SUCCESS;
-    }
-
-    return status;
+    waveFormat = {};
+    waveFormat.DataFormat.FormatSize = sizeof(waveFormat);
+    waveFormat.DataFormat.MajorFormat = KSDATAFORMAT_TYPE_AUDIO;
+    waveFormat.DataFormat.SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
+    waveFormat.DataFormat.Specifier = KSDATAFORMAT_SPECIFIER_WAVEFORMATEX;
+    waveFormat.DataFormat.SampleSize = blockAlign;
+    waveFormat.WaveFormatExt.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+    waveFormat.WaveFormatExt.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
+    waveFormat.WaveFormatExt.Format.nChannels = static_cast<WORD>(channels);
+    waveFormat.WaveFormatExt.Format.nSamplesPerSec = sampleRate;
+    waveFormat.WaveFormatExt.Format.nAvgBytesPerSec = blockAlign * sampleRate;
+    waveFormat.WaveFormatExt.Format.nBlockAlign = static_cast<WORD>(blockAlign);
+    waveFormat.WaveFormatExt.Format.wBitsPerSample = static_cast<WORD>(Layout.BytesPerSample * 8);
+    waveFormat.WaveFormatExt.Samples.wValidBitsPerSample = static_cast<WORD>(Layout.ValidBitsPerSample);
+    waveFormat.WaveFormatExt.dwChannelMask = (channels == 2) ? KSAUDIO_SPEAKER_STEREO : KSAUDIO_SPEAKER_5POINT1;
+    waveFormat.WaveFormatExt.SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
 }
 
 PAGED_CODE_SEG

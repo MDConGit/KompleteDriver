@@ -25,7 +25,7 @@ Environment:
 #include "Device.h"
 #include "Public.h"
 #include "Common.h"
-#include "USBAudio.h"
+#include "DeviceLayout.h"
 #include "RtPacketObject.h"
 #include "ContiguousMemory.h"
 #include "TransferObject.h"
@@ -91,18 +91,6 @@ RtPacketObject::~RtPacketObject()
     PAGED_CODE();
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
-    if (m_inputWaveFormat)
-    {
-        ExFreePoolWithTag(m_inputWaveFormat, DRIVER_TAG);
-        m_inputWaveFormat = nullptr;
-    }
-
-    if (m_outputWaveFormat)
-    {
-        ExFreePoolWithTag(m_outputWaveFormat, DRIVER_TAG);
-        m_outputWaveFormat = nullptr;
-    }
-
     if (m_inputRtPacketInfoMemory != nullptr)
     {
         WdfObjectDelete(m_inputRtPacketInfoMemory);
@@ -117,92 +105,6 @@ RtPacketObject::~RtPacketObject()
     m_inputRtPacketInfo = m_outputRtPacketInfo = nullptr;
 
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-RtPacketObject::SetDataFormat(
-    bool          isInput,
-    ACXDATAFORMAT dataFormat
-)
-{
-    PAGED_CODE();
-    NTSTATUS status = STATUS_INVALID_PARAMETER;
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
-
-    RETURN_NTSTATUS_IF_TRUE(dataFormat == nullptr, STATUS_INVALID_PARAMETER);
-    RETURN_NTSTATUS_IF_TRUE(!IsEqualGUID(KSDATAFORMAT_TYPE_AUDIO, AcxDataFormatGetMajorFormat(dataFormat)), STATUS_INVALID_PARAMETER);
-
-    // KsDataFormat* ksDataFormat = AcxDataFormatGetKsDataFormat(dataFormat);
-    GUID subFormat = AcxDataFormatGetSubFormat(dataFormat);
-
-    PWAVEFORMATEX &                waveFormat = isInput ? m_inputWaveFormat : m_outputWaveFormat;
-    PWAVEFORMATEX                  waveFormatEx = static_cast<PWAVEFORMATEX>(AcxDataFormatGetWaveFormatEx(dataFormat));
-    PWAVEFORMATEXTENSIBLE          waveFormatExtensible = static_cast<PWAVEFORMATEXTENSIBLE>(AcxDataFormatGetWaveFormatExtensible(dataFormat));
-    ULONG                          avgBytesPerSec = 0;
-    ULONG                          bytesPerSample = 0;
-
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - waveFormatEx = %p, waveFormatExtensible = %p", waveFormatEx, waveFormatExtensible);
-
-    if (waveFormatExtensible)
-    {
-        bytesPerSample = waveFormatExtensible->Format.wBitsPerSample / 8;
-        avgBytesPerSec = waveFormatExtensible->Format.nAvgBytesPerSec;
-    }
-    else if (waveFormatEx)
-    {
-        bytesPerSample = waveFormatEx->wBitsPerSample / 8;
-        avgBytesPerSec = waveFormatEx->nAvgBytesPerSec;
-    }
-
-    if (isInput)
-    {
-        m_inputBytesPerSample = bytesPerSample;
-    }
-    else
-    {
-        m_outputBytesPerSample = bytesPerSample;
-    }
-
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - waveFormatEx = %p, waveFormatExtensible = %p", waveFormatEx, waveFormatExtensible);
-    if (waveFormatEx)
-    {
-        // Free the previously allocated waveformat
-        if (waveFormat)
-        {
-            ExFreePoolWithTag(waveFormat, DRIVER_TAG);
-        }
-
-        waveFormat = (PWAVEFORMATEX)ExAllocatePool2(
-            POOL_FLAG_NON_PAGED,
-            (waveFormatEx->wFormatTag == WAVE_FORMAT_PCM) ? sizeof(PCMWAVEFORMAT) : sizeof(WAVEFORMATEX) + waveFormatEx->cbSize,
-            DRIVER_TAG
-        );
-
-        if (waveFormat)
-        {
-            RtlCopyMemory(waveFormat, waveFormatEx, (waveFormatEx->wFormatTag == WAVE_FORMAT_PCM) ? sizeof(PCMWAVEFORMAT) : sizeof(WAVEFORMATEX) + waveFormatEx->cbSize);
-            // m_channels = AcxDataFormatGetChannelsCount(dataFormat);
-
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - wFormatTag      = 0x%x", waveFormat->wFormatTag);
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - nChannels       = %d  ", waveFormat->nChannels);
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - nSamplesPerSec  = %d  ", waveFormat->nSamplesPerSec);
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - nAvgBytesPerSec = %d  ", waveFormat->nAvgBytesPerSec);
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - nBlockAlign     = %d  ", waveFormat->nBlockAlign);
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - wBitsPerSample  = %d  ", waveFormat->wBitsPerSample);
-            status = STATUS_SUCCESS;
-        }
-        else
-        {
-            status = STATUS_INSUFFICIENT_RESOURCES;
-        }
-    }
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
-
-    return status;
 }
 
 _Use_decl_annotations_
@@ -497,7 +399,7 @@ RtPacketObject::CopyFromRtPacketToOutputData(
     IF_TRUE_ACTION_JUMP((rtPacketInfo->RtPackets == nullptr) || (rtPacketInfo->RtPacketsCount == 0), status = STATUS_SUCCESS, CopyFromRtPacketToOutputData_Exit);
     IF_TRUE_ACTION_JUMP(rtPacketInfo->RtPacketSize == 0, status = STATUS_UNSUCCESSFUL, CopyFromRtPacketToOutputData_Exit);
     IF_TRUE_ACTION_JUMP(rtPacketInfo->Pause, status = STATUS_SUCCESS, CopyFromRtPacketToOutputData_Exit);
-    IF_TRUE_ACTION_JUMP((usbBytesPerSample * usbChannels) == 0, status = STATUS_UNSUCCESSFUL, CopyFromRtPacketToOutputData_Exit);
+    IF_TRUE_ACTION_JUMP((usbBytesPerSample != sizeof(LONG)) || (usbChannels == 0), status = STATUS_UNSUCCESSFUL, CopyFromRtPacketToOutputData_Exit);
 
     bool fedRtPacket = false;
 
@@ -506,125 +408,72 @@ RtPacketObject::CopyFromRtPacketToOutputData(
     //
     ULONG frames = length / (usbBytesPerSample * usbChannels);
 
-    switch (m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.CurrentSampleFormat)
+    for (ULONG acxCh = 0; acxCh < rtPacketInfo->Channels; acxCh++)
     {
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_PCM: {
-        for (ULONG acxCh = 0; acxCh < rtPacketInfo->Channels; acxCh++)
+        bool  copySamples = ((acxCh + rtPacketInfo->UsbChannel) < m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.UsbChannels);
+        ULONG rtPacketIndex = (rtPacketInfo->RtPacketPosition / rtPacketInfo->RtPacketSize) % rtPacketInfo->RtPacketsCount;
+        ULONG srcIndexInRtPacket = rtPacketInfo->RtPacketPosition % rtPacketInfo->RtPacketSize + acxCh * Layout.BytesPerSample;
+        PBYTE srcData = (PBYTE)rtPacketInfo->RtPackets[rtPacketIndex];
+        PBYTE dstData = (PBYTE)buffer;
+
+        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - acxCh, rtPacketIndex, srcIndexInRtPacket, %u, %u, %u", acxCh, rtPacketIndex, srcIndexInRtPacket);
+        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - dstData, buffer, length = %p, %p, %u", dstData, buffer, length);
+
+        ULONG dstIndex = (acxCh + rtPacketInfo->UsbChannel) * usbBytesPerSample;
+        for (ULONG frame = 0; frame < frames; frame++)
         {
-            bool  copySamples = ((acxCh + rtPacketInfo->UsbChannel) < m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.UsbChannels);
-            ULONG rtPacketIndex = (rtPacketInfo->RtPacketPosition / rtPacketInfo->RtPacketSize) % rtPacketInfo->RtPacketsCount;
-            ULONG srcIndexInRtPacket = rtPacketInfo->RtPacketPosition % rtPacketInfo->RtPacketSize + acxCh * m_outputBytesPerSample;
-            PBYTE srcData = (PBYTE)rtPacketInfo->RtPackets[rtPacketIndex];
-            PBYTE dstData = (PBYTE)buffer;
+            // TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - srcIndexInRtPacket, dstIndex = %u, %u", srcIndexInRtPacket, dstIndex);
+            const bool inBounds = ((dstIndex + Layout.BytesPerSample) <= length) && ((srcIndexInRtPacket + Layout.BytesPerSample) <= rtPacketInfo->RtPacketSize);
 
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - acxCh, rtPacketIndex, srcIndexInRtPacket, %u, %u, %u", acxCh, rtPacketIndex, srcIndexInRtPacket);
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - dstData, buffer, length = %p, %p, %u", dstData, buffer, length);
-
-            ULONG dstIndex = (acxCh + rtPacketInfo->UsbChannel) * usbBytesPerSample;
-            for (ULONG frame = 0; frame < frames; frame++)
+            if (copySamples && inBounds)
             {
-                // TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - srcIndexInRtPacket, dstIndex = %u, %u", srcIndexInRtPacket, dstIndex);
-                const bool inBounds = ((dstIndex + m_outputBytesPerSample) <= length) && ((srcIndexInRtPacket + m_outputBytesPerSample) <= rtPacketInfo->RtPacketSize);
+                PUCHAR          outSample = (PUCHAR)(dstData + dstIndex);
+                volatile BYTE * wdmSample = (volatile BYTE *)(srcData + srcIndexInRtPacket);
+                LONGLONG        thisSample = (LONGLONG) * ((LONG *)outSample) + (LONGLONG) * ((LONG *)wdmSample);
 
-                // To accommodate differing specifications between the bytesPerSample of the device and ACX audio, the following code modifications are necessary.
-                if (copySamples && inBounds)
+                if (thisSample > 0x7fffffffLL)
                 {
-                    if (m_outputBytesPerSample == 2)
-                    {
-                        PSHORT outSample = (PSHORT)(dstData + dstIndex);
-                        LONG   thisSample = (LONG)(*outSample) + *(PSHORT)(srcData + srcIndexInRtPacket);
-                        if (thisSample > 0x7fff)
-                        {
-                            *outSample = 0x7fff;
-                        }
-                        else if (thisSample < -0x8000)
-                        {
-                            *outSample = -0x8000;
-                        }
-                        else
-                        {
-                            *outSample = (SHORT)thisSample;
-                        }
-                    }
-                    else if (m_outputBytesPerSample == 3)
-                    {
-                        PUCHAR          outSample = (PUCHAR)(dstData + dstIndex);
-                        volatile BYTE * wdmSample = (volatile BYTE *)(srcData + srcIndexInRtPacket);
-                        LONG            thisSample = (LONG)((ULONG)outSample[0] + ((ULONG)outSample[1] << 8)) + ((LONG)((PCHAR)outSample)[2] << 16) + (LONG)((ULONG)wdmSample[0] + ((ULONG)wdmSample[1] << 8)) + ((LONG)((PCHAR)wdmSample)[2] << 16);
-                        if (thisSample > 0x7fffff)
-                        {
-                            outSample[0] = 0xff;
-                            outSample[1] = 0xff;
-                            outSample[2] = 0x7f;
-                        }
-                        else if (thisSample < -0x800000)
-                        {
-                            outSample[0] = 0x00;
-                            outSample[1] = 0x00;
-                            outSample[2] = 0x80;
-                        }
-                        else
-                        {
-                            outSample[0] = ((PUCHAR)(&thisSample))[0];
-                            outSample[1] = ((PUCHAR)(&thisSample))[1];
-                            outSample[2] = ((PUCHAR)(&thisSample))[2];
-                        }
-                    }
-                    else if (m_outputBytesPerSample == 4)
-                    {
-                        PUCHAR          outSample = (PUCHAR)(dstData + dstIndex);
-                        volatile BYTE * wdmSample = (volatile BYTE *)(srcData + srcIndexInRtPacket);
-                        LONGLONG        thisSample = (LONGLONG) * ((LONG *)outSample) + (LONGLONG) * ((LONG *)wdmSample);
-
-                        if (thisSample > 0x7fffffffLL)
-                        {
-                            outSample[0] = 0xff;
-                            outSample[1] = 0xff;
-                            outSample[2] = 0xff;
-                            outSample[3] = 0x7f;
-                        }
-                        else if (thisSample < -0x80000000LL)
-                        {
-                            outSample[0] = 0x00;
-                            outSample[1] = 0x00;
-                            outSample[2] = 0x00;
-                            outSample[3] = 0x80;
-                        }
-                        else
-                        {
-                            outSample[0] = ((PUCHAR)(&thisSample))[0];
-                            outSample[1] = ((PUCHAR)(&thisSample))[1];
-                            outSample[2] = ((PUCHAR)(&thisSample))[2];
-                            outSample[3] = ((PUCHAR)(&thisSample))[3];
-                        }
-                    }
+                    outSample[0] = 0xff;
+                    outSample[1] = 0xff;
+                    outSample[2] = 0xff;
+                    outSample[3] = 0x7f;
                 }
-                dstIndex += (usbBytesPerSample * usbChannels);
-                srcIndexInRtPacket += m_outputBytesPerSample * rtPacketInfo->Channels;
-                bytesCopiedDstData += m_outputBytesPerSample;
-                bytesCopiedSrcData += m_outputBytesPerSample;
-                if (srcIndexInRtPacket >= rtPacketInfo->RtPacketSize)
+                else if (thisSample < -0x80000000LL)
                 {
-                    // {
-                    // 	CHAR outputString[100] = "";
-                    // 	sprintf_s(outputString, sizeof(outputString), "DumpByteArray rtPackets[%d]", rtPacketIndex);
-                    // 	DumpByteArray(outputString, (UCHAR*)rtPacketInfo->RtPackets[rtPacketIndex], rtPacketInfo->RtPacketSize);
-                    // }
-                    bytesCopiedUpToBoundary = totalProcessedBytesSoFar + bytesCopiedDstData;
-                    bytesCopiedSrcDataUpToBoundary = bytesCopiedSrcData;
-                    fedRtPacket = true;
-                    srcIndexInRtPacket = acxCh * m_outputBytesPerSample;
-                    rtPacketIndex++;
-                    rtPacketIndex %= rtPacketInfo->RtPacketsCount;
-                    srcData = ((PBYTE)rtPacketInfo->RtPackets[rtPacketIndex]);
-                    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - acxCh, rtPacketIndex, srcIndexInRtPacket, %u, %u, %u", acxCh, rtPacketIndex, srcIndexInRtPacket);
+                    outSample[0] = 0x00;
+                    outSample[1] = 0x00;
+                    outSample[2] = 0x00;
+                    outSample[3] = 0x80;
+                }
+                else
+                {
+                    outSample[0] = ((PUCHAR)(&thisSample))[0];
+                    outSample[1] = ((PUCHAR)(&thisSample))[1];
+                    outSample[2] = ((PUCHAR)(&thisSample))[2];
+                    outSample[3] = ((PUCHAR)(&thisSample))[3];
                 }
             }
+            dstIndex += (usbBytesPerSample * usbChannels);
+            srcIndexInRtPacket += Layout.BytesPerSample * rtPacketInfo->Channels;
+            bytesCopiedDstData += Layout.BytesPerSample;
+            bytesCopiedSrcData += Layout.BytesPerSample;
+            if (srcIndexInRtPacket >= rtPacketInfo->RtPacketSize)
+            {
+                // {
+                // 	CHAR outputString[100] = "";
+                // 	sprintf_s(outputString, sizeof(outputString), "DumpByteArray rtPackets[%d]", rtPacketIndex);
+                // 	DumpByteArray(outputString, (UCHAR*)rtPacketInfo->RtPackets[rtPacketIndex], rtPacketInfo->RtPacketSize);
+                // }
+                bytesCopiedUpToBoundary = totalProcessedBytesSoFar + bytesCopiedDstData;
+                bytesCopiedSrcDataUpToBoundary = bytesCopiedSrcData;
+                fedRtPacket = true;
+                srcIndexInRtPacket = acxCh * Layout.BytesPerSample;
+                rtPacketIndex++;
+                rtPacketIndex %= rtPacketInfo->RtPacketsCount;
+                srcData = ((PBYTE)rtPacketInfo->RtPackets[rtPacketIndex]);
+                TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - acxCh, rtPacketIndex, srcIndexInRtPacket, %u, %u, %u", acxCh, rtPacketIndex, srcIndexInRtPacket);
+            }
         }
-    }
-    break;
-    default:
-        break;
     }
 
     if (rtPacketInfo->LastPacketStartQpcPosition == 0)
@@ -713,7 +562,7 @@ RtPacketObject::CopyToRtPacketFromInputData(
     IF_TRUE_ACTION_JUMP((rtPacketInfo->RtPackets == nullptr) || (rtPacketInfo->RtPacketsCount == 0), status = STATUS_SUCCESS, CopyToRtPacketFromInputData_Exit);
     IF_TRUE_ACTION_JUMP(rtPacketInfo->RtPacketSize == 0, status = STATUS_UNSUCCESSFUL, CopyToRtPacketFromInputData_Exit);
     IF_TRUE_ACTION_JUMP(rtPacketInfo->Pause, status = STATUS_SUCCESS, CopyToRtPacketFromInputData_Exit);
-    IF_TRUE_ACTION_JUMP((usbBytesPerSample * usbChannels) == 0, status = STATUS_UNSUCCESSFUL, CopyToRtPacketFromInputData_Exit);
+    IF_TRUE_ACTION_JUMP((usbBytesPerSample != sizeof(LONG)) || (usbChannels == 0), status = STATUS_UNSUCCESSFUL, CopyToRtPacketFromInputData_Exit);
 
     bool filledRtPacket = false;
 
@@ -723,87 +572,52 @@ RtPacketObject::CopyToRtPacketFromInputData(
     //
     ULONG frames = length / (usbBytesPerSample * usbChannels);
 
-    switch (m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.CurrentSampleFormat)
+    for (ULONG acxCh = 0; acxCh < rtPacketInfo->Channels; acxCh++)
     {
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_PCM: {
-        for (ULONG acxCh = 0; acxCh < rtPacketInfo->Channels; acxCh++)
+        bool  copySamples = ((acxCh + rtPacketInfo->UsbChannel) < m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.UsbChannels);
+        ULONG rtPacketIndex = (rtPacketInfo->RtPacketPosition / rtPacketInfo->RtPacketSize) % rtPacketInfo->RtPacketsCount;
+        ULONG dstIndexInRtPacket = rtPacketInfo->RtPacketPosition % rtPacketInfo->RtPacketSize + acxCh * Layout.BytesPerSample;
+        PBYTE srcData = (PBYTE)buffer;
+        PBYTE dstData = (PBYTE)rtPacketInfo->RtPackets[rtPacketIndex];
+
+        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - acxCh, rtPacketIndex, dstIndexInRtPacket, %u, %u, %u", acxCh, rtPacketIndex, dstIndexInRtPacket);
+        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - srcData, buffer, length = %p, %p, %u", srcData, buffer, length);
+
+        ULONG srcIndex = (acxCh + rtPacketInfo->UsbChannel) * usbBytesPerSample;
+        for (ULONG frame = 0; frame < frames; frame++)
         {
-            bool  copySamples = ((acxCh + rtPacketInfo->UsbChannel) < m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.UsbChannels);
-            ULONG rtPacketIndex = (rtPacketInfo->RtPacketPosition / rtPacketInfo->RtPacketSize) % rtPacketInfo->RtPacketsCount;
-            ULONG dstIndexInRtPacket = rtPacketInfo->RtPacketPosition % rtPacketInfo->RtPacketSize + acxCh * m_inputBytesPerSample;
-            PBYTE srcData = (PBYTE)buffer;
-            PBYTE dstData = (PBYTE)rtPacketInfo->RtPackets[rtPacketIndex];
+            // TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - dstIndexInRtPacket, dstIndex = %u, %u", dstIndexInRtPacket, srcIndex);
+            const bool dstInBounds = (dstIndexInRtPacket + Layout.BytesPerSample) <= rtPacketInfo->RtPacketSize;
+            const bool srcInBounds = (srcIndex + Layout.BytesPerSample) <= length;
 
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - acxCh, rtPacketIndex, dstIndexInRtPacket, %u, %u, %u", acxCh, rtPacketIndex, dstIndexInRtPacket);
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - srcData, buffer, length = %p, %p, %u", srcData, buffer, length);
-
-            ULONG srcIndex = (acxCh + rtPacketInfo->UsbChannel) * usbBytesPerSample;
-            for (ULONG frame = 0; frame < frames; frame++)
+            if (!dstInBounds)
             {
-                // TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - dstIndexInRtPacket, dstIndex = %u, %u", dstIndexInRtPacket, srcIndex);
-                const bool dstInBounds = (dstIndexInRtPacket + m_inputBytesPerSample) <= rtPacketInfo->RtPacketSize;
-                const bool srcInBounds = (srcIndex + m_inputBytesPerSample) <= length;
-
-                // To accommodate differing specifications between the bytesPerSample of the device and ACX audio, the following code modifications are necessary.
-                if (!dstInBounds)
-                {
-                    // Skip a sample that would cross the end of the RT packet.
-                }
-                else if (copySamples && srcInBounds)
-                {
-                    if (m_inputBytesPerSample == 2)
-                    {
-                        *(PSHORT)(dstData + dstIndexInRtPacket) = *(PSHORT)(srcData + srcIndex);
-                    }
-                    else if (m_inputBytesPerSample == 3)
-                    {
-                        *(dstData + dstIndexInRtPacket) = *(srcData + srcIndex);
-                        *(dstData + dstIndexInRtPacket + 1) = *(srcData + srcIndex + 1);
-                        *(dstData + dstIndexInRtPacket + 2) = *(srcData + srcIndex + 2);
-                    }
-                    else if (m_inputBytesPerSample == 4)
-                    {
-                        *((LONG *)(dstData + dstIndexInRtPacket)) = *((LONG *)(srcData + srcIndex));
-                    }
-                }
-                else
-                {
-                    if (m_inputBytesPerSample == 2)
-                    {
-                        *(PSHORT)(dstData + dstIndexInRtPacket) = 0;
-                    }
-                    else if (m_inputBytesPerSample == 3)
-                    {
-                        *(dstData + dstIndexInRtPacket) = 0;
-                        *(dstData + dstIndexInRtPacket + 1) = 0;
-                        *(dstData + dstIndexInRtPacket + 2) = 0;
-                    }
-                    else if (m_inputBytesPerSample == 4)
-                    {
-                        *((LONG *)(dstData + dstIndexInRtPacket)) = 0;
-                    }
-                }
-                srcIndex += (usbBytesPerSample * usbChannels);
-                dstIndexInRtPacket += m_inputBytesPerSample * rtPacketInfo->Channels;
-                bytesCopiedDstData += m_inputBytesPerSample;
-                bytesCopiedSrcData += m_inputBytesPerSample;
-                if (dstIndexInRtPacket >= rtPacketInfo->RtPacketSize)
-                {
-                    bytesCopiedUpToBoundary = totalProcessedBytesSoFar + bytesCopiedSrcData;
-                    bytesCopiedDstDataUpToBoundary = bytesCopiedDstData;
-                    filledRtPacket = true;
-                    dstIndexInRtPacket = acxCh * m_inputBytesPerSample;
-                    rtPacketIndex++;
-                    rtPacketIndex %= rtPacketInfo->RtPacketsCount;
-                    dstData = ((PBYTE)rtPacketInfo->RtPackets[rtPacketIndex]);
-                    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - acxCh, rtPacketIndex, dstIndexInRtPacket, %u, %u, %u", acxCh, rtPacketIndex, dstIndexInRtPacket);
-                }
+                // Skip a sample that would cross the end of the RT packet.
+            }
+            else if (copySamples && srcInBounds)
+            {
+                *((LONG *)(dstData + dstIndexInRtPacket)) = *((LONG *)(srcData + srcIndex));
+            }
+            else
+            {
+                *((LONG *)(dstData + dstIndexInRtPacket)) = 0;
+            }
+            srcIndex += (usbBytesPerSample * usbChannels);
+            dstIndexInRtPacket += Layout.BytesPerSample * rtPacketInfo->Channels;
+            bytesCopiedDstData += Layout.BytesPerSample;
+            bytesCopiedSrcData += Layout.BytesPerSample;
+            if (dstIndexInRtPacket >= rtPacketInfo->RtPacketSize)
+            {
+                bytesCopiedUpToBoundary = totalProcessedBytesSoFar + bytesCopiedSrcData;
+                bytesCopiedDstDataUpToBoundary = bytesCopiedDstData;
+                filledRtPacket = true;
+                dstIndexInRtPacket = acxCh * Layout.BytesPerSample;
+                rtPacketIndex++;
+                rtPacketIndex %= rtPacketInfo->RtPacketsCount;
+                dstData = ((PBYTE)rtPacketInfo->RtPackets[rtPacketIndex]);
+                TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - acxCh, rtPacketIndex, dstIndexInRtPacket, %u, %u, %u", acxCh, rtPacketIndex, dstIndexInRtPacket);
             }
         }
-    }
-    break;
-    default:
-        break;
     }
 
     if (rtPacketInfo->LastPacketStartQpcPosition == 0)
@@ -968,7 +782,6 @@ RtPacketObject::GetPresentationPosition(
     ULONGLONG        qpcPositionNow = KeQueryPerformanceCounter(nullptr).QuadPart;
     RT_PACKET_INFO * rtPacketInfo = nullptr;
     ULONG            numOfDevices;
-    ULONG            bytesPerSample;
 
     PAGED_CODE();
 
@@ -978,22 +791,20 @@ RtPacketObject::GetPresentationPosition(
     {
         rtPacketInfo = m_inputRtPacketInfo;
         numOfDevices = m_numOfInputDevices;
-        bytesPerSample = m_inputBytesPerSample;
     }
     else
     {
         rtPacketInfo = m_outputRtPacketInfo;
         numOfDevices = m_numOfOutputDevices;
-        bytesPerSample = m_outputBytesPerSample;
     }
 
     RETURN_NTSTATUS_IF_TRUE(deviceIndex >= numOfDevices, STATUS_INVALID_PARAMETER);
 
-    ULONG     blockAlign = (bytesPerSample * rtPacketInfo[deviceIndex].Channels);
+    ULONG     blockAlign = (Layout.BytesPerSample * rtPacketInfo[deviceIndex].Channels);
     ULONGLONG rtPacketPosition = InterlockedCompareExchange64((LONG64 *)&rtPacketInfo[deviceIndex].RtPacketPosition, -1, -1);
     ULONGLONG lastPacketStartQpcPosition = InterlockedCompareExchange64((LONG64 *)&rtPacketInfo[deviceIndex].LastPacketStartQpcPosition, -1, -1);
 
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - bytesPerSample, channels, %u, %u", bytesPerSample, rtPacketInfo[deviceIndex].Channels);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - channels, %u", rtPacketInfo[deviceIndex].Channels);
 
     RETURN_NTSTATUS_IF_TRUE(blockAlign == 0, STATUS_UNSUCCESSFUL);
 
