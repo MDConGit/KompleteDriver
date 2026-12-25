@@ -30,7 +30,6 @@ Environment:
 //     )
 #define CODEC_ALIGN_SIZE_DOWN_CONSTANT(Length, AlignTo) ((Length) & ~((AlignTo) - 1))
 
-#define CODEC_ALIGN_SIZE_DOWN                           CODEC_ALIGN_SIZE_DOWN_CONSTANT
 
 // size_t
 // __inline
@@ -40,7 +39,6 @@ Environment:
 //     )
 #define CODEC_ALIGN_SIZE_UP_CONSTANT(Length, AlignTo)   CODEC_ALIGN_SIZE_DOWN_CONSTANT((Length) + (AlignTo) - 1, (AlignTo))
 
-#define CODEC_ALIGN_SIZE_UP                             CODEC_ALIGN_SIZE_UP_CONSTANT
 
 //
 // Enumeration visitor callback.
@@ -76,15 +74,6 @@ NTSTATUS EvtJackRetrievePresence(
 );
 
 PAGED_CODE_SEG
-_Success_(NT_SUCCESS(return))
-NTSTATUS
-ProcessRequestHandler_BasicSupport(
-    _In_ PACX_REQUEST_PARAMETERS Params,
-    _In_ ULONG                   Flags,
-    _In_ DWORD                   PropTypeSetId
-);
-
-PAGED_CODE_SEG
 ULONG GetSampleRateFromIndex(
     _In_ ULONG Index
 );
@@ -110,11 +99,6 @@ NTSTATUS ConvertAudioDataFormat(
     _In_ const ACXDATAFORMAT & DataFormat,
     _Out_ ULONG &              FormatType,
     _Out_ ULONG &              Format
-);
-
-PAGED_CODE_SEG
-ULONG ConvertSpeakerPositions(
-    _In_ ULONG channelConfig
 );
 
 PAGED_CODE_SEG

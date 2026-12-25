@@ -398,39 +398,6 @@ static NTSTATUS SetCurrentSetting(
     return status;
 }
 
-// Layout 2 Parameter Block
-__drv_maxIRQL(PASSIVE_LEVEL)
-PAGED_CODE_SEG
-static NTSTATUS SetCurrentSetting(
-    _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ UCHAR           interfaceNumber,
-    _In_ UCHAR           entityID,
-    _In_ ULONG           controlSelector,
-    _In_ UCHAR           channelNumber,
-    _In_ USHORT          current
-)
-{
-    ULONG dataLength = 0;
-
-    PAGED_CODE();
-
-    RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-
-    NTSTATUS status = ControlRequest(
-        deviceContext,
-        UsbMakeBmRequestType(BMREQUEST_HOST_TO_DEVICE, BMREQUEST_CLASS, BMREQUEST_TO_INTERFACE),
-        NS_USBAudio0200::CUR,
-        (((USHORT)controlSelector) << 8) | channelNumber,
-        (((USHORT)entityID) << 8) | interfaceNumber,
-        &current,
-        sizeof(current),
-        &dataLength
-    );
-
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, "%!FUNC! %!STATUS!", status);
-    return status;
-}
-
 // Layout 3 Parameter Block
 __drv_maxIRQL(PASSIVE_LEVEL)
 PAGED_CODE_SEG
@@ -1229,36 +1196,6 @@ NTSTATUS ControlRequestGetVolume(
 
 PAGED_CODE_SEG
 _Use_decl_annotations_
-NTSTATUS ControlRequestSetVolume(
-    PDEVICE_CONTEXT deviceContext,
-    UCHAR           interfaceNumber,
-    UCHAR           entityID,
-    UCHAR           channel,
-    USHORT          volume
-)
-{
-    PAGED_CODE();
-
-    RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-    RETURN_NTSTATUS_IF_TRUE(!deviceContext->UsbAudioConfiguration->IsUSBAudio2(), STATUS_NOT_SUPPORTED);
-
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, " - interface %u, entity id 0x%02x, channel 0x%02x, volume 0x%04x", interfaceNumber, entityID, channel, volume);
-
-    NTSTATUS status = SetCurrentSetting(
-        deviceContext,
-        interfaceNumber,
-        entityID,
-        NS_USBAudio0200::FU_VOLUME_CONTROL,
-        channel,
-        volume
-    );
-
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, "%!FUNC! %!STATUS!, volume %u (0x%x)", status, volume, volume);
-    return status;
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
 NTSTATUS ControlRequestGetVolumeRange(
     PDEVICE_CONTEXT                                           deviceContext,
     UCHAR                                                     interfaceNumber,
@@ -1287,114 +1224,6 @@ NTSTATUS ControlRequestGetVolumeRange(
     );
 
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, "%!FUNC! %!STATUS!", status);
-    return status;
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
-NTSTATUS ControlRequestGetAutoGainControl(
-    PDEVICE_CONTEXT deviceContext,
-    UCHAR           interfaceNumber,
-    UCHAR           entityID,
-    UCHAR           channel,
-    bool &          autoGain
-)
-{
-    UCHAR current;
-    PAGED_CODE();
-
-    RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-    RETURN_NTSTATUS_IF_TRUE(!deviceContext->UsbAudioConfiguration->IsUSBAudio2(), STATUS_NOT_SUPPORTED);
-
-    NTSTATUS status = GetCurrentSetting(
-        deviceContext,
-        interfaceNumber,
-        entityID,
-        NS_USBAudio0200::FU_AUTOMATIC_GAIN_CONTROL,
-        channel,
-        current
-    );
-    if (NT_SUCCESS(status))
-    {
-        autoGain = current ? true : false;
-    }
-    else
-    {
-        autoGain = false;
-    }
-
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, "%!FUNC! %!STATUS!", status);
-    return status;
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
-NTSTATUS ControlRequestSetAutoGainControl(
-    PDEVICE_CONTEXT deviceContext,
-    UCHAR           interfaceNumber,
-    UCHAR           entityID,
-    UCHAR           channel,
-    bool            autoGain
-)
-{
-    UCHAR current = autoGain ? 1 : 0;
-
-    PAGED_CODE();
-
-    RETURN_NTSTATUS_IF_TRUE(!deviceContext->UsbAudioConfiguration->IsUSBAudio2(), STATUS_NOT_SUPPORTED);
-
-    NTSTATUS status = SetCurrentSetting(
-        deviceContext,
-        interfaceNumber,
-        entityID,
-        NS_USBAudio0200::FU_AUTOMATIC_GAIN_CONTROL,
-        channel,
-        current
-    );
-
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, "%!FUNC! %!STATUS!", status);
-    return status;
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
-NTSTATUS ControlRequestGetCurrentConnectorState(
-    PDEVICE_CONTEXT                                 deviceContext,
-    UCHAR                                           interfaceNumber,
-    UCHAR                                           entityID,
-    NS_USBAudio::AUDIO_CHANNEL_CLUSTER_DESCRIPTOR & connectorState
-)
-{
-    PAGED_CODE();
-
-    NTSTATUS status = STATUS_SUCCESS;
-
-    RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CTRLREQUEST, "%!FUNC! Entry");
-
-    auto setBufferScope = wil::scope_exit(
-        [&]() {
-            TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CTRLREQUEST, "ControlRequestGetConnectorInsertionStatus Exit %!STATUS!", status);
-        }
-    );
-
-    RtlZeroMemory(&connectorState, sizeof(connectorState));
-
-    ULONG dataLength = 0;
-    status = ControlRequest(
-        deviceContext,
-        UsbMakeBmRequestType(BMREQUEST_DEVICE_TO_HOST, BMREQUEST_CLASS, BMREQUEST_TO_INTERFACE),
-        NS_USBAudio0200::CUR,
-        (((USHORT)NS_USBAudio0200::TE_CONNECTOR_CONTROL) << 8),
-        (((USHORT)entityID) << 8) | interfaceNumber,
-        &connectorState,
-        sizeof(connectorState),
-        &dataLength
-    );
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CTRLREQUEST, "bNrChannels %02x, bmChannelConfig %08x, iChannelNames %02x", connectorState.bNrChannels, connectorState.bmChannelConfig, connectorState.iChannelNames);
-
     return status;
 }
 

@@ -573,7 +573,6 @@ class StreamObject
 
     LONG m_recoverActive{0};
     LONG m_requirePortReset{0};
-    LONG m_donePortReset{0};
 
     LONG m_isTerminateStream{(LONG) false};
     LONG m_isMixingEngineThreadReady{(LONG) false};
@@ -612,7 +611,6 @@ class StreamObject
     LONG m_outputRequireZeroFill{0};
 
     LONG m_inputValidPackets{0};
-    LONG m_outputValidPackets{0};
 
     // m_xxCompletedPacket is protected by SpinLock because it is operated within the DPC.
 
@@ -626,7 +624,6 @@ class StreamObject
     LONGLONG m_inputProcessedPacket{0LL};
 
     LONGLONG m_outputCompletedPacket{0LL};
-    LONGLONG m_outputSyncPacket{0LL};
     LONGLONG m_outputProcessedPacket{0LL};
 
     LONGLONG m_asioReadyPosition{0LL};
@@ -659,15 +656,11 @@ class StreamObject
     ULONG m_syncElapsedTimeUs{0};
     ULONG m_asioElapsedTimeUs{0};
 
-    ULONG m_dpcCompleteStatus{0};
-    ULONG m_outCalculatedFactor{0};
 
     LONG m_compensateSamples{0};
 
     ULONG m_inputLastProcessedIrpIndex{0};
     ULONG m_outputLastProcessedIrpIndex{0};
-    ULONG m_inputNextIrpIndex{0};
-    ULONG m_outputNextIrpIndex{0};
 
     BUFFER_PROPERTY m_inputBuffers[UAC_MAX_IRP_NUMBER * UAC_MAX_CLASSIC_FRAMES_PER_IRP * 8]{};
     BUFFER_PROPERTY m_outputBuffers[UAC_MAX_IRP_NUMBER * UAC_MAX_CLASSIC_FRAMES_PER_IRP * 8]{};

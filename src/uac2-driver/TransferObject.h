@@ -340,7 +340,6 @@ class TransferObject
     ULONG                    m_presendSamples{0};
     ULONG                    m_totalBytesProcessed{0};
     ULONG                    m_transferredBytesInThisIrp{0};
-    ULONG                    m_errorPacketCount{0};
     LONG                     m_asyncPacketsCount{0};
     LONG                     m_syncPacketsCount{0};
     ULONG                    m_lockDelayCount{0};

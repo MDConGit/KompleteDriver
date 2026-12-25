@@ -137,28 +137,9 @@ VOID USBAudioAcxDriverEvtInterruptDataMessageCompletionRoutine(
     {
         NS_USBAudio0200::PINTERRUPT_DATA_MESSAGE_FORMAT message = (NS_USBAudio0200::PINTERRUPT_DATA_MESSAGE_FORMAT)WdfMemoryGetBuffer(buffer, nullptr);
 
-        if (Ka6IsDevice(deviceContext))
+        if (Ka6IsClockMessage(message->bInfo, message->bAttribute, message->wValue, message->wIndex))
         {
-            if (Ka6IsClockMessage(message->bInfo, message->bAttribute, message->wValue, message->wIndex))
-            {
-                Ka6RequestClockCheck(deviceContext, KA6_CLOCK_CHECK_REPORTED);
-            }
-            return;
-        }
-
-        if ((message->bInfo & NS_USBAudio0200::INTERRUPT_INFO_KIND_MASK) == NS_USBAudio0200::INTERRUPT_INFO_KIND_CLASS)
-        {
-            bool needNotify = false;
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_INTERRUPTTRANSFER, "message acquired class notification %llu bytes : bInfo %02x, bAttribute %02x, wValue %04x, wIndex %04x", numBytesTransferred, message->bInfo, message->bAttribute, message->wValue, message->wIndex);
-
-            status = deviceContext->UsbAudioConfiguration->OnInterruptDataMessageReceived(message->bInfo, message->bAttribute, message->wValue, message->wIndex, needNotify);
-            if (NT_SUCCESS(status) && needNotify)
-            {
-                if (deviceContext->InterruptMessageWorkerThread != nullptr)
-                {
-                    deviceContext->InterruptMessageWorkerThread->WakeUp();
-                }
-            }
+            Ka6RequestClockCheck(deviceContext, KA6_CLOCK_CHECK_REPORTED);
         }
     }
 
@@ -178,7 +159,6 @@ void InterruptMessageWorkerThreadFunction(
     for (;;)
     {
         NTSTATUS wakeupReason = STATUS_SUCCESS;
-        UCHAR    entityID;
 
         wakeupReason = deviceContext->InterruptMessageWorkerThread->Wait();
 
@@ -190,107 +170,7 @@ void InterruptMessageWorkerThreadFunction(
             break;
         }
 
-        if (Ka6IsDevice(deviceContext))
-        {
-            Ka6ProcessClockCheck(deviceContext);
-            continue;
-        }
-
-        while (deviceContext->UsbAudioConfiguration->IsVolumeEntityUpdated())
-        {
-            if (deviceContext->UsbAudioConfiguration->GetUpdatedVolumeEntity(entityID))
-            {
-                TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "UpdateVolumeEntity(0x%02x)", entityID);
-
-                if (deviceContext->AudioIsochronousEngines != nullptr)
-                {
-                    for (ULONG index = 0; index < deviceContext->NumberOfAudioIsochronousEngines; index++)
-                    {
-                        if (deviceContext->AudioIsochronousEngines[index] != nullptr)
-                        {
-                            deviceContext->AudioIsochronousEngines[index]->VolumeChangeLevelNotification(entityID);
-                        }
-                    }
-                }
-            }
-            else
-            {
-                // An update bit was set that GetUpdated*Entity could not return; stop instead of spinning.
-                break;
-            }
-        }
-
-        while (deviceContext->UsbAudioConfiguration->IsMuteEntityUpdated())
-        {
-            if (deviceContext->UsbAudioConfiguration->GetUpdatedMuteEntity(entityID))
-            {
-                TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "UpdateMuteEntity(0x%02x)", entityID);
-
-                if (deviceContext->AudioIsochronousEngines != nullptr)
-                {
-                    for (ULONG index = 0; index < deviceContext->NumberOfAudioIsochronousEngines; index++)
-                    {
-                        if (deviceContext->AudioIsochronousEngines[index] != nullptr)
-                        {
-                            deviceContext->AudioIsochronousEngines[index]->MuteChangeStateNotification(entityID);
-                        }
-                    }
-                }
-            }
-            else
-            {
-                // An update bit was set that GetUpdated*Entity could not return; stop instead of spinning.
-                break;
-            }
-        }
-
-        while (deviceContext->UsbAudioConfiguration->IsInputConnectorEntityUpdated())
-        {
-            if (deviceContext->UsbAudioConfiguration->GetUpdatedInputConnectorEntity(entityID))
-            {
-                TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "UpdateInputConnectorEntity(0x%02x)", entityID);
-
-                if (deviceContext->AudioIsochronousEngines != nullptr)
-                {
-                    for (ULONG index = 0; index < deviceContext->NumberOfAudioIsochronousEngines; index++)
-                    {
-                        if (deviceContext->AudioIsochronousEngines[index] != nullptr)
-                        {
-                            deviceContext->AudioIsochronousEngines[index]->ConnectorChangeStateNotification(entityID);
-                        }
-                    }
-                }
-            }
-            else
-            {
-                // An update bit was set that GetUpdated*Entity could not return; stop instead of spinning.
-                break;
-            }
-        }
-
-        while (deviceContext->UsbAudioConfiguration->IsOutputConnectorEntityUpdated())
-        {
-            if (deviceContext->UsbAudioConfiguration->GetUpdatedOutputConnectorEntity(entityID))
-            {
-                TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "UpdateOutputConnectorEntity(0x%02x)", entityID);
-
-                if (deviceContext->AudioIsochronousEngines != nullptr)
-                {
-                    for (ULONG index = 0; index < deviceContext->NumberOfAudioIsochronousEngines; index++)
-                    {
-                        if (deviceContext->AudioIsochronousEngines[index] != nullptr)
-                        {
-                            deviceContext->AudioIsochronousEngines[index]->ConnectorChangeStateNotification(entityID);
-                        }
-                    }
-                }
-            }
-            else
-            {
-                // An update bit was set that GetUpdated*Entity could not return; stop instead of spinning.
-                break;
-            }
-        }
+        Ka6ProcessClockCheck(deviceContext);
     }
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "%!FUNC! Exit");
 }

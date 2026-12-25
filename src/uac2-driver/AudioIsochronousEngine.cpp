@@ -268,7 +268,7 @@ AudioIsochronousEngine::Initialize()
     }
 
     m_audioStreamPropertySet.AudioProperty.ClockSources = Ka6IsDevice(m_deviceContext) ? KA6_CLOCK_SOURCES : 1;
-    m_audioStreamPropertySet.AudioProperty.IsEnableASIO = m_deviceContext->UsbAudioConfiguration->IsEnableASIO() ? TRUE : FALSE;
+    m_audioStreamPropertySet.AudioProperty.IsEnableASIO = TRUE;
 
     ULONG desiredSampleRate = UAC_DEFAULT_SAMPLE_RATE;
 
@@ -333,53 +333,6 @@ AudioIsochronousEngine::Initialize()
     //
     RETURN_NTSTATUS_IF_FAILED(m_contiguousMemory->Allocate(m_usbAudioStreamInterfaceGroup, m_deviceContext->SupportedControl.MaxBurstOverride, UAC_MAX_CLASSIC_FRAMES_PER_IRP, m_deviceContext->FramesPerMs));
 
-    if (m_deviceContext->UsbAudioConfiguration->IsMultipleClockSources())
-    {
-        DECLARE_UNICODE_STRING_SIZE(productName, UAC_MAX_PRODUCT_NAME_LENGTH);
-
-        if (m_usbAudioStreamInterfaceGroup->HasInputIsochronousInterface() && !m_usbAudioStreamInterfaceGroup->HasOutputIsochronousInterface())
-        {
-            WDFMEMORY channelMemory = nullptr;
-            PWSTR     channelName = nullptr;
-
-            status = m_usbAudioStreamInterfaceGroup->GetCurrentTerminalName(true, m_audioStreamPropertySet, channelMemory, channelName);
-            if (NT_SUCCESS(status) && (channelMemory != nullptr))
-            {
-                status = RtlUnicodeStringPrintf(&productName, L"%ws %ws Input", m_deviceContext->ProductName, channelName);
-                WdfObjectDelete(channelMemory);
-                channelMemory = nullptr;
-            }
-            else
-            {
-                status = RtlUnicodeStringPrintf(&productName, L"%ws Input %d", m_deviceContext->ProductName, m_usbAudioStreamInterfaceGroup->GetInputGroupIndex() + 1);
-            }
-        }
-        else if (!m_usbAudioStreamInterfaceGroup->HasInputIsochronousInterface() && m_usbAudioStreamInterfaceGroup->HasOutputIsochronousInterface())
-        {
-            WDFMEMORY channelMemory = nullptr;
-            PWSTR     channelName = nullptr;
-
-            status = m_usbAudioStreamInterfaceGroup->GetCurrentTerminalName(false, m_audioStreamPropertySet, channelMemory, channelName);
-            if (NT_SUCCESS(status) && (channelMemory != nullptr))
-            {
-                status = RtlUnicodeStringPrintf(&productName, L"%ws %ws Output", m_deviceContext->ProductName, channelName);
-                WdfObjectDelete(channelMemory);
-                channelMemory = nullptr;
-            }
-            else
-            {
-                status = RtlUnicodeStringPrintf(&productName, L"%ws Output %d", m_deviceContext->ProductName, m_usbAudioStreamInterfaceGroup->GetInputGroupIndex() + 1);
-            }
-        }
-        else
-        {
-            status = RtlUnicodeStringPrintf(&productName, L"%ws %d", m_deviceContext->ProductName, m_usbAudioStreamInterfaceGroup->GetGroupIndex() + 1);
-        }
-        if (NT_SUCCESS(status))
-        {
-            RtlStringCbCopyW(m_audioStreamPropertySet.AudioProperty.ProductName, UAC_MAX_PRODUCT_NAME_LENGTH * sizeof(WCHAR), productName.Buffer);
-        }
-    }
     if (m_audioStreamPropertySet.AudioProperty.ProductName[0] == NULL)
     {
         RtlStringCbCopyW(m_audioStreamPropertySet.AudioProperty.ProductName, UAC_MAX_PRODUCT_NAME_LENGTH * sizeof(WCHAR), m_deviceContext->ProductName);
@@ -1342,16 +1295,6 @@ NTSTATUS AudioIsochronousEngine::InitializeIsoUrbIn(
 
     bool asap = false;
 
-    if (m_deviceContext->UsbAudioConfiguration->GetClockEntityCountForTerminal() > 1)
-    {
-        // TBD
-        // For devices that handle I/O processing independently, consider whether `asap` should be set to true from the first run.
-        // This is because devices like Creative Sound Blaster G3 require `asap` to be true initially; otherwise,
-        // even with sufficient StartFrame margin in the URB, USBD_STATUS_ISO_NOT_ACCESSED_LATE may still occur.
-        //
-        asap = true;
-    }
-
     if (streamObject->IsIoSteady())
     {
         asap = true;
@@ -1377,16 +1320,6 @@ NTSTATUS AudioIsochronousEngine::InitializeIsoUrbOut(
     ULONG startFrame = streamObject->GetStartFrame(IsoDirection::Out, numPackets);
 
     bool asap = false;
-
-    if (m_deviceContext->UsbAudioConfiguration->GetClockEntityCountForTerminal() > 1)
-    {
-        // TBD
-        // For devices that handle I/O processing independently, consider whether `asap` should be set to true from the first run.
-        // This is because devices like Creative Sound Blaster G3 require `asap` to be true initially; otherwise,
-        // even with sufficient StartFrame margin in the URB, USBD_STATUS_ISO_NOT_ACCESSED_LATE may still occur.
-        //
-        asap = true;
-    }
 
     if (streamObject->IsIoSteady())
     {
@@ -1414,16 +1347,6 @@ NTSTATUS AudioIsochronousEngine::InitializeIsoUrbFeedback(
     ULONG startFrame = streamObject->GetStartFrame(IsoDirection::Feedback, numPackets);
 
     bool asap = false;
-
-    if (m_deviceContext->UsbAudioConfiguration->GetClockEntityCountForTerminal() > 1)
-    {
-        // TBD
-        // For devices that handle I/O processing independently, consider whether `asap` should be set to true from the first run.
-        // This is because devices like Creative Sound Blaster G3 require `asap` to be true initially; otherwise,
-        // even with sufficient StartFrame margin in the URB, USBD_STATUS_ISO_NOT_ACCESSED_LATE may still occur.
-        //
-        asap = true;
-    }
 
     if (streamObject->IsIoSteady())
     {
@@ -2610,28 +2533,6 @@ AudioIsochronousEngine::GetChannelName(
 _Use_decl_annotations_
 PAGED_CODE_SEG
 NTSTATUS
-AudioIsochronousEngine::GetChannelName(
-    UCHAR       channelNames,
-    ULONG       channel,
-    WDFMEMORY & memory,
-    PWSTR &     channelName
-)
-{
-    NTSTATUS status = STATUS_NOT_SUPPORTED;
-
-    PAGED_CODE();
-
-    if (channelNames != USBAudioConfiguration::InvalidString)
-    {
-        status = m_deviceContext->UsbAudioConfiguration->GetChannelName(channelNames, channel, memory, channelName);
-    }
-
-    return status;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
 AudioIsochronousEngine::GetStereoChannelName(
     bool        isInput,
     ULONG       channel,
@@ -2652,28 +2553,6 @@ AudioIsochronousEngine::GetStereoChannelName(
     {
         channelNames = m_audioStreamPropertySet.OutputProperty.ChannelNames;
     }
-
-    if (channelNames != USBAudioConfiguration::InvalidString)
-    {
-        status = m_deviceContext->UsbAudioConfiguration->GetStereoChannelName(channelNames, channel, memory, channelName);
-    }
-
-    return status;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-AudioIsochronousEngine::GetStereoChannelName(
-    UCHAR       channelNames,
-    ULONG       channel,
-    WDFMEMORY & memory,
-    PWSTR &     channelName
-)
-{
-    NTSTATUS status = STATUS_NOT_SUPPORTED;
-
-    PAGED_CODE();
 
     if (channelNames != USBAudioConfiguration::InvalidString)
     {
@@ -2825,106 +2704,6 @@ AudioIsochronousEngine::GetStreamChannelInfoAdjusted(
     PAGED_CODE();
 
     return m_usbAudioStreamInterfaceGroup->GetStreamChannelInfoAdjusted(isInput, m_audioStreamPropertySet, numOfChannels, terminalType, terminalID, volumeUnitID, muteUnitID);
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-AudioIsochronousEngine::GetInformationForHostPin(
-    UCHAR   unitID,
-    UCHAR & numOfChannels
-)
-{
-    PAGED_CODE();
-
-    return m_usbAudioStreamInterfaceGroup->GetInformationForHostPin(unitID, numOfChannels);
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-AudioIsochronousEngine::GetInformationForBridgePin(
-    UCHAR                                           unitID,
-    UCHAR &                                         numOfChannels,
-    USHORT &                                        terminalType,
-    UCHAR &                                         channelNames,
-    bool &                                          isEnableConnector,
-    NS_USBAudio::AUDIO_CHANNEL_CLUSTER_DESCRIPTOR & connectorState
-)
-{
-    PAGED_CODE();
-
-    return m_usbAudioStreamInterfaceGroup->GetInformationForBridgePin(unitID, numOfChannels, terminalType, channelNames, isEnableConnector, connectorState);
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-AudioIsochronousEngine::GetInformationForVolumeElement(
-    UCHAR   unitID,
-    UCHAR & numOfChannels,
-    LONG &  minimum,
-    LONG &  maximum,
-    ULONG & steppingDelta
-)
-{
-    PAGED_CODE();
-
-    return m_usbAudioStreamInterfaceGroup->GetInformationForVolumeElement(unitID, numOfChannels, minimum, maximum, steppingDelta);
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-AudioIsochronousEngine::GetInformationForMuteElement(
-    UCHAR   unitID,
-    UCHAR & numOfChannels
-)
-{
-    PAGED_CODE();
-
-    return m_usbAudioStreamInterfaceGroup->GetInformationForMuteElement(unitID, numOfChannels);
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-AudioIsochronousEngine::GetInformationForSuperMixElement(
-    UCHAR   unitID,
-    UCHAR & numOfInputChannels,
-    UCHAR & numOfOutputChannels
-)
-{
-    PAGED_CODE();
-
-    return m_usbAudioStreamInterfaceGroup->GetInformationForSuperMixElement(unitID, numOfInputChannels, numOfOutputChannels);
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-AudioIsochronousEngine::GetInformationForMuxElement(
-    UCHAR   unitID,
-    UCHAR & numOfChannels,
-    UCHAR & numOfInputPins
-)
-{
-    PAGED_CODE();
-
-    return m_usbAudioStreamInterfaceGroup->GetInformationForMuxElement(unitID, numOfChannels, numOfInputPins);
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-AudioIsochronousEngine::GetInformationForAgcElement(
-    UCHAR   unitID,
-    UCHAR & numOfChannels
-)
-{
-    PAGED_CODE();
-
-    return m_usbAudioStreamInterfaceGroup->GetInformationForAgcElement(unitID, numOfChannels);
 }
 
 _Use_decl_annotations_
@@ -3111,72 +2890,6 @@ AudioIsochronousEngine::SetCaptureCircuit(
     if (m_captureCircuit == nullptr)
     {
         m_captureCircuit = captureCircuit;
-    }
-
-    return status;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-AudioIsochronousEngine::VolumeChangeLevelNotification(
-    UCHAR entityID
-)
-{
-    NTSTATUS status = STATUS_SUCCESS;
-    PAGED_CODE();
-
-    if (m_renderCircuit != nullptr)
-    {
-        status = Codec_VolumeChangeLevelNotification(m_renderCircuit, entityID);
-    }
-    if (m_captureCircuit != nullptr)
-    {
-        status = Codec_VolumeChangeLevelNotification(m_captureCircuit, entityID);
-    }
-
-    return status;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-AudioIsochronousEngine::MuteChangeStateNotification(
-    UCHAR entityID
-)
-{
-    NTSTATUS status = STATUS_SUCCESS;
-    PAGED_CODE();
-
-    if (m_renderCircuit != nullptr)
-    {
-        status = Codec_MuteChangeStateNotification(m_renderCircuit, entityID);
-    }
-    if (m_captureCircuit != nullptr)
-    {
-        status = Codec_MuteChangeStateNotification(m_captureCircuit, entityID);
-    }
-
-    return status;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-AudioIsochronousEngine::ConnectorChangeStateNotification(
-    UCHAR entityID
-)
-{
-    NTSTATUS status = STATUS_SUCCESS;
-    PAGED_CODE();
-
-    if (m_renderCircuit != nullptr)
-    {
-        status = Codec_ConnectorChangeStateNotification(m_renderCircuit, entityID);
-    }
-    if (m_captureCircuit != nullptr)
-    {
-        status = Codec_ConnectorChangeStateNotification(m_captureCircuit, entityID);
     }
 
     return status;
@@ -5760,30 +5473,6 @@ AudioIsochronousEngine::OpenSubRegistryKey(
     RETURN_NTSTATUS_IF_FAILED(WdfRegistryCreateKey(registryKey, &subKeyName, KEY_READ | KEY_WRITE, REG_OPTION_NON_VOLATILE, nullptr, WDF_NO_OBJECT_ATTRIBUTES, &subRegistryKey));
 
     return STATUS_SUCCESS;
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
-NTSTATUS AudioIsochronousEngine::WalkNextUnit(
-    bool                 isInput,
-    ULONGLONG            pendingUnitMap[4],
-    AudioNodeKind &      audioNodeKind,
-    UCHAR &              unitID,
-    UCHAR &              nextUnitID,
-    TraversalDirection & traversalDirection,
-    bool &               hasMoreData
-)
-{
-    PAGED_CODE();
-
-    if (isInput)
-    {
-        return m_usbAudioStreamInterfaceGroup->WalkNextUnitTowardReverse(m_audioStreamPropertySet, pendingUnitMap, audioNodeKind, unitID, nextUnitID, traversalDirection, hasMoreData);
-    }
-    else
-    {
-        return m_usbAudioStreamInterfaceGroup->WalkNextUnitTowardForward(m_audioStreamPropertySet, pendingUnitMap, audioNodeKind, unitID, nextUnitID, traversalDirection, hasMoreData);
-    }
 }
 
 NONPAGED_CODE_SEG

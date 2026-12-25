@@ -32,7 +32,6 @@ Environment:
 
 #define MAX_PACKET_COUNT  2
 
-#define DEFAULT_FREQUENCY 220
 
 class AudioIsochronousEngine;
 
@@ -161,14 +160,6 @@ class CStreamEngine
         _Out_ ULONG * Delay
     );
 
-    virtual __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    AssignDrmContentId(
-        _In_ ULONG         DrmContentId,
-        _In_ PACXDRMRIGHTS DrmRights
-    );
-
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     CStreamEngine(
@@ -214,9 +205,6 @@ class CStreamEngine
     ULONG                    m_numOfChannelsPerDevice;
     BOOL                     m_offload;
 
-    virtual __drv_maxIRQL(DISPATCH_LEVEL)
-    ULONG
-    GetBytesPerSecond();
 };
 
 class CRenderStreamEngine : public CStreamEngine
@@ -248,14 +236,6 @@ class CRenderStreamEngine : public CStreamEngine
     PAGED_CODE_SEG
     NTSTATUS
     ReleaseHardware();
-
-    virtual __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    AssignDrmContentId(
-        _In_ ULONG         DrmContentId,
-        _In_ PACXDRMRIGHTS DrmRights
-    );
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG

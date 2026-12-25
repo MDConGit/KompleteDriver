@@ -435,52 +435,6 @@ CStreamEngine::GetPresentationPosition(
 _Use_decl_annotations_
 PAGED_CODE_SEG
 NTSTATUS
-CStreamEngine::AssignDrmContentId(
-    ULONG /* DrmContentId */,
-    PACXDRMRIGHTS /* DrmRights */
-)
-{
-    PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
-
-    //
-    // At this point the driver should enforce the new DrmRights.
-    //
-    // HDMI render: if DigitalOutputDisable or CopyProtect is true, enable HDCP.
-    //
-    // From MSDN:
-    //
-    // This sample doesn't forward protected content, but if your driver uses
-    // lower layer drivers or a different stack to properly work, please see the
-    // following info from MSDN:
-    //
-    // "Before allowing protected content to flow through a data path, the system
-    // verifies that the data path is secure. To do so, the system authenticates
-    // each module in the data path beginning at the upstream end of the data path
-    // and moving downstream. As each module is authenticated, that module gives
-    // the system information about the next module in the data path so that it
-    // can also be authenticated. To be successfully authenticated, a module's
-    // binary file must be signed as DRM-compliant.
-    //
-    // Two adjacent modules in the data path can communicate with each other in
-    // one of several ways. If the upstream module calls the downstream module
-    // through IoCallDriver, the downstream module is part of a WDM driver. In
-    // this case, the upstream module calls the AcxDrmForwardContentToDeviceObject
-    // function to provide the system with the device object representing the
-    // downstream module. (If the two modules communicate through the downstream
-    // module's content handlers, the upstream module calls AcxDrmAddContentHandlers
-    // instead.)
-    //
-    // For more information, see MSDN's DRM Functions and Interfaces.
-    //
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit");
-
-    return STATUS_SUCCESS;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
 CStreamEngine::GetHWLatency(
     ULONG * FifoSize,
     ULONG * Delay
@@ -495,21 +449,6 @@ CStreamEngine::GetHWLatency(
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit");
 
     return STATUS_SUCCESS;
-}
-
-_Use_decl_annotations_
-ULONG
-CStreamEngine::GetBytesPerSecond()
-{
-    ULONG bytesPerSecond;
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
-
-    bytesPerSecond = AcxDataFormatGetAverageBytesPerSec(m_streamFormat);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit");
-
-    return bytesPerSecond;
 }
 
 _Use_decl_annotations_
@@ -634,64 +573,6 @@ CRenderStreamEngine::ReleaseHardware()
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit");
 
     return CStreamEngine::ReleaseHardware();
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-CRenderStreamEngine::AssignDrmContentId(
-    ULONG /* DrmContentId */,
-    PACXDRMRIGHTS /* DrmRights */
-)
-{
-    PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
-
-    //
-    // At this point the driver should enforce the new DrmRights.
-    // The sample driver handles DrmRights per stream basis, and
-    // stops writing the stream to disk, if CopyProtect = TRUE.
-    //
-    // HDMI render: if DigitalOutputDisable or CopyProtect is true, enable HDCP.
-    // Loopback: if CopyProtect is true, disable loopback stream.
-    //
-
-    //
-    // Sample writes each stream separately to disk. If the rights for this
-    // stream indicates that the stream is CopyProtected, stop writing to disk.
-    //
-    // m_SaveData.Disable(DrmRights->CopyProtect);
-
-    //
-    // From MSDN:
-    //
-    // This sample doesn't forward protected content, but if your driver uses
-    // lower layer drivers or a different stack to properly work, please see the
-    // following info from MSDN:
-    //
-    // "Before allowing protected content to flow through a data path, the system
-    // verifies that the data path is secure. To do so, the system authenticates
-    // each module in the data path beginning at the upstream end of the data path
-    // and moving downstream. As each module is authenticated, that module gives
-    // the system information about the next module in the data path so that it
-    // can also be authenticated. To be successfully authenticated, a module's
-    // binary file must be signed as DRM-compliant.
-    //
-    // Two adjacent modules in the data path can communicate with each other in
-    // one of several ways. If the upstream module calls the downstream module
-    // through IoCallDriver, the downstream module is part of a WDM driver. In
-    // this case, the upstream module calls the AcxDrmForwardContentToDeviceObject
-    // function to provide the system with the device object representing the
-    // downstream module. (If the two modules communicate through the downstream
-    // module's content handlers, the upstream module calls AcxDrmAddContentHandlers
-    // instead.)
-    //
-    // For more information, see MSDN's DRM Functions and Interfaces.
-    //
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit");
-
-    return STATUS_SUCCESS;
 }
 
 _Use_decl_annotations_

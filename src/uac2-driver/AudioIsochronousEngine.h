@@ -179,26 +179,8 @@ class AudioIsochronousEngine
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    NTSTATUS GetChannelName(
-        _In_ UCHAR        channelNames,
-        _In_ ULONG        channel,
-        _Out_ WDFMEMORY & memory,
-        _Out_ PWSTR &     channelName
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
     NTSTATUS GetStereoChannelName(
         _In_ bool         isInput,
-        _In_ ULONG        channel,
-        _Out_ WDFMEMORY & memory,
-        _Out_ PWSTR &     channelName
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS GetStereoChannelName(
-        _In_ UCHAR        channelNames,
         _In_ ULONG        channel,
         _Out_ WDFMEMORY & memory,
         _Out_ PWSTR &     channelName
@@ -258,78 +240,6 @@ class AudioIsochronousEngine
         _Out_ UCHAR &  terminalID,
         _Out_ UCHAR &  volumeUnitID,
         _Out_ UCHAR &  muteUnitID
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    _Success_(NT_SUCCESS(return))
-    GetInformationForHostPin(
-        _In_ UCHAR    unitID,
-        _Out_ UCHAR & numOfChannels
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    _Success_(NT_SUCCESS(return))
-    GetInformationForBridgePin(
-        _In_ UCHAR     unitID,
-        _Out_ UCHAR &  numOfChannels,
-        _Out_ USHORT & terminalType,
-        _Out_ UCHAR &  channelNames,
-        _Out_ bool &   isEnableConnector,
-        _Out_ NS_USBAudio::AUDIO_CHANNEL_CLUSTER_DESCRIPTOR & connectorState
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    _Success_(NT_SUCCESS(return))
-    GetInformationForVolumeElement(
-        _In_ UCHAR    unitID,
-        _Out_ UCHAR & numOfChannels,
-        _Out_ LONG &  minimum,
-        _Out_ LONG &  maximum,
-        _Out_ ULONG & steppingDelta
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    _Success_(NT_SUCCESS(return))
-    GetInformationForMuteElement(
-        _In_ UCHAR    unitID,
-        _Out_ UCHAR & numOfChannels
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    _Success_(NT_SUCCESS(return))
-    GetInformationForSuperMixElement(
-        _In_ UCHAR    unitID,
-        _Out_ UCHAR & numOfInputChannels,
-        _Out_ UCHAR & numOfOutputChannels
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    _Success_(NT_SUCCESS(return))
-    GetInformationForMuxElement(
-        _In_ UCHAR    unitID,
-        _Out_ UCHAR & numOfChannels,
-        _Out_ UCHAR & numOfInputPins
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    _Success_(NT_SUCCESS(return))
-    GetInformationForAgcElement(
-        _In_ UCHAR    unitID,
-        _Out_ UCHAR & numOfChannels
     );
 
     // Render Circuit
@@ -396,26 +306,6 @@ class AudioIsochronousEngine
     );
 
     // Circuit Commoon
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    VolumeChangeLevelNotification(
-        _In_ UCHAR entityID
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    MuteChangeStateNotification(
-        _In_ UCHAR entityID
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    ConnectorChangeStateNotification(
-        _In_ UCHAR entityID
-    );
 
     // Power management
     __drv_maxIRQL(DISPATCH_LEVEL)
@@ -811,18 +701,6 @@ class AudioIsochronousEngine
     NONPAGED_CODE_SEG
     const ULONG GetNumOfOutputDevices();
 
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS WalkNextUnit(
-        _In_ bool                    isInput,
-        _Inout_updates_(4) ULONGLONG pendingUnitMap[4],
-        _Out_ AudioNodeKind &        audioNodeKind,
-        _Inout_ UCHAR &              unitID,
-        _Inout_ UCHAR &              nextUnitID,
-        _Inout_ TraversalDirection & traversalDirection,
-        _Inout_ bool &               hasMoreData
-    );
-
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
     LONG AddRef();
@@ -1100,7 +978,6 @@ class AudioIsochronousEngine
     WDFWAITLOCK                    m_streamWaitLock{nullptr};
     WDFWAITLOCK                    m_streamEngineWaitLock{nullptr};
     WDFFILEOBJECT                  m_asioOwner{};
-    WDFFILEOBJECT                  m_resetRequestOwner{};
     LONG                           m_startCounterAsio{0};
     LONG                           m_startCounterWdmAudio{0};
     LONG                           m_startCounterIsoStream{0};

@@ -57,23 +57,6 @@ enum class AudioNodeKind
     ProcessingElement
 };
 
-constexpr ULONG toULONG(AudioNodeKind audioNodeKind)
-{
-    return static_cast<ULONG>(audioNodeKind);
-}
-
-PAGED_CODE_SEG
-__drv_maxIRQL(PASSIVE_LEVEL)
-const char * GetAudioNodeKindString(
-    _In_ AudioNodeKind audioNodeKind
-);
-
-PAGED_CODE_SEG
-__drv_maxIRQL(PASSIVE_LEVEL)
-const char * GetTraversalDirectionString(
-    _In_ TraversalDirection traversalDirection
-);
-
 typedef struct _CURRENT_SETTINGS
 {
     UCHAR DeviceClass{0};
@@ -211,14 +194,6 @@ class USBAudioInterface
         _In_ const PUSB_ENDPOINT_DESCRIPTOR endpoint
     );
 
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    virtual UCHAR GetLength() const;
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    virtual UCHAR GetDescriptorType() const;
-
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
     virtual UCHAR GetInterfaceNumber() const;
@@ -237,15 +212,7 @@ class USBAudioInterface
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    virtual UCHAR GetInterfaceSubClass() const;
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
     virtual UCHAR GetInterfaceProtocol() const;
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    virtual UCHAR GetInterface() const;
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
@@ -343,15 +310,9 @@ class USBAudioInterface
 
     virtual bool IsControlInterface() = 0;
 
-    virtual ULONG GetNumOfClockSources() = 0;
-
     virtual ULONG GetClockEntityCountForTerminal() = 0;
 
     virtual void Dump() = 0;
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    virtual PUSB_INTERFACE_DESCRIPTOR & GetInterfaceDescriptor();
 
   protected:
     WDFOBJECT                    m_parentObject{nullptr};
@@ -416,23 +377,11 @@ class USBAudioControlInterface : public USBAudioInterface
         _In_ const NS_USBAudio::PCS_GENERIC_AUDIO_DESCRIPTOR descriptor
     ) = 0;
 
-    virtual NTSTATUS SetProcessingUnit(
-        _In_ const NS_USBAudio::PCS_GENERIC_AUDIO_DESCRIPTOR descriptor
-    ) = 0;
-
     virtual NTSTATUS SetExtensionUnit(
         _In_ const NS_USBAudio::PCS_GENERIC_AUDIO_DESCRIPTOR descriptor
     ) = 0;
 
     virtual NTSTATUS SetClockSelector(
-        _In_ const NS_USBAudio::PCS_GENERIC_AUDIO_DESCRIPTOR descriptor
-    ) = 0;
-
-    virtual NTSTATUS SetClockMultiplier(
-        _In_ const NS_USBAudio::PCS_GENERIC_AUDIO_DESCRIPTOR descriptor
-    ) = 0;
-
-    virtual NTSTATUS SetSampleRateConverter(
         _In_ const NS_USBAudio::PCS_GENERIC_AUDIO_DESCRIPTOR descriptor
     ) = 0;
 
@@ -464,71 +413,6 @@ class USBAudioControlInterface : public USBAudioInterface
         _Out_ ULONG &        supportedSampleRate
     ) = 0;
 
-    virtual NTSTATUS GetTerminalName(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           unitID,
-        _Out_ WDFMEMORY &    channelMemory,
-        _Out_ PWSTR &        channelName
-    ) = 0;
-
-    _Success_(NT_SUCCESS(return))
-    virtual NTSTATUS GetInformationForHostPin(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           unitID,
-        _Out_ UCHAR &        numOfChannels
-    ) = 0;
-
-    _Success_(NT_SUCCESS(return))
-    virtual NTSTATUS GetInformationForBridgePin(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           unitID,
-        _Out_ UCHAR &        numOfChannels,
-        _Out_ USHORT &       terminalType,
-        _Out_ UCHAR &        channelNames,
-        _Out_ bool &         isEnableConnector,
-        _Out_ NS_USBAudio::AUDIO_CHANNEL_CLUSTER_DESCRIPTOR & connectorState
-    ) = 0;
-
-    _Success_(NT_SUCCESS(return))
-    virtual NTSTATUS GetInformationForVolumeElement(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           unitID,
-        _Out_ UCHAR &        numOfChannels,
-        _Out_ LONG &         minimum,
-        _Out_ LONG &         maximum,
-        _Out_ ULONG &        steppingDelta
-    ) = 0;
-
-    _Success_(NT_SUCCESS(return))
-    virtual NTSTATUS GetInformationForMuteElement(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           unitID,
-        _Out_ UCHAR &        numOfChannels
-    ) = 0;
-
-    _Success_(NT_SUCCESS(return))
-    virtual NTSTATUS GetInformationForSuperMixElement(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           unitID,
-        _Out_ UCHAR &        numOfInputChannels,
-        _Out_ UCHAR &        numOfOutputChannels
-    ) = 0;
-
-    _Success_(NT_SUCCESS(return))
-    virtual NTSTATUS GetInformationForMuxElement(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           unitID,
-        _Out_ UCHAR &        numOfChannels,
-        _Out_ UCHAR &        numOfInputPins
-    ) = 0;
-
-    _Success_(NT_SUCCESS(return))
-    virtual NTSTATUS GetInformationForAgcElement(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           unitID,
-        _Out_ UCHAR &        numOfChannels
-    ) = 0;
-
     _Success_(NT_SUCCESS(return))
     virtual NTSTATUS SearchOutputTerminalFromInputTerminal(
         _In_ PDEVICE_CONTEXT deviceContext,
@@ -551,139 +435,6 @@ class USBAudioControlInterface : public USBAudioInterface
         _Out_ UCHAR &        muteUnitID
     ) = 0;
 
-    _Success_(NT_SUCCESS(return))
-    virtual NTSTATUS WalkNextUnitTowardForward(
-        _Inout_updates_(4) ULONGLONG pendingUnitMap[4],
-        _Inout_ AudioNodeKind &      audioNodeKind,
-        _Inout_ UCHAR &              unitID,
-        _Inout_ UCHAR &              nextUnitID,
-        _Inout_ TraversalDirection & traversalDirection,
-        _Inout_ bool &               hasMoreData
-    ) = 0;
-
-    _Success_(NT_SUCCESS(return))
-    virtual NTSTATUS WalkNextUnitTowardReverse(
-        _Inout_updates_(4) ULONGLONG pendingUnitMap[4],
-        _Inout_ AudioNodeKind &      audioNodeKind,
-        _Inout_ UCHAR &              unitID,
-        _Inout_ UCHAR &              nextUnitID,
-        _Inout_ TraversalDirection & traversalDirection,
-        _Inout_ bool &               hasMoreData
-    ) = 0;
-
-    _Success_(NT_SUCCESS(return))
-    virtual NTSTATUS WalkNextUnvisitedUnit(
-        _Inout_updates_(4) ULONGLONG pendingUnitMap[4],
-        _Inout_ AudioNodeKind &      audioNodeKind,
-        _Inout_ UCHAR &              unitID,
-        _Inout_ UCHAR &              nextUnitID,
-        _Inout_ TraversalDirection & traversalDirection,
-        _Inout_ bool &               hasMoreData
-    ) = 0;
-
-    virtual NTSTATUS UpdateCurrentValue(
-        _In_ const UCHAR entityID,
-        _In_ const UCHAR controlSelector,
-        _In_ const UCHAR controlNumber
-    ) = 0;
-
-    virtual bool IsVolumeEntityUpdated() = 0;
-
-    virtual bool IsMuteEntityUpdated() = 0;
-
-    virtual bool IsInputConnectorEntityUpdated() = 0;
-
-    virtual bool IsOutputConnectorEntityUpdated() = 0;
-
-    virtual _Success_return_ bool GetUpdatedVolumeEntity(
-        _Out_ UCHAR & entityID
-    ) = 0;
-
-    virtual _Success_return_ bool GetUpdatedMuteEntity(
-        _Out_ UCHAR & entityID
-    ) = 0;
-
-    virtual _Success_return_ bool GetUpdatedInputConnectorEntity(
-        _Out_ UCHAR & entityID
-    ) = 0;
-
-    virtual _Success_return_ bool GetUpdatedOutputConnectorEntity(
-        _Out_ UCHAR & entityID
-    ) = 0;
-
-    NTSTATUS
-    virtual _Success_(NT_SUCCESS(return))
-    GetVolumeConfiguration(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _Out_ LONG &         minimum,
-        _Out_ LONG &         maximum,
-        _Out_ ULONG &        steppingDelta
-    ) = 0;
-
-    virtual NTSTATUS ValidateVolumeControl(
-        _In_ UCHAR entityID,
-        _In_ UCHAR channel
-    ) = 0;
-
-    virtual NTSTATUS SetCurrentVolume(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _In_ UCHAR           channel,
-        _In_ LONG            volume
-    ) = 0;
-
-    virtual NTSTATUS GetCurrentVolume(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _In_ UCHAR           channel,
-        _Out_ LONG &         volume
-    ) = 0;
-
-    virtual NTSTATUS ValidateMuteControl(
-        _In_ UCHAR entityID,
-        _In_ UCHAR channel
-    ) = 0;
-
-    virtual NTSTATUS SetCurrentMute(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _In_ UCHAR           channel,
-        _In_ bool            mute
-    ) = 0;
-
-    virtual NTSTATUS GetCurrentMute(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _In_ UCHAR           channel,
-        _Out_ bool &         mute
-    ) = 0;
-
-    virtual NTSTATUS ValidateAutoGainControl(
-        _In_ UCHAR entityID,
-        _In_ UCHAR channel
-    ) = 0;
-
-    virtual NTSTATUS SetCurrentAutoGain(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _In_ UCHAR           channel,
-        _In_ bool            autoGain
-    ) = 0;
-
-    virtual NTSTATUS GetCurrentAutoGain(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _In_ UCHAR           channel,
-        _Out_ bool &         autoGain
-    ) = 0;
-
-    virtual NTSTATUS GetCurrentConnectorState(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _Out_ NS_USBAudio::AUDIO_CHANNEL_CLUSTER_DESCRIPTOR & connectorState
-    ) = 0;
-
     virtual NTSTATUS SetCurrentSampleFrequency(
         _In_ PDEVICE_CONTEXT deviceContext,
         _In_ UCHAR           clockSourceID,
@@ -702,24 +453,6 @@ class USBAudioControlInterface : public USBAudioInterface
 
     virtual bool CanGetSampleFrequency(
         _In_ UCHAR clockSourceID
-    ) = 0;
-
-    virtual NTSTATUS GetSelectorConfiguration(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _Out_ UCHAR &        pins
-    ) = 0;
-
-    virtual NTSTATUS SetCurrentSelector(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _In_ UCHAR           selectorIndex
-    ) = 0;
-
-    virtual NTSTATUS GetCurrentSelector(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _Out_ UCHAR &        selectorIndex
     ) = 0;
 
     _Success_(NT_SUCCESS(return))
@@ -741,33 +474,6 @@ class USBAudioControlInterface : public USBAudioInterface
         _Out_ UCHAR & endpoint,
         _Out_ UCHAR & interval
     ) = 0;
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    static void SetEntityBit(
-        _Inout_updates_(4) ULONGLONG bitmap[4],
-        _In_ UCHAR                   entityId
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    static bool TestAndClearEntityBit(
-        _Inout_updates_(4) ULONGLONG bitmap[4],
-        _In_ UCHAR                   entityId
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    static bool TestEntityBit(
-        _Inout_updates_(4) ULONGLONG bitmap[4],
-        _In_ UCHAR                   entityId
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    static bool TestEntityAllBit(
-        _Inout_updates_(4) ULONGLONG bitmap[4]
-    );
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
@@ -806,10 +512,6 @@ class USBAudioStreamInterface : public USBAudioInterface
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    virtual ULONG GetNumOfClockSources();
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
     virtual ULONG GetClockEntityCountForTerminal();
 
     __drv_maxIRQL(PASSIVE_LEVEL)
@@ -819,10 +521,6 @@ class USBAudioStreamInterface : public USBAudioInterface
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     virtual bool IsInterfaceSupportingFormats() = 0;
-
-    virtual NTSTATUS CheckInterfaceConfiguration(
-        _In_ PDEVICE_CONTEXT deviceContext
-    ) = 0;
 
     virtual NTSTATUS SetFormatType(
         _In_ const NS_USBAudio::PCS_GENERIC_AUDIO_DESCRIPTOR descriptor
@@ -945,12 +643,6 @@ class USBAudio2ControlInterface : public USBAudioControlInterface
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    virtual NTSTATUS SetProcessingUnit(
-        _In_ const NS_USBAudio::PCS_GENERIC_AUDIO_DESCRIPTOR descriptor
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
     virtual NTSTATUS SetExtensionUnit(
         _In_ const NS_USBAudio::PCS_GENERIC_AUDIO_DESCRIPTOR descriptor
     );
@@ -960,22 +652,6 @@ class USBAudio2ControlInterface : public USBAudioControlInterface
     virtual NTSTATUS SetClockSelector(
         _In_ const NS_USBAudio::PCS_GENERIC_AUDIO_DESCRIPTOR descriptor
     );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    virtual NTSTATUS SetClockMultiplier(
-        _In_ const NS_USBAudio::PCS_GENERIC_AUDIO_DESCRIPTOR descriptor
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    virtual NTSTATUS SetSampleRateConverter(
-        _In_ const NS_USBAudio::PCS_GENERIC_AUDIO_DESCRIPTOR descriptor
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    virtual ULONG GetNumOfClockSources();
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
@@ -1029,95 +705,6 @@ class USBAudio2ControlInterface : public USBAudioControlInterface
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    NTSTATUS
-    GetTerminalName(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           unitID,
-        _Out_ WDFMEMORY &    channelMemory,
-        _Out_ PWSTR &        channelName
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    _Success_(NT_SUCCESS(return))
-    GetInformationForHostPin(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           unitID,
-        _Out_ UCHAR &        numOfChannels
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    _Success_(NT_SUCCESS(return))
-    GetInformationForBridgePin(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           unitID,
-        _Out_ UCHAR &        numOfChannels,
-        _Out_ USHORT &       terminalType,
-        _Out_ UCHAR &        channelNames,
-        _Out_ bool &         isEnableConnector,
-        _Out_ NS_USBAudio::AUDIO_CHANNEL_CLUSTER_DESCRIPTOR & connectorState
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    _Success_(NT_SUCCESS(return))
-    GetInformationForVolumeElement(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           unitID,
-        _Out_ UCHAR &        numOfChannels,
-        _Out_ LONG &         minimum,
-        _Out_ LONG &         maximum,
-        _Out_ ULONG &        steppingDelta
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    _Success_(NT_SUCCESS(return))
-    GetInformationForMuteElement(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           unitID,
-        _Out_ UCHAR &        numOfChannels
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    _Success_(NT_SUCCESS(return))
-    GetInformationForSuperMixElement(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           unitID,
-        _Out_ UCHAR &        numOfInputChannels,
-        _Out_ UCHAR &        numOfOutputChannels
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    _Success_(NT_SUCCESS(return))
-    GetInformationForMuxElement(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           unitID,
-        _Out_ UCHAR &        numOfChannels,
-        _Out_ UCHAR &        numOfInputPins
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    _Success_(NT_SUCCESS(return))
-    GetInformationForAgcElement(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           unitID,
-        _Out_ UCHAR &        numOfChannels
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
     _Success_(NT_SUCCESS(return))
     virtual NTSTATUS SearchOutputTerminalFromInputTerminal(
         _In_ PDEVICE_CONTEXT deviceContext,
@@ -1140,188 +727,6 @@ class USBAudio2ControlInterface : public USBAudioControlInterface
         _Out_ UCHAR &        terminalID,
         _Out_ UCHAR &        volumeUnitID,
         _Out_ UCHAR &        muteUnitID
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    _Success_(NT_SUCCESS(return))
-    virtual NTSTATUS WalkNextUnitTowardForward(
-        _Inout_updates_(4) ULONGLONG pendingUnitMap[4],
-        _Inout_ AudioNodeKind &      audioNodeKind,
-        _Inout_ UCHAR &              unitID,
-        _Inout_ UCHAR &              nextUnitID,
-        _Inout_ TraversalDirection & traversalDirection,
-        _Inout_ bool &               hasMoreData
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    _Success_(NT_SUCCESS(return))
-    virtual NTSTATUS WalkNextUnitTowardReverse(
-        _Inout_updates_(4) ULONGLONG pendingUnitMap[4],
-        _Inout_ AudioNodeKind &      audioNodeKind,
-        _Inout_ UCHAR &              unitID,
-        _Inout_ UCHAR &              nextUnitID,
-        _Inout_ TraversalDirection & traversalDirection,
-        _Inout_ bool &               hasMoreData
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    _Success_(NT_SUCCESS(return))
-    virtual NTSTATUS WalkNextUnvisitedUnit(
-        _Inout_updates_(4) ULONGLONG pendingUnitMap[4],
-        _Inout_ AudioNodeKind &      audioNodeKind,
-        _Inout_ UCHAR &              unitID,
-        _Inout_ UCHAR &              nextUnitID,
-        _Inout_ TraversalDirection & traversalDirection,
-        _Inout_ bool &               hasMoreData
-    );
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    virtual NTSTATUS UpdateCurrentValue(
-        _In_ const UCHAR entityID,
-        _In_ const UCHAR controlSelector,
-        _In_ const UCHAR controlNumber
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    bool IsVolumeEntityUpdated();
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    bool IsMuteEntityUpdated();
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    bool IsInputConnectorEntityUpdated();
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    bool IsOutputConnectorEntityUpdated();
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    _Success_return_ bool GetUpdatedVolumeEntity(
-        _Out_ UCHAR & entityID
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    _Success_return_ bool GetUpdatedMuteEntity(
-        _Out_ UCHAR & entityID
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    _Success_return_ bool GetUpdatedInputConnectorEntity(
-        _Out_ UCHAR & entityID
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    _Success_return_ bool GetUpdatedOutputConnectorEntity(
-        _Out_ UCHAR & entityID
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    _Success_(NT_SUCCESS(return))
-    GetVolumeConfiguration(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _Out_ LONG &         minimum,
-        _Out_ LONG &         maximum,
-        _Out_ ULONG &        steppingDelta
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    virtual NTSTATUS ValidateVolumeControl(
-        _In_ UCHAR entityID,
-        _In_ UCHAR channel
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    virtual NTSTATUS SetCurrentVolume(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _In_ UCHAR           channel,
-        _In_ LONG            volume
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    _Success_(NT_SUCCESS(return))
-    virtual NTSTATUS GetCurrentVolume(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _In_ UCHAR           channel,
-        _Out_ LONG &         volume
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    virtual NTSTATUS ValidateMuteControl(
-        _In_ UCHAR entityID,
-        _In_ UCHAR channel
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    virtual NTSTATUS SetCurrentMute(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _In_ UCHAR           channel,
-        _In_ bool            mute
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    _Success_(NT_SUCCESS(return))
-    virtual NTSTATUS GetCurrentMute(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _In_ UCHAR           channel,
-        _Out_ bool &         mute
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    virtual NTSTATUS ValidateAutoGainControl(
-        _In_ UCHAR entityID,
-        _In_ UCHAR channel
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    virtual NTSTATUS SetCurrentAutoGain(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _In_ UCHAR           channel,
-        _In_ bool            autoGain
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    _Success_(NT_SUCCESS(return))
-    virtual NTSTATUS GetCurrentAutoGain(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _In_ UCHAR           channel,
-        _Out_ bool &         autoGain
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    virtual NTSTATUS GetCurrentConnectorState(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _Out_ NS_USBAudio::AUDIO_CHANNEL_CLUSTER_DESCRIPTOR & connectorState
     );
 
     __drv_maxIRQL(PASSIVE_LEVEL)
@@ -1350,30 +755,6 @@ class USBAudio2ControlInterface : public USBAudioControlInterface
     PAGED_CODE_SEG
     virtual bool CanGetSampleFrequency(
         _In_ UCHAR clockSourceID
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    virtual NTSTATUS GetSelectorConfiguration(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _Out_ UCHAR &        pins
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    virtual NTSTATUS SetCurrentSelector(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _In_ UCHAR           selectorIndex
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    virtual NTSTATUS GetCurrentSelector(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _Out_ UCHAR &        selectorIndex
     );
 
     __drv_maxIRQL(PASSIVE_LEVEL)
@@ -1475,86 +856,8 @@ class USBAudio2ControlInterface : public USBAudioControlInterface
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    ULONG GetUnitOutputChannelCount(
-        _In_ UCHAR unitID
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS TraverseTowardForward(
-        _Inout_updates_(4) ULONGLONG pendingUnitMap[4],
-        _Inout_ UCHAR &              unitID,
-        _Inout_ UCHAR &              nextUnitID,
-        _Inout_ TraversalDirection & traversalDirection,
-        _Inout_ bool &               hasMoreData
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS TraverseTowardReverse(
-        _Inout_updates_(4) ULONGLONG pendingUnitMap[4],
-        _Inout_ UCHAR &              unitID,
-        _Inout_ UCHAR &              nextUnitID,
-        _Inout_ TraversalDirection & traversalDirection,
-        _Inout_ bool &               hasMoreData
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
     void RecordClockEntity(
         _In_ UCHAR bCSourceID
-    );
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    void InterlockedSetEntityBit(
-        _Inout_updates_(8) ULONG bitmap[8],
-        _In_ UCHAR               entityId
-    );
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    bool InterlockedTestAndClearEntityBit(
-        _Inout_updates_(8) ULONG bitmap[8],
-        _In_ UCHAR               entityId
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    bool InterlockedIsEntityUpdated(
-        _Inout_updates_(8) ULONG bitmap[8]
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    _Success_return_ bool InterlockedGetUpdatedEntity(
-        _Inout_updates_(8) ULONG bitmap[8],
-        _Out_ UCHAR &            entityID
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS ValidateChannelNamesStringDescriptor(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _Inout_ UCHAR &      index
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS ValidateFeatureUnitControl(
-        _In_ UCHAR entityID,
-        _In_ UCHAR channel,
-        _In_ ULONG controlMap
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    static void UpdatePendingUnitMap(
-        _In_ UCHAR                   unitID,
-        _Inout_updates_(4) ULONGLONG pendingUnitMap[4],
-        _Inout_updates_(4) ULONGLONG visitedUnitMap[4],
-        _In_ UCHAR *                 sourceIDs,
-        _In_ UCHAR                   numOfArray
     );
 
     enum
@@ -1576,10 +879,6 @@ class USBAudio2ControlInterface : public USBAudioControlInterface
     VariableArray<NS_USBAudio0200::PCS_AC_MIXER_UNIT_DESCRIPTOR_COMMON, MAX_MIXER_UNIT>  m_acMixerUnits;
     ULONG                                                                                m_clockEntityBitmap[8]{};
     ULONG                                                                                m_clockEntityCount{0};
-    ULONG                                                                                m_volumeUpdatedEntityBitmap[8]{};
-    ULONG                                                                                m_muteUpdatedEntityBitmap[8]{};
-    ULONG                                                                                m_inputConnectorUpdatedEntityBitmap[8]{};
-    ULONG                                                                                m_outputConnectorUpdatedEntityBitmap[8]{};
 };
 
 class USBAudio2StreamInterface : public USBAudioStreamInterface
@@ -1605,12 +904,6 @@ class USBAudio2StreamInterface : public USBAudioStreamInterface
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     virtual bool IsInterfaceSupportingFormats();
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    virtual NTSTATUS CheckInterfaceConfiguration(
-        _In_ PDEVICE_CONTEXT deviceContext
-    );
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
@@ -1841,13 +1134,6 @@ class USBAudioInterfaceInfo
         _Out_ UCHAR & terminalLink
     );
 
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    _Success_(return == true)
-    bool GetChannels(
-        _Out_ UCHAR & numOfChannels
-    );
-
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
@@ -2015,15 +1301,6 @@ class USBAudioStreamInterfaceGroup
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    NTSTATUS GetCurrentTerminalName(
-        _In_ bool                              isInput,
-        _In_ const AUDIO_STREAM_PROPERTY_SET & audioStreamPropertySet,
-        _Out_ WDFMEMORY &                      memory,
-        _Out_ PWSTR &                          channelName
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
     NTSTATUS
     GetStreamDevices(
         _In_ bool                              isInput,
@@ -2047,78 +1324,6 @@ class USBAudioStreamInterfaceGroup
         _In_ bool                              isInput,
         _In_ const AUDIO_STREAM_PROPERTY_SET & audioStreamPropertySet,
         _Out_ UCHAR &                          numOfChannels
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    _Success_(NT_SUCCESS(return))
-    GetInformationForHostPin(
-        _In_ UCHAR    unitID,
-        _Out_ UCHAR & numOfChannels
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    _Success_(NT_SUCCESS(return))
-    GetInformationForBridgePin(
-        _In_ UCHAR     unitID,
-        _Out_ UCHAR &  numOfChannels,
-        _Out_ USHORT & terminalType,
-        _Out_ UCHAR &  channelNames,
-        _Out_ bool &   isEnableConnector,
-        _Out_ NS_USBAudio::AUDIO_CHANNEL_CLUSTER_DESCRIPTOR & connectorState
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    _Success_(NT_SUCCESS(return))
-    GetInformationForVolumeElement(
-        _In_ UCHAR    unitID,
-        _Out_ UCHAR & numOfChannels,
-        _Out_ LONG &  minimum,
-        _Out_ LONG &  maximum,
-        _Out_ ULONG & steppingDelta
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    _Success_(NT_SUCCESS(return))
-    GetInformationForMuteElement(
-        _In_ UCHAR    unitID,
-        _Out_ UCHAR & numOfChannels
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    _Success_(NT_SUCCESS(return))
-    GetInformationForSuperMixElement(
-        _In_ UCHAR    unitID,
-        _Out_ UCHAR & numOfInputChannels,
-        _Out_ UCHAR & numOfOutputChannels
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    _Success_(NT_SUCCESS(return))
-    GetInformationForMuxElement(
-        _In_ UCHAR    unitID,
-        _Out_ UCHAR & numOfChannels,
-        _Out_ UCHAR & numOfInputPins
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    _Success_(NT_SUCCESS(return))
-    GetInformationForAgcElement(
-        _In_ UCHAR    unitID,
-        _Out_ UCHAR & numOfChannels
     );
 
     __drv_maxIRQL(PASSIVE_LEVEL)
@@ -2179,35 +1384,7 @@ class USBAudioStreamInterfaceGroup
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    NTSTATUS WalkNextUnitTowardForward(
-        _In_ const AUDIO_STREAM_PROPERTY_SET & audioStreamPropertySet,
-        _Inout_updates_(4) ULONGLONG           pendingUnitMap[4],
-        _Inout_ AudioNodeKind &                audioNodeKind,
-        _Inout_ UCHAR &                        unitID,
-        _Inout_ UCHAR &                        nextUnitID,
-        _Inout_ TraversalDirection &           traversalDirection,
-        _Inout_ bool &                         hasMoreData
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS WalkNextUnitTowardReverse(
-        _In_ const AUDIO_STREAM_PROPERTY_SET & audioStreamPropertySet,
-        _Inout_updates_(4) ULONGLONG           pendingUnitMap[4],
-        _Inout_ AudioNodeKind &                audioNodeKind,
-        _Inout_ UCHAR &                        unitID,
-        _Inout_ UCHAR &                        nextUnitID,
-        _Inout_ TraversalDirection &           traversalDirection,
-        _Inout_ bool &                         hasMoreData
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
     ULONG GetGroupIndex();
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    ULONG GetInputGroupIndex();
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
@@ -2311,135 +1488,6 @@ class USBAudioConfiguration
     PAGED_CODE_SEG
     NTSTATUS QueryDeviceFeatures();
 
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS ValidateVolumeControl(
-        _In_ UCHAR entityID,
-        _In_ UCHAR channel
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS SetCurrentVolume(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _In_ UCHAR           channel,
-        _In_ LONG            volume
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    _Success_(NT_SUCCESS(return))
-    NTSTATUS GetCurrentVolume(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _In_ UCHAR           channel,
-        _Out_ LONG &         volume
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS ValidateMuteControl(
-        _In_ UCHAR entityID,
-        _In_ UCHAR channel
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS SetCurrentMute(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _In_ UCHAR           channel,
-        _In_ bool            mute
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    _Success_(NT_SUCCESS(return))
-    NTSTATUS GetCurrentMute(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _In_ UCHAR           channel,
-        _Out_ bool &         mute
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS SetCurrentAutoGain(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _In_ UCHAR           channel,
-        _In_ bool            autoGain
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    _Success_(NT_SUCCESS(return))
-    NTSTATUS GetCurrentAutoGain(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _In_ UCHAR           channel,
-        _Out_ bool &         autoGain
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS GetCurrentConnectorState(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _Out_ NS_USBAudio::AUDIO_CHANNEL_CLUSTER_DESCRIPTOR & connectorState
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS SetCurrentSelector(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _In_ UCHAR           selectorIndex
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS GetCurrentSelector(
-        _In_ PDEVICE_CONTEXT deviceContext,
-        _In_ UCHAR           entityID,
-        _Out_ UCHAR &        selectorIndex
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    bool
-    IsMultipleClockSources();
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    bool
-    IsEnableASIO();
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    bool
-    IsDeviceSplittable();
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    bool
-    IsEnableFeatureUnit(
-        _In_ bool isInput
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    bool
-    IsEnableConnectorControl(
-        _In_ bool isInput
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    bool
-    IsEnableInterruptMessage();
-
     // __drv_maxIRQL(PASSIVE_LEVEL)
     // PAGED_CODE_SEG
     // NTSTATUS
@@ -2499,60 +1547,6 @@ class USBAudioConfiguration
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
     ULONG GetClockEntityCountForTerminal() const;
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    ULONG GetClockEntityCountForInterface() const;
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    NTSTATUS OnInterruptDataMessageReceived(
-        _In_ const UCHAR  info,
-        _In_ const UCHAR  attribute,
-        _In_ const USHORT value,
-        _In_ const USHORT index,
-        _Out_ bool &      needNotify
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    bool IsVolumeEntityUpdated();
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    bool IsMuteEntityUpdated();
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    bool IsInputConnectorEntityUpdated();
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    bool IsOutputConnectorEntityUpdated();
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    _Success_return_ bool GetUpdatedVolumeEntity(
-        _Out_ UCHAR & entityID
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    _Success_return_ bool GetUpdatedMuteEntity(
-        _Out_ UCHAR & entityID
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    _Success_return_ bool GetUpdatedInputConnectorEntity(
-        _Out_ UCHAR & entityID
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    _Success_return_ bool GetUpdatedOutputConnectorEntity(
-        _Out_ UCHAR & entityID
-    );
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
@@ -2662,16 +1656,6 @@ class USBAudioConfiguration
         _In_ WDFOBJECT    parentObject,
         _Out_ WDFMEMORY & memory,
         _Out_ PWSTR &     string
-    );
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    NTSTATUS UpdateCurrentValue(
-        _In_ const UCHAR interfaceNumber,
-        _In_ const UCHAR entityID,
-        _In_ const UCHAR controlSelector,
-        _In_ const UCHAR controlNumber,
-        _Out_ bool &     needNotify
     );
 
     __drv_maxIRQL(PASSIVE_LEVEL)

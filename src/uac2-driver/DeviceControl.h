@@ -171,16 +171,6 @@ NTSTATUS ControlRequestGetVolume(
 
 __drv_maxIRQL(PASSIVE_LEVEL)
 PAGED_CODE_SEG
-NTSTATUS ControlRequestSetVolume(
-    _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ UCHAR           interfaceNumber,
-    _In_ UCHAR           entityID,
-    _In_ UCHAR           channel,
-    _In_ USHORT          volume
-);
-
-__drv_maxIRQL(PASSIVE_LEVEL)
-PAGED_CODE_SEG
 NTSTATUS ControlRequestGetVolumeRange(
     _In_ PDEVICE_CONTEXT deviceContext,
     _In_ UCHAR           interfaceNumber,
@@ -198,35 +188,6 @@ NTSTATUS ControlRequestGetAudioDataFormat(
     _In_ UCHAR           entityID,
     _In_ UCHAR           channel,
     _In_ ULONG &         format
-);
-
-__drv_maxIRQL(PASSIVE_LEVEL)
-PAGED_CODE_SEG
-NTSTATUS ControlRequestGetAutoGainControl(
-    _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ UCHAR           interfaceNumber,
-    _In_ UCHAR           entityID,
-    _In_ UCHAR           channel,
-    _In_ bool &          autoGain
-);
-
-__drv_maxIRQL(PASSIVE_LEVEL)
-PAGED_CODE_SEG
-NTSTATUS ControlRequestSetAutoGainControl(
-    _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ UCHAR           interfaceNumber,
-    _In_ UCHAR           entityID,
-    _In_ UCHAR           channel,
-    _In_ bool            autoGain
-);
-
-__drv_maxIRQL(PASSIVE_LEVEL)
-PAGED_CODE_SEG
-NTSTATUS ControlRequestGetCurrentConnectorState(
-    _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ UCHAR           interfaceNumber,
-    _In_ UCHAR           entityID,
-    _Out_ NS_USBAudio::AUDIO_CHANNEL_CLUSTER_DESCRIPTOR & connectorState
 );
 
 

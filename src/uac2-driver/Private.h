@@ -64,11 +64,7 @@ EXTERN_C_START
 #define NONPAGED_CODE_SEG __declspec(code_seg("NOPAGE"))
 #endif
 
-#define MAX_SUPPORTED_PACKETS_FOR_SUPER_SPEED 1024
-#define MAX_SUPPORTED_PACKETS_FOR_HIGH_SPEED  1024
-#define MAX_SUPPORTED_PACKETS_FOR_FULL_SPEED  255
 
-#define DISPATCH_LATENCY_IN_MS                10
 
 // Diverted from Acx/Samples/AudioCodec/Driver/DriverSettings.h  Start
 // Newly generated GUID
@@ -99,7 +95,6 @@ DEFINE_GUID(DEVICE_CONTAINER_GUID, 0x99a15cbb, 0x8ecf, 0x4ed5, 0xa3, 0xa1, 0xd2,
 #define DRIVER_POOL_TAG    (ULONG)'PaAU'
 
 // The idle timeout in msec for power policy structure:
-#define IDLE_TIMEOUT_MSEC  (ULONG)10000
 
 // The WPP control GUID defined in Trace.h should also be updated to be unique.
 
@@ -135,12 +130,9 @@ DRIVER_INITIALIZE DriverEntry;
 #endif
 
 // Number of millisecs per sec.
-#define MS_PER_SEC              1000
 
 // Number of hundred nanosecs per sec.
-#define HNS_PER_SEC             10000000
 
-#define REQUEST_TIMEOUT_SECONDS 5
 
 #undef MIN
 #undef MAX
@@ -159,7 +151,6 @@ typedef int BOOL;
 #define RGB(r, g, b) (DWORD)(r << 16 | g << 8 | b)
 #endif
 
-#define ALL_CHANNELS_ID UINT32_MAX
 
 class USBAudioDataFormatManager;
 class AudioIsochronousEngine;
@@ -203,95 +194,6 @@ typedef struct _RENDER_DEVICE_CONTEXT
 } RENDER_DEVICE_CONTEXT, *PRENDER_DEVICE_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(RENDER_DEVICE_CONTEXT, GetRenderDeviceContext)
-
-//
-// Define circuit/stream element context.
-//
-typedef struct _ELEMENT_CONTEXT
-{
-    ULONG AudioNodeKind;
-    ULONG PinID;
-    UCHAR UnitID;
-} ELEMENT_CONTEXT, *PELEMENT_CONTEXT;
-
-WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(ELEMENT_CONTEXT, GetElementContext)
-
-//
-// Define circuit/stream element context.
-//
-typedef struct _MUTE_ELEMENT_CONTEXT
-{
-    WDFDEVICE Device;
-    WDFMEMORY MuteStatesMemory;
-    bool *    MuteStates;
-    UCHAR     EntityID;
-    ULONG     NumberOfChannels;
-} MUTE_ELEMENT_CONTEXT, *PMUTE_ELEMENT_CONTEXT;
-
-WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(MUTE_ELEMENT_CONTEXT, GetMuteElementContext)
-
-//
-// Define circuit/stream element context.
-//
-typedef struct _VOLUME_ELEMENT_CONTEXT
-{
-    WDFDEVICE Device;
-    WDFMEMORY VolumeLevelsMemory;
-    LONG *    VolumeLevels;
-    UCHAR     EntityID;
-    ULONG     NumberOfChannels;
-} VOLUME_ELEMENT_CONTEXT, *PVOLUME_ELEMENT_CONTEXT;
-
-WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(VOLUME_ELEMENT_CONTEXT, GetVolumeElementContext)
-
-#define VOLUME_STEPPING      0x8000
-#define VOLUME_LEVEL_MAXIMUM 0x00000000
-#define VOLUME_LEVEL_MINIMUM (-96 * 0x10000)
-
-//
-// Define circuit/stream element context.
-//
-typedef struct _MUX_ELEMENT_CONTEXT
-{
-    WDFDEVICE Device;
-    UCHAR     EntityID;
-    UCHAR     ConnectPinIndex;
-    ULONG     NumberOfChannels;
-    ULONG     NumberOfInputPins;
-} MUX_ELEMENT_CONTEXT, *PMUX_ELEMENT_CONTEXT;
-
-WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(MUX_ELEMENT_CONTEXT, GetMuxElementContext)
-
-typedef struct _AGC_ELEMENT_CONTEXT
-{
-    WDFDEVICE Device;
-    UCHAR     EntityID;
-    ULONG     NumberOfChannels;
-} AGC_ELEMENT_CONTEXT, *PAGC_ELEMENT_CONTEXT;
-
-WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(AGC_ELEMENT_CONTEXT, GetAgcElementContext)
-
-typedef struct _SUPERMIX_ELEMENT_CONTEXT
-{
-    WDFDEVICE Device;
-    UCHAR     EntityID;
-    UCHAR     ConnectPinIndex;
-    ULONG     NumberOfInputChannels;
-    ULONG     NumberOfOutputChannels;
-} SUPERMIX_ELEMENT_CONTEXT, *PSUPERMIX_ELEMENT_CONTEXT;
-
-WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(SUPERMIX_ELEMENT_CONTEXT, GetSuperMixElementContext)
-
-//
-// Define mute timer context.
-//
-typedef struct _MUTE_TIMER_CONTEXT
-{
-    ACXELEMENT MuteElement;
-    ACXEVENT   Event;
-} MUTE_TIMER_CONTEXT, *PMUTE_TIMER_CONTEXT;
-
-WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(MUTE_TIMER_CONTEXT, GetMuteTimerContext)
 
 //
 // Define format context.
@@ -451,81 +353,7 @@ typedef enum
     CodecRenderPinCount = 2
 } CODEC_RENDER_PINS;
 
-typedef enum
-{
-    RenderVolumeIndex = 0,
-    RenderMuteIndex = 1,
-    RenderElementCount = 2
-} CODEC_RENDER_ELEMENTS;
-
 // Common callbackes.
-PAGED_CODE_SEG
-EVT_ACX_MUTE_ASSIGN_STATE Codec_EvtMuteAssignState;
-
-PAGED_CODE_SEG
-EVT_ACX_MUTE_RETRIEVE_STATE Codec_EvtMuteRetrieveState;
-
-PAGED_CODE_SEG
-EVT_ACX_RAMPED_VOLUME_ASSIGN_LEVEL Codec_EvtRampedVolumeAssignLevel;
-
-PAGED_CODE_SEG
-EVT_ACX_VOLUME_RETRIEVE_LEVEL Codec_EvtVolumeRetrieveLevel;
-
-PAGED_CODE_SEG
-EVT_WDF_DEVICE_CONTEXT_CLEANUP Codec_EvtVolumeElementContextCleanup;
-
-PAGED_CODE_SEG
-NTSTATUS
-Codec_CreateVolumeElement(
-    _In_ AudioIsochronousEngine * AudioIsochronousEngine,
-    _In_ WDFDEVICE                Device,
-    _In_ ACXCIRCUIT               Circuit,
-    _Inout_ ACXELEMENT &          Element,
-    _In_ UCHAR                    UnitID,
-    _In_ UCHAR                    NumOfChannelsPerDevice
-);
-
-PAGED_CODE_SEG
-NTSTATUS
-Codec_CreateMuteElement(
-    _In_ AudioIsochronousEngine * AudioIsochronousEngine,
-    _In_ WDFDEVICE                Device,
-    _In_ ACXCIRCUIT               Circuit,
-    _Inout_ ACXELEMENT &          Element,
-    _In_ UCHAR                    UnitID,
-    _In_ UCHAR                    NumOfChannelsPerDevice
-);
-
-PAGED_CODE_SEG
-NTSTATUS
-Codec_CreateMuxElement(
-    _In_ AudioIsochronousEngine * AudioIsochronousEngine,
-    _In_ WDFDEVICE                Device,
-    _In_ ACXCIRCUIT               Circuit,
-    _Inout_ ACXELEMENT &          Element,
-    _In_ UCHAR                    UnitID
-);
-
-PAGED_CODE_SEG
-NTSTATUS
-Codec_CreateAgcElement(
-    _In_ AudioIsochronousEngine * AudioIsochronousEngine,
-    _In_ WDFDEVICE                Device,
-    _In_ ACXCIRCUIT               Circuit,
-    _Inout_ ACXELEMENT &          Element,
-    _In_ UCHAR                    UnitID
-);
-
-PAGED_CODE_SEG
-NTSTATUS
-Codec_CreateSuperMixElement(
-    _In_ AudioIsochronousEngine * AudioIsochronousEngine,
-    _In_ WDFDEVICE                Device,
-    _In_ ACXCIRCUIT               Circuit,
-    _Inout_ ACXELEMENT &          Element,
-    _In_ UCHAR                    UnitID
-);
-
 NONPAGED_CODE_SEG
 EVT_WDF_DEVICE_CONTEXT_CLEANUP Codec_EvtPinContextCleanup;
 
@@ -552,25 +380,8 @@ PAGED_CODE_SEG
 EVT_ACX_CIRCUIT_POWER_DOWN CodecR_EvtCircuitPowerDown;
 PAGED_CODE_SEG
 EVT_ACX_STREAM_SET_RENDER_PACKET CodecR_EvtStreamSetRenderPacket;
-// EVT_ACX_STREAM_GET_CAPTURE_PACKET   CodecR_EvtStreamGetLoopbackPacket;
-
-// EVT_ACX_VOLUME_ASSIGN_LEVEL         CodecR_EvtVolumeAssignLevel;
-
 PAGED_CODE_SEG
 EVT_ACX_PIN_RETRIEVE_NAME CodecR_EvtAcxPinRetrieveName;
-
-// EVT_ACX_AUDIOENGINE_RETRIEVE_BUFFER_SIZE_LIMITS CodecR_EvtAcxAudioEngineRetrieveBufferSizeLimits;
-// EVT_ACX_AUDIOENGINE_RETRIEVE_EFFECTS_STATE      CodecR_EvtAcxAudioEngineRetrieveEffectsState;
-// EVT_ACX_AUDIOENGINE_ASSIGN_EFFECTS_STATE        CodecR_EvtAcxAudioEngineAssignEffectsState;
-// EVT_ACX_AUDIOENGINE_ASSIGN_ENGINE_FORMAT        CodecR_EvtAcxAudioEngineAssignEngineDeviceFormat;
-// EVT_ACX_AUDIOENGINE_RETRIEVE_ENGINE_FORMAT      CodecR_EvtAcxAudioEngineRetrieveEngineMixFormat;
-// EVT_ACX_STREAMAUDIOENGINE_RETRIEVE_EFFECTS_STATE            CodecR_EvtAcxStreamAudioEngineRetrieveEffectsState;
-// EVT_ACX_STREAMAUDIOENGINE_ASSIGN_EFFECTS_STATE              CodecR_EvtAcxStreamAudioEngineAssignEffectsState;
-// EVT_ACX_STREAMAUDIOENGINE_RETRIEVE_PRESENTATION_POSITION    CodecR_EvtAcxStreamAudioEngineRetrievePresentationPosition;
-// EVT_ACX_STREAMAUDIOENGINE_ASSIGN_CURRENT_WRITE_POSITION     CodecR_EvtAcxStreamAudioEngineAssignCurrentWritePosition;
-// EVT_ACX_STREAMAUDIOENGINE_RETRIEVE_LINEAR_BUFFER_POSITION   CodecR_EvtAcxStreamAudioEngineRetrieveLinearBufferPosition;
-// EVT_ACX_STREAMAUDIOENGINE_ASSIGN_LAST_BUFFER_POSITION       CodecR_EvtAcxStreamAudioEngineAssignLastBufferPosition;
-// EVT_ACX_STREAMAUDIOENGINE_ASSIGN_LOOPBACK_PROTECTION        CodecR_EvtAcxStreamAudioEngineAssignLoopbackProtection;
 
 PAGED_CODE_SEG
 NTSTATUS
@@ -598,13 +409,6 @@ typedef enum
     CodecCapturePinCount = 2
 } CODEC_CAPTURE_PINS;
 
-typedef enum
-{
-    CaptureVolumeIndex = 0,
-    CaptureMuteIndex = 1,
-    CaptureElementCount = 2
-} CAPTURE_ELEMENTS;
-
 // Capture callbacks.
 
 PAGED_CODE_SEG
@@ -617,20 +421,10 @@ PAGED_CODE_SEG
 EVT_ACX_CIRCUIT_POWER_DOWN CodecC_EvtCircuitPowerDown;
 
 PAGED_CODE_SEG
-EVT_ACX_VOLUME_ASSIGN_LEVEL CodecC_EvtVolumeAssignLevelCallback;
-
-PAGED_CODE_SEG
 EVT_ACX_STREAM_GET_CAPTURE_PACKET CodecC_EvtStreamGetCapturePacket;
 
 PAGED_CODE_SEG
 EVT_ACX_PIN_RETRIEVE_NAME CodecC_EvtAcxPinRetrieveName;
-
-// EVT_ACX_VOLUME_ASSIGN_LEVEL         CodecC_EvtVolumeAssignLevel;
-
-// EVT_ACX_KEYWORDSPOTTER_RETRIEVE_ARM     CodecC_EvtAcxKeywordSpotterRetrieveArm;
-// EVT_ACX_KEYWORDSPOTTER_ASSIGN_ARM       CodecC_EvtAcxKeywordSpotterAssignArm;
-// EVT_ACX_KEYWORDSPOTTER_ASSIGN_PATTERNS  CodecC_EvtAcxKeywordSpotterAssignPatterns;
-// EVT_ACX_KEYWORDSPOTTER_ASSIGN_RESET     CodecC_EvtAcxKeywordSpotterAssignReset;
 
 PAGED_CODE_SEG
 NTSTATUS
@@ -708,130 +502,13 @@ typedef struct _CODEC_CIRCUIT_CONTEXT
 {
     ULONG                    NumOfDevices;
     AudioIsochronousEngine * AudioIsochronousEngine;
-    ULONG                    NumOfVolumeElements;
-    WDFMEMORY                VolumeElementsMemory;
-    ACXVOLUME *              VolumeElements;
-    ULONG                    NumOfMuteElements;
-    WDFMEMORY                MuteElementsMemory;
-    ACXMUTE *                MuteElements;
-    ULONG                    NumOfAgcElements;
-    WDFMEMORY                AgcElementsMemory;
-    ACXELEMENT *             AgcElements;
 } CODEC_CIRCUIT_CONTEXT, *PCODEC_CIRCUIT_CONTEXT;
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(CODEC_CIRCUIT_CONTEXT, GetCircuitContext)
 
 PAGED_CODE_SEG
 _Success_(NT_SUCCESS(return))
-NTSTATUS Codec_AddAudioJackToBridgePin(
-    _In_ ACXPIN Pin,
-    _In_ ULONG  SpeakerPositions
-);
-
-PAGED_CODE_SEG
-_Success_(NT_SUCCESS(return))
 NTSTATUS Codec_AddAudioDummyJackToBridgePin(
     _In_ ACXPIN Pin
-);
-
-PAGED_CODE_SEG
-NTSTATUS
-Codec_VolumeChangeLevelNotification(
-    _In_ ACXCIRCUIT Circuit,
-    _In_ UCHAR      EntityID
-);
-
-PAGED_CODE_SEG
-NTSTATUS
-Codec_MuteChangeStateNotification(
-    _In_ ACXCIRCUIT Circuit,
-    _In_ UCHAR      EntityID
-);
-
-PAGED_CODE_SEG
-NTSTATUS
-Codec_ConnectorChangeStateNotification(
-    _In_ ACXCIRCUIT Circuit,
-    _In_ UCHAR      EntityID
-);
-
-PAGED_CODE_SEG
-EVT_ACX_PIN_RETRIEVE_NAME Codec_EvtAcxPinRetrieveName;
-
-PAGED_CODE_SEG
-EVT_ACX_OBJECT_PROCESS_REQUEST Codec_EvtUSBAudioAcxDriverMuxProcessRequest;
-
-PAGED_CODE_SEG
-EVT_ACX_OBJECT_PROCESS_REQUEST Codec_EvtUSBAudioAcxDriverAgcProcessRequest;
-
-PAGED_CODE_SEG
-EVT_ACX_OBJECT_PROCESS_REQUEST Codec_EvtUSBAudioAcxDriverMixLevelCapsProcessRequest;
-
-PAGED_CODE_SEG
-EVT_ACX_OBJECT_PROCESS_REQUEST Codec_EvtUSBAudioAcxDriverJackDescriptionProcessRequest;
-
-PAGED_CODE_SEG
-_Success_(NT_SUCCESS(return))
-NTSTATUS Codec_CreateRenderHostPin(
-    _In_ AudioIsochronousEngine * AudioIsochronousEngine,
-    _In_ WDFDEVICE                Device,
-    _In_ ACXCIRCUIT               Circuit,
-    _In_ ULONG                    PinID,
-    _Inout_ ACXPIN &              Pin,
-    _In_ UCHAR                    UnitID,
-    _In_ const ULONG              SupportedSampleRate
-);
-
-PAGED_CODE_SEG
-_Success_(NT_SUCCESS(return))
-NTSTATUS Codec_CreateRenderBridgePin(
-    _In_ AudioIsochronousEngine * AudioIsochronousEngine,
-    _In_ WDFDEVICE                Device,
-    _In_ ACXCIRCUIT               Circuit,
-    _In_ ULONG                    PinID,
-    _Inout_ ACXPIN &              Pin,
-    _In_ UCHAR                    UnitID
-);
-
-PAGED_CODE_SEG
-_Success_(NT_SUCCESS(return))
-NTSTATUS Codec_CreateCaptureHostPin(
-    _In_ AudioIsochronousEngine * AudioIsochronousEngine,
-    _In_ WDFDEVICE                Device,
-    _In_ ACXCIRCUIT               Circuit,
-    _In_ ULONG                    PinID,
-    _Inout_ ACXPIN &              Pin,
-    _In_ UCHAR                    UnitID,
-    _In_ const ULONG              SupportedSampleRate
-);
-
-PAGED_CODE_SEG
-_Success_(NT_SUCCESS(return))
-NTSTATUS Codec_CreateCaptureBridgePin(
-    _In_ AudioIsochronousEngine * AudioIsochronousEngine,
-    _In_ WDFDEVICE                Device,
-    _In_ ACXCIRCUIT               Circuit,
-    _In_ ULONG                    PinID,
-    _Inout_ ACXPIN &              Pin,
-    _In_ UCHAR                    UnitID
-);
-
-PAGED_CODE_SEG
-_Success_(NT_SUCCESS(return))
-NTSTATUS Codec_ConnectElement(
-    _In_ ACXCIRCUIT          Circuit,
-    _Inout_ ACX_CONNECTION & Connection,
-    _In_ ACXELEMENT &        FromElement,
-    _In_ ACXELEMENT &        ToElement
-);
-
-PAGED_CODE_SEG
-_Success_(NT_SUCCESS(return))
-NTSTATUS Codec_AllocateElements(
-    _In_ WDFDEVICE                Device,
-    _In_ ACXCIRCUIT               Circuit,
-    _In_ bool                     IsInput,
-    _In_ AudioIsochronousEngine * AudioIsochronousEngine,
-    _In_ const ULONG              SupportedSampleRate
 );
 
 /* make internal prototypes usable from C++ */

@@ -136,27 +136,6 @@ VOID CodecC_EvtCircuitCleanup(
 
     ASSERT(circuitContext != nullptr);
 
-    if (circuitContext->VolumeElementsMemory != nullptr)
-    {
-        WdfObjectDelete(circuitContext->VolumeElementsMemory);
-        circuitContext->VolumeElementsMemory = nullptr;
-        circuitContext->VolumeElements = nullptr;
-        circuitContext->NumOfVolumeElements = 0;
-    }
-    if (circuitContext->MuteElementsMemory != nullptr)
-    {
-        WdfObjectDelete(circuitContext->MuteElementsMemory);
-        circuitContext->MuteElementsMemory = nullptr;
-        circuitContext->MuteElements = nullptr;
-        circuitContext->NumOfMuteElements = 0;
-    }
-    if (circuitContext->AgcElementsMemory != nullptr)
-    {
-        WdfObjectDelete(circuitContext->AgcElementsMemory);
-        circuitContext->AgcElementsMemory = nullptr;
-        circuitContext->AgcElements = nullptr;
-        circuitContext->NumOfAgcElements = 0;
-    }
     if (circuitContext->AudioIsochronousEngine != nullptr)
     {
         circuitContext->AudioIsochronousEngine->Release();
@@ -334,12 +313,9 @@ Return Value:
         //
         // Private Property Handler
         //
-        if (deviceContext->UsbAudioConfiguration->IsEnableASIO())
+        if (!AudioIsochronousEngine->HasOutputIsochronousInterface())
         {
-            if (!AudioIsochronousEngine->HasOutputIsochronousInterface())
-            {
-                RETURN_NTSTATUS_IF_FAILED(AcxCircuitInitAssignProperties(circuitInit, s_CircuitPropertyItems, s_CircuitPropertyCount));
-            }
+            RETURN_NTSTATUS_IF_FAILED(AcxCircuitInitAssignProperties(circuitInit, s_CircuitPropertyItems, s_CircuitPropertyCount));
         }
 
         //
@@ -358,260 +334,123 @@ Return Value:
         circuitInitScope.release();
     }
 
-    if (deviceContext->UsbAudioConfiguration->IsDeviceSplittable())
+    WDFMEMORY        pinsMemory = nullptr;
+    ACXPIN *         pins = nullptr;
+    WDFMEMORY        connectionsMemory = nullptr;
+    ACX_CONNECTION * connections = nullptr;
+    UCHAR            numOfChannels = 0;
+    USHORT           terminalType = 0;
+    UCHAR            terminalLink = USBAudioConfiguration::InvalidID;
+    UCHAR            volumeUnitID = USBAudioConfiguration::InvalidID;
+    UCHAR            muteUnitID = USBAudioConfiguration::InvalidID;
+    ULONG            numOfDevices = 0;
+    ULONG            numOfConnections = 0;
+    ULONG            numOfRemainingChannels = 0;
+
+    auto createCaptureCircuitScope = wil::scope_exit([&]() {
+        if (pinsMemory != nullptr)
+        {
+            WdfObjectDelete(pinsMemory);
+            pinsMemory = nullptr;
+            pins = nullptr;
+        }
+
+        if (connectionsMemory != nullptr)
+        {
+            WdfObjectDelete(connectionsMemory);
+            connectionsMemory = nullptr;
+            connections = nullptr;
+        }
+    });
+
+    RETURN_NTSTATUS_IF_FAILED(AudioIsochronousEngine->GetStreamChannelInfo(true, numOfChannels, terminalType, terminalLink, volumeUnitID, muteUnitID));
+    RETURN_NTSTATUS_IF_FAILED(AudioIsochronousEngine->GetStreamDevices(true, numOfDevices));
+    numOfRemainingChannels = numOfChannels;
+
+    if (numOfChannels == 0)
     {
-        WDFMEMORY        pinsMemory = nullptr;
-        ACXPIN *         pins = nullptr;
-        WDFMEMORY        elementsMemory = nullptr;
-        ACXELEMENT *     elements = nullptr;
-        WDFMEMORY        connectionsMemory = nullptr;
-        ACX_CONNECTION * connections = nullptr;
-        UCHAR            numOfChannels = 0;
-        USHORT           terminalType = 0;
-        UCHAR            terminalLink = USBAudioConfiguration::InvalidID;
-        UCHAR            volumeUnitID = USBAudioConfiguration::InvalidID;
-        UCHAR            muteUnitID = USBAudioConfiguration::InvalidID;
-        ULONG            numOfDevices = 0;
-        ULONG            numOfConnections = 0;
-        ULONG            numOfRemainingChannels = 0;
+        return STATUS_SUCCESS;
+    }
 
-        auto createCaptureCircuitScope = wil::scope_exit([&]() {
-            if (pinsMemory != nullptr)
-            {
-                WdfObjectDelete(pinsMemory);
-                pinsMemory = nullptr;
-                pins = nullptr;
-            }
+    WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
+    attributes.ParentObject = Device;
+    RETURN_NTSTATUS_IF_FAILED(WdfMemoryCreate(&attributes, NonPagedPoolNx, DRIVER_TAG, sizeof(ACXPIN) * CodecCapturePinCount * numOfDevices, &pinsMemory, (PVOID *)&pins));
+    RtlZeroMemory(pins, sizeof(ACXPIN) * CodecCapturePinCount * numOfDevices);
 
-            if (elementsMemory != nullptr)
-            {
-                WdfObjectDelete(elementsMemory);
-                elementsMemory = nullptr;
-                elements = nullptr;
-            }
+    numOfConnections = numOfDevices;
+    WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
+    attributes.ParentObject = Device;
 
-            if (connectionsMemory != nullptr)
-            {
-                WdfObjectDelete(connectionsMemory);
-                connectionsMemory = nullptr;
-                connections = nullptr;
-            }
-        });
+    RETURN_NTSTATUS_IF_FAILED(WdfMemoryCreate(&attributes, NonPagedPoolNx, DRIVER_TAG, sizeof(ACX_CONNECTION) * numOfConnections, &connectionsMemory, nullptr));
+    connections = (ACX_CONNECTION *)WdfMemoryGetBuffer(connectionsMemory, nullptr);
+    RtlZeroMemory(connections, sizeof(ACX_CONNECTION) * numOfConnections);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CIRCUIT, " - num of channels = %u, num of connections = %u, num of devices = %u", numOfChannels, numOfConnections, numOfDevices);
 
-        RETURN_NTSTATUS_IF_FAILED(AudioIsochronousEngine->GetStreamChannelInfo(true, numOfChannels, terminalType, terminalLink, volumeUnitID, muteUnitID));
-        RETURN_NTSTATUS_IF_FAILED(AudioIsochronousEngine->GetStreamDevices(true, numOfDevices));
-        numOfRemainingChannels = numOfChannels;
+    circuitContext->NumOfDevices = numOfDevices;
 
-        if (numOfChannels == 0)
+    //
+    // Post circuit creation initialization.
+    //
+    for (ULONG index = 0; index < numOfDevices; index++)
+    {
+        UCHAR numOfChannelsPerDevice;
+
+        if (numOfRemainingChannels > 2)
         {
-            return STATUS_SUCCESS;
+            numOfChannelsPerDevice = 2;
         }
-
-        if (!deviceContext->UsbAudioConfiguration->IsEnableFeatureUnit(true))
+        else
         {
-            volumeUnitID = muteUnitID = USBAudioConfiguration::InvalidID;
+            numOfChannelsPerDevice = (UCHAR)numOfRemainingChannels;
         }
-
-        WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
-        attributes.ParentObject = Device;
-        RETURN_NTSTATUS_IF_FAILED(WdfMemoryCreate(&attributes, NonPagedPoolNx, DRIVER_TAG, sizeof(ACXPIN) * CodecCapturePinCount * numOfDevices, &pinsMemory, (PVOID *)&pins));
-        RtlZeroMemory(pins, sizeof(ACXPIN) * CodecCapturePinCount * numOfDevices);
-
-        WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
-        attributes.ParentObject = Device;
-        RETURN_NTSTATUS_IF_FAILED(WdfMemoryCreate(&attributes, NonPagedPoolNx, DRIVER_TAG, sizeof(ACXELEMENT) * CaptureElementCount * numOfDevices, &elementsMemory, (PVOID *)&elements));
-        RtlZeroMemory(elements, sizeof(ACXELEMENT) * CaptureElementCount * numOfDevices);
-
-        numOfConnections = (CaptureElementCount + 1) * numOfDevices;
-        WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
-        attributes.ParentObject = Device;
-
-        RETURN_NTSTATUS_IF_FAILED(WdfMemoryCreate(&attributes, NonPagedPoolNx, DRIVER_TAG, sizeof(ACX_CONNECTION) * numOfConnections, &connectionsMemory, nullptr));
-        connections = (ACX_CONNECTION *)WdfMemoryGetBuffer(connectionsMemory, nullptr);
-        RtlZeroMemory(connections, sizeof(ACX_CONNECTION) * numOfConnections);
-        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CIRCUIT, " - num of channels = %u, num of connections = %u, num of devices = %u", numOfChannels, numOfConnections, numOfDevices);
-
-        circuitContext->NumOfDevices = numOfDevices;
-
-        WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
-        attributes.ParentObject = circuit;
-        RETURN_NTSTATUS_IF_FAILED(WdfMemoryCreate(&attributes, NonPagedPoolNx, DRIVER_TAG, sizeof(ACXVOLUME) * numOfDevices, &(circuitContext->VolumeElementsMemory), (PVOID *)&(circuitContext->VolumeElements)));
-        RtlZeroMemory(circuitContext->VolumeElements, sizeof(ACXVOLUME) * numOfDevices);
-
-        WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
-        attributes.ParentObject = circuit;
-        RETURN_NTSTATUS_IF_FAILED(WdfMemoryCreate(&attributes, NonPagedPoolNx, DRIVER_TAG, sizeof(ACXMUTE) * numOfDevices, &(circuitContext->MuteElementsMemory), (PVOID *)&(circuitContext->MuteElements)));
-        RtlZeroMemory(circuitContext->MuteElements, sizeof(ACXMUTE) * numOfDevices);
-
-        //
-        // Post circuit creation initialization.
-        //
-        ULONG elementIndex = 0;
-        for (ULONG index = 0; index < numOfDevices; index++)
-        {
-            UCHAR numOfChannelsPerDevice;
-
-            if ((numOfRemainingChannels > 2) && deviceContext->UsbAudioConfiguration->IsDeviceSplittable())
-            {
-                numOfChannelsPerDevice = 2;
-            }
-            else
-            {
-                numOfChannelsPerDevice = (UCHAR)numOfRemainingChannels;
-            }
-            numOfRemainingChannels -= numOfChannelsPerDevice;
-
-            ///////////////////////////////////////////////////////////
-            //
-            // Create mute and volume element.
-            //
-            {
-                if (volumeUnitID != USBAudioConfiguration::InvalidID)
-                { // Volume Enable
-
-                    RETURN_NTSTATUS_IF_FAILED(Codec_CreateVolumeElement(AudioIsochronousEngine, Device, circuit, elements[elementIndex], volumeUnitID, numOfChannelsPerDevice));
-
-                    //
-                    // Saving the volume elements in the circuit context.
-                    //
-                    circuitContext->VolumeElements[index] = (ACXVOLUME)elements[elementIndex];
-
-                    elementIndex++;
-                }
-
-                if (muteUnitID != USBAudioConfiguration::InvalidID)
-                { // Mute Enable
-
-                    RETURN_NTSTATUS_IF_FAILED(Codec_CreateMuteElement(AudioIsochronousEngine, Device, circuit, elements[elementIndex], muteUnitID, numOfChannelsPerDevice));
-                    //
-                    // Saving the mute elements in the circuit context.
-                    //
-                    circuitContext->MuteElements[index] = (ACXMUTE)elements[elementIndex];
-
-                    elementIndex++;
-                }
-            }
-
-            ///////////////////////////////////////////////////////////
-            //
-            // Create the pins for the circuit.
-            //
-            ///////////////////////////////////////////////////////////
-            //
-            // Create capture streaming pin.
-            //
-            RETURN_NTSTATUS_IF_FAILED(Codec_CreateCaptureStreamingPin(AudioIsochronousEngine, Device, circuit, pins[index * CodecCapturePinCount + CodecCaptureHostPin], index * CodecCapturePinCount + CodecCaptureHostPin, index, index * 2, numOfChannelsPerDevice));
-
-            ///////////////////////////////////////////////////////////
-            //
-            // Create capture endpoint pin.
-            //
-            RETURN_NTSTATUS_IF_FAILED(Codec_CreateCaptureEndpointPin(AudioIsochronousEngine, Device, circuit, pins[index * CodecCapturePinCount + CodecCaptureBridgePin], index * CodecCapturePinCount + CodecCaptureBridgePin, index, index * 2, numOfChannelsPerDevice, terminalType, terminalLink));
-
-            ///////////////////////////////////////////////////////////
-            //
-            // Add audio jack to bridge pin.
-            // For more information on audio jack see: https://docs.microsoft.com/en-us/windows/win32/api/devicetopology/ns-devicetopology-ksjack_description
-            //
-            RETURN_NTSTATUS_IF_FAILED(Codec_AddAudioDummyJackToBridgePin(pins[index * CodecCapturePinCount + CodecCaptureBridgePin]));
-
-            RETURN_NTSTATUS_IF_FAILED(Codec_AllocateSupportedFormats(AudioIsochronousEngine, true, Device, pins[index * CodecCapturePinCount + CodecCaptureHostPin], circuit, SupportedSampleRate, numOfChannelsPerDevice, usbAudioDataFormatManager));
-        }
-
-        //
-        // The driver uses this DDI post circuit creation to add ACXELEMENTs.
-        //
-        if (elementIndex != 0)
-        {
-            RETURN_NTSTATUS_IF_FAILED(AcxCircuitAddElements(circuit, elements, elementIndex));
-        }
+        numOfRemainingChannels -= numOfChannelsPerDevice;
 
         ///////////////////////////////////////////////////////////
         //
-        // The driver uses this DDI post circuit creation to add ACXPINs.
+        // Create the pins for the circuit.
         //
-        RETURN_NTSTATUS_IF_FAILED(AcxCircuitAddPins(circuit, pins, CodecCapturePinCount * numOfDevices));
+        ///////////////////////////////////////////////////////////
+        //
+        // Create capture streaming pin.
+        //
+        RETURN_NTSTATUS_IF_FAILED(Codec_CreateCaptureStreamingPin(AudioIsochronousEngine, Device, circuit, pins[index * CodecCapturePinCount + CodecCaptureHostPin], index * CodecCapturePinCount + CodecCaptureHostPin, index, index * 2, numOfChannelsPerDevice));
 
-        {
-            ULONG connectionIndex = 0;
-            //                         Circuit layout
-            //                 +---------------------------+
-            //                 |   +--------+   +------+   |
-            //  Bridge Pin -1->|---| volume |---| mute |---|-0-> Host
-            //                 |   +--------+   +------+   |
-            //                 |       0           1       |
-            //                 |                +------+   |
-            //  Bridge Pin -3->|----------------| mute |---|-2-> Host
-            //                 |                +------+   |
-            //                 |                   2       |
-            //                 |   +--------+              |
-            //  Bridge Pin -5->|---| volume |--------------|-4-> Host
-            //                 |   +--------+              |
-            //                 |       3                   |
-            //                 |                           |
-            //  Bridge Pin -7->|---------------------------|-6-> Host
-            //                 |                           |
-            //                 +---------------------------+
-            elementIndex = 0;
-            for (UCHAR index = 0; index < numOfDevices; index++)
-            {
-                if (circuitContext->VolumeElements[index] != nullptr)
-                {
-                    if (circuitContext->MuteElements[index] != nullptr)
-                    {
-                        ACX_CONNECTION_INIT(&connections[connectionIndex], circuit, circuitContext->VolumeElements[index]);
-                        connections[connectionIndex].FromPin.Id = index * CodecCapturePinCount + CodecCaptureBridgePin;
-                        connectionIndex++;
+        ///////////////////////////////////////////////////////////
+        //
+        // Create capture endpoint pin.
+        //
+        RETURN_NTSTATUS_IF_FAILED(Codec_CreateCaptureEndpointPin(AudioIsochronousEngine, Device, circuit, pins[index * CodecCapturePinCount + CodecCaptureBridgePin], index * CodecCapturePinCount + CodecCaptureBridgePin, index, index * 2, numOfChannelsPerDevice, terminalType, terminalLink));
 
-                        ACX_CONNECTION_INIT(&connections[connectionIndex], circuitContext->VolumeElements[index], circuitContext->MuteElements[index]);
-                        connectionIndex++;
+        ///////////////////////////////////////////////////////////
+        //
+        // Add audio jack to bridge pin.
+        // For more information on audio jack see: https://docs.microsoft.com/en-us/windows/win32/api/devicetopology/ns-devicetopology-ksjack_description
+        //
+        RETURN_NTSTATUS_IF_FAILED(Codec_AddAudioDummyJackToBridgePin(pins[index * CodecCapturePinCount + CodecCaptureBridgePin]));
 
-                        ACX_CONNECTION_INIT(&connections[connectionIndex], circuitContext->MuteElements[index], circuit);
-                        connections[connectionIndex].ToPin.Id = index * CodecCapturePinCount + CodecCaptureHostPin;
-                        connectionIndex++;
-                    }
-                    else
-                    {
-                        ACX_CONNECTION_INIT(&connections[connectionIndex], circuit, circuitContext->VolumeElements[index]);
-                        connections[connectionIndex].FromPin.Id = index * CodecCapturePinCount + CodecCaptureBridgePin;
-                        connectionIndex++;
-
-                        ACX_CONNECTION_INIT(&connections[connectionIndex], circuitContext->VolumeElements[index], circuit);
-                        connections[connectionIndex].ToPin.Id = index * CodecCapturePinCount + CodecCaptureHostPin;
-                        connectionIndex++;
-                    }
-                }
-                else
-                {
-                    if (circuitContext->MuteElements[index] != nullptr)
-                    {
-                        ACX_CONNECTION_INIT(&connections[connectionIndex], circuit, circuitContext->MuteElements[index]);
-                        connections[connectionIndex].FromPin.Id = index * CodecCapturePinCount + CodecCaptureBridgePin;
-                        connectionIndex++;
-
-                        ACX_CONNECTION_INIT(&connections[connectionIndex], circuitContext->MuteElements[index], circuit);
-                        connections[connectionIndex].ToPin.Id = (ULONG)(index * CodecCapturePinCount + CodecCaptureHostPin);
-                        connectionIndex++;
-                    }
-                    else
-                    {
-                        ACX_CONNECTION_INIT(&connections[connectionIndex], circuit, circuit);
-                        connections[connectionIndex].FromPin.Id = index * CodecCapturePinCount + CodecCaptureBridgePin;
-                        connections[connectionIndex].ToPin.Id = index * CodecCapturePinCount + CodecCaptureHostPin;
-                        connectionIndex++;
-                    }
-                }
-            }
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CIRCUIT, " - connection index = %u", connectionIndex);
-            //
-            // Add the connections linking circuit to elements.
-            //
-            RETURN_NTSTATUS_IF_FAILED(AcxCircuitAddConnections(circuit, connections, connectionIndex));
-        }
+        RETURN_NTSTATUS_IF_FAILED(Codec_AllocateSupportedFormats(AudioIsochronousEngine, true, Device, pins[index * CodecCapturePinCount + CodecCaptureHostPin], circuit, SupportedSampleRate, numOfChannelsPerDevice, usbAudioDataFormatManager));
     }
-    else
+
+    ///////////////////////////////////////////////////////////
+    //
+    // The driver uses this DDI post circuit creation to add ACXPINs.
+    //
+    RETURN_NTSTATUS_IF_FAILED(AcxCircuitAddPins(circuit, pins, CodecCapturePinCount * numOfDevices));
+
     {
-        RETURN_NTSTATUS_IF_FAILED(Codec_AllocateElements(Device, circuit, true, AudioIsochronousEngine, SupportedSampleRate));
+        ULONG connectionIndex = 0;
+        for (UCHAR index = 0; index < numOfDevices; index++)
+        {
+            ACX_CONNECTION_INIT(&connections[connectionIndex], circuit, circuit);
+            connections[connectionIndex].FromPin.Id = index * CodecCapturePinCount + CodecCaptureBridgePin;
+            connections[connectionIndex].ToPin.Id = index * CodecCapturePinCount + CodecCaptureHostPin;
+            connectionIndex++;
+        }
+        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CIRCUIT, " - connection index = %u", connectionIndex);
+        //
+        // Add the connections linking circuit to elements.
+        //
+        RETURN_NTSTATUS_IF_FAILED(AcxCircuitAddConnections(circuit, connections, connectionIndex));
     }
 
     //

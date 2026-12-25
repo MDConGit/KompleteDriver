@@ -511,20 +511,6 @@ USBAudioDataFormat::ConvertSampleTypeToBytesPerSample(
 
 PAGED_CODE_SEG
 _Use_decl_annotations_
-ULONG USBAudioDataFormat::GetSampleFormatsTypeIII()
-{
-    PAGED_CODE();
-
-    return (1UL << toULong(UACSampleFormat::UAC_SAMPLE_FORMAT_IEC61937_AC_3)) |
-           (1UL << toULong(UACSampleFormat::UAC_SAMPLE_FORMAT_IEC61937_MPEG_2_AAC_ADTS)) |
-           (1UL << toULong(UACSampleFormat::UAC_SAMPLE_FORMAT_IEC61937_DTS_I)) |
-           (1UL << toULong(UACSampleFormat::UAC_SAMPLE_FORMAT_IEC61937_DTS_II)) |
-           (1UL << toULong(UACSampleFormat::UAC_SAMPLE_FORMAT_IEC61937_DTS_III)) |
-           (1UL << toULong(UACSampleFormat::UAC_SAMPLE_FORMAT_TYPE_III_WMA));
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
 NTSTATUS USBAudioDataFormat::BuildWaveFormatExtensible(
     WDFOBJECT                            parentObject,
     ULONG                                sampleRate,

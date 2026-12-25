@@ -203,7 +203,6 @@ class AsioBufferObject
     ULONG                                 m_bufferLength{0};
     ULONG                                 m_bufferPeriod{0};
     ULONG                                 m_bytesPerSample{0};
-    LONGLONG                              m_position{0LL};
     LONGLONG                              m_notifyPosition{0LL};
     LONGLONG                              m_readPosition{0LL};
     LONGLONG                              m_writePosition{0LL};
