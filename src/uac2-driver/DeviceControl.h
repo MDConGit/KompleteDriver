@@ -59,16 +59,6 @@ NTSTATUS ControlRequestSetSampleFrequency(
 
 __drv_maxIRQL(PASSIVE_LEVEL)
 PAGED_CODE_SEG
-NTSTATUS ControlRequestGetSampleFrequencyRange(
-    _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ UCHAR           interfaceNumber,
-    _In_ UCHAR           entityID,
-    _Out_ WDFMEMORY &    memory,
-    _Out_ NS_USBAudio0200::PCONTROL_RANGE_PARAMETER_BLOCK_LAYOUT3 & parameterBlock
-);
-
-__drv_maxIRQL(PASSIVE_LEVEL)
-PAGED_CODE_SEG
 NTSTATUS ControlRequestGetClockSelector(
     _In_ PDEVICE_CONTEXT deviceContext,
     _In_ UCHAR           interfaceNumber,
@@ -96,33 +86,6 @@ NTSTATUS ControlRequestSetClockSelector(
 
 __drv_maxIRQL(PASSIVE_LEVEL)
 PAGED_CODE_SEG
-NTSTATUS
-ControlRequestGetACTValAltSettingsControl(
-    _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ UCHAR           interfaceNumber,
-    _Inout_ ULONG &      validAlternateSettingMap
-);
-
-__drv_maxIRQL(PASSIVE_LEVEL)
-PAGED_CODE_SEG
-NTSTATUS
-ControlRequestGetACTAltSettingsControl(
-    _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ UCHAR           interfaceNumber,
-    _Inout_ UCHAR &      activeAlternateSetting
-);
-
-__drv_maxIRQL(PASSIVE_LEVEL)
-PAGED_CODE_SEG
-NTSTATUS
-ControlRequestGetAudioDataFormat(
-    _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ UCHAR           interfaceNumber,
-    _Inout_ ULONG &      audioDataFormat
-);
-
-__drv_maxIRQL(PASSIVE_LEVEL)
-PAGED_CODE_SEG
 NTSTATUS ControlRequestGetMute(
     _In_ PDEVICE_CONTEXT deviceContext,
     _In_ UCHAR           interfaceNumber,
@@ -140,37 +103,5 @@ NTSTATUS ControlRequestSetMute(
     _In_ UCHAR           channel,
     _In_ bool            mute
 );
-
-__drv_maxIRQL(PASSIVE_LEVEL)
-PAGED_CODE_SEG
-NTSTATUS ControlRequestGetVolume(
-    _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ UCHAR           interfaceNumber,
-    _In_ UCHAR           entityID,
-    _In_ UCHAR           channel,
-    _In_ USHORT &        volume
-);
-
-__drv_maxIRQL(PASSIVE_LEVEL)
-PAGED_CODE_SEG
-NTSTATUS ControlRequestGetVolumeRange(
-    _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ UCHAR           interfaceNumber,
-    _In_ UCHAR           entityID,
-    _In_ UCHAR           channel,
-    _Out_ WDFMEMORY &    memory,
-    _Out_ NS_USBAudio0200::PCONTROL_RANGE_PARAMETER_BLOCK_LAYOUT2 & parameterBlock
-);
-
-__drv_maxIRQL(PASSIVE_LEVEL)
-PAGED_CODE_SEG
-NTSTATUS ControlRequestGetAudioDataFormat(
-    _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ UCHAR           interfaceNumber,
-    _In_ UCHAR           entityID,
-    _In_ UCHAR           channel,
-    _In_ ULONG &         format
-);
-
 
 #endif

@@ -561,7 +561,7 @@ Return Value:
         }
         RETURN_NTSTATUS_IF_FAILED(status);
 
-        deviceContext->NumberOfAudioIsochronousEngines = deviceContext->UsbAudioConfiguration->GetNumOfStreamInterfaceGroup();
+        deviceContext->NumberOfAudioIsochronousEngines = 1;
 
         WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
         attributes.ParentObject = device;
@@ -571,42 +571,38 @@ Return Value:
 
         RtlZeroMemory(deviceContext->AudioIsochronousEngines, sizeof(AudioIsochronousEngine *) * deviceContext->NumberOfAudioIsochronousEngines);
 
-        ULONG index = 0;
-        for (auto usbAudioStreamInterfaceGroup : *deviceContext->UsbAudioConfiguration)
+        auto usbAudioStreamInterfaceGroup = deviceContext->UsbAudioConfiguration->GetStreamInterfaceGroup();
+        for (ULONG index = 0; index < deviceContext->NumberOfAudioIsochronousEngines; index++)
         {
-            if (index < deviceContext->NumberOfAudioIsochronousEngines)
-            {
-                deviceContext->AudioIsochronousEngines[index] = AudioIsochronousEngine::Create(deviceContext, usbAudioStreamInterfaceGroup);
-                RETURN_NTSTATUS_IF_TRUE_ACTION(deviceContext->AudioIsochronousEngines[index] == nullptr, status = STATUS_INSUFFICIENT_RESOURCES, status);
-                RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioIsochronousEngines[index]->Initialize());
+            deviceContext->AudioIsochronousEngines[index] = AudioIsochronousEngine::Create(deviceContext, usbAudioStreamInterfaceGroup);
+            RETURN_NTSTATUS_IF_TRUE_ACTION(deviceContext->AudioIsochronousEngines[index] == nullptr, status = STATUS_INSUFFICIENT_RESOURCES, status);
+            RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioIsochronousEngines[index]->Initialize());
 
-                RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioIsochronousEngines[index]->AddStaticRender(device, &CODEC_RENDER_COMPONENT_GUID, index));
+            RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioIsochronousEngines[index]->AddStaticRender(device, &CODEC_RENDER_COMPONENT_GUID, index));
 
-                //
-                // The driver uses this DDI to associate a circuit to a device. After
-                // this call the circuit is not visible until the device goes in D0.
-                // For a real driver there should be a check here to make sure the
-                // circuit has not been added already (there could be a situation where
-                // prepareHardware is called multiple times and releaseHardware is only
-                // called once).
-                //
-                RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioIsochronousEngines[index]->AddRenderCircuit(device));
+            //
+            // The driver uses this DDI to associate a circuit to a device. After
+            // this call the circuit is not visible until the device goes in D0.
+            // For a real driver there should be a check here to make sure the
+            // circuit has not been added already (there could be a situation where
+            // prepareHardware is called multiple times and releaseHardware is only
+            // called once).
+            //
+            RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioIsochronousEngines[index]->AddRenderCircuit(device));
 
-                RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioIsochronousEngines[index]->AddStaticCapture(device, &CODEC_CAPTURE_COMPONENT_GUID, &MIC_CUSTOM_NAME, index));
+            RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioIsochronousEngines[index]->AddStaticCapture(device, &CODEC_CAPTURE_COMPONENT_GUID, &MIC_CUSTOM_NAME, index));
 
-                //
-                // The driver uses this DDI to associate a circuit to a device. After
-                // this call the circuit is not visible until the device goes in D0.
-                // For a real driver there should be a check here to make sure the
-                // circuit has not been added already (there could be a situation where
-                // prepareHardware is called multiple times and releaseHardware is only
-                // called once).
-                //
-                RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioIsochronousEngines[index]->AddCaptureCircuit(device));
+            //
+            // The driver uses this DDI to associate a circuit to a device. After
+            // this call the circuit is not visible until the device goes in D0.
+            // For a real driver there should be a check here to make sure the
+            // circuit has not been added already (there could be a situation where
+            // prepareHardware is called multiple times and releaseHardware is only
+            // called once).
+            //
+            RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioIsochronousEngines[index]->AddCaptureCircuit(device));
 
-                deviceContext->AudioIsochronousEngines[index]->ReportInternalParameters();
-            }
-            index++;
+            deviceContext->AudioIsochronousEngines[index]->ReportInternalParameters();
         }
     }
     ReportInternalParameters(deviceContext);

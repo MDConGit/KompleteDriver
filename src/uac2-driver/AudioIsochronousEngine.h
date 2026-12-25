@@ -35,8 +35,6 @@ Environment:
 
 class USBAudioDataFormatManager;
 class USBAudioStreamInterfaceGroup;
-enum class TraversalDirection;
-enum class AudioNodeKind;
 
 class AudioIsochronousEngine
 {

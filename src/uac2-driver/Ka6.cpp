@@ -20,17 +20,12 @@
 
 static constexpr USHORT Ka6VendorId = 0x17cc;
 static constexpr USHORT Ka6ProductId = 0x1001;
-static constexpr UCHAR  Ka6ControlInterface = 0;
 
 // The monitor path runs through feature unit 0x0C. Its mute controls switch the path on and off.
 static constexpr UCHAR Ka6MonitorFeatureUnit = 0x0c;
 static constexpr UCHAR Ka6MonitorChannelMaster = 0;
 static constexpr UCHAR Ka6MonitorChannelOutput12 = 1;
 static constexpr UCHAR Ka6MonitorChannelOutput34 = 3;
-
-static constexpr UCHAR Ka6ClockSourceInternal = 0x28;
-static constexpr UCHAR Ka6ClockSourceExternal = 0x29;
-static constexpr UCHAR Ka6ClockSelector = 0x2a;
 
 static constexpr ULONG KA6_FIFO_BYTES = 65536;
 static constexpr ULONG KA6_MIX_BYTES = 4096;
