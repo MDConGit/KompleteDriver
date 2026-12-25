@@ -885,49 +885,6 @@ NTSTATUS USBAudio2ControlInterface::SetMixerUnit(const NS_USBAudio::PCS_GENERIC_
             const UCHAR sourceID = sourceIDs[pin];
             TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - AC Mixer Unit : source ID [%u] 0x%02x", pin, sourceID);
         }
-
-        status = m_acMixerUnits.Append(m_parentObject, mixerUnitDescriptor);
-        if (NT_SUCCESS(status))
-        {
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - AC  Mixer :  ID 0x%02x", mixerUnitDescriptor->bUnitID);
-        }
-    }
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Exit %!STATUS!", status);
-
-    return status;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS USBAudio2ControlInterface::SetSelectorUnit(const NS_USBAudio::PCS_GENERIC_AUDIO_DESCRIPTOR descriptor)
-{
-    NTSTATUS                                         status = STATUS_SUCCESS;
-    NS_USBAudio0200::PCS_AC_SELECTOR_UNIT_DESCRIPTOR selectorUnitDescriptor = nullptr;
-
-    PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Entry");
-
-    RETURN_NTSTATUS_IF_TRUE(descriptor == nullptr, STATUS_INVALID_PARAMETER);
-    RETURN_NTSTATUS_IF_TRUE((descriptor->bDescriptorType != NS_USBAudio0200::CS_INTERFACE) || (descriptor->bDescriptorSubtype != NS_USBAudio0200::SELECTOR_UNIT), STATUS_INVALID_PARAMETER);
-
-    // USBAudioConfiguration::ParseDescriptors validates that the range specified by bLength is fully contained within the configuration descriptor's wTotalLength.
-    RETURN_NTSTATUS_IF_TRUE(descriptor->bLength < NS_USBAudio0200::SIZE_OF_MINIMUM_CS_AC_SELECTOR_UNIT_DESCRIPTOR, STATUS_DEVICE_DATA_ERROR);
-
-    selectorUnitDescriptor = (NS_USBAudio0200::PCS_AC_SELECTOR_UNIT_DESCRIPTOR)descriptor;
-
-    if ((descriptor->bLength >= sizeof(NS_USBAudio0200::CS_AC_SELECTOR_UNIT_DESCRIPTOR)) && (descriptor->bDescriptorSubtype == NS_USBAudio0200::SELECTOR_UNIT))
-    {
-        if (selectorUnitDescriptor->bLength >= (sizeof(NS_USBAudio0200::CS_AC_SELECTOR_UNIT_DESCRIPTOR) + sizeof(NS_USBAudio0200::CS_AC_SELECTOR_UNIT_DESCRIPTOR::baSourceID[0]) * (selectorUnitDescriptor->bNrInPins - 1)))
-        {
-            status = m_acSelectorUnits.Append(m_parentObject, selectorUnitDescriptor);
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - AC  Selector :  ID 0x%02x", selectorUnitDescriptor->bUnitID);
-        }
-        else
-        {
-            status = STATUS_DEVICE_DATA_ERROR;
-        }
     }
 
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Exit %!STATUS!", status);
@@ -957,46 +914,6 @@ NTSTATUS USBAudio2ControlInterface::SetFeatureUnit(const NS_USBAudio::PCS_GENERI
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - AC Feature Unit : unit ID 0x%02x, source ID 0x%02x", featureUnitDescriptor->bUnitID, featureUnitDescriptor->bSourceID);
 
     status = m_acFeatureUnits.Append(m_parentObject, featureUnitDescriptor);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Exit %!STATUS!", status);
-
-    return status;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS USBAudio2ControlInterface::SetExtensionUnit(const NS_USBAudio::PCS_GENERIC_AUDIO_DESCRIPTOR descriptor)
-{
-    NTSTATUS status = STATUS_SUCCESS;
-
-    PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Entry");
-
-    RETURN_NTSTATUS_IF_TRUE(descriptor == nullptr, STATUS_INVALID_PARAMETER);
-    RETURN_NTSTATUS_IF_TRUE((descriptor->bDescriptorType != NS_USBAudio0200::CS_INTERFACE) || (descriptor->bDescriptorSubtype != NS_USBAudio0200::EXTENSION_UNIT), STATUS_INVALID_PARAMETER);
-
-    //
-    // Validate the fixed portion of the descriptor before accessing bNrInPins.
-    // USBAudioConfiguration::ParseDescriptors validates that the range specified by bLength is fully contained within the configuration descriptor's wTotalLength.
-    //
-    RETURN_NTSTATUS_IF_TRUE(descriptor->bLength < sizeof(NS_USBAudio0200::CS_AC_EXTENSION_UNIT_DESCRIPTOR_COMMON), STATUS_DEVICE_DATA_ERROR);
-
-    NS_USBAudio0200::PCS_AC_EXTENSION_UNIT_DESCRIPTOR_COMMON extensionUnitDescriptor = (NS_USBAudio0200::PCS_AC_EXTENSION_UNIT_DESCRIPTOR_COMMON)descriptor;
-
-    const ULONG extensionUnitDescriptorSize = sizeof(NS_USBAudio0200::CS_AC_EXTENSION_UNIT_DESCRIPTOR_COMMON) +
-                                              sizeof(UCHAR) * extensionUnitDescriptor->bNrInPins + // baSourceID[p]
-                                              sizeof(UCHAR) +                                      // bNrChannels
-                                              sizeof(UCHAR) * 4 +                                  // bmChannelConfig[4]
-                                              sizeof(UCHAR) +                                      // iChannelNames
-                                              sizeof(UCHAR) +                                      // bmControls
-                                              sizeof(UCHAR);                                       // iExtension
-
-    if (descriptor->bLength < extensionUnitDescriptorSize)
-    {
-        TraceEvents(TRACE_LEVEL_ERROR, TRACE_DESCRIPTOR, " - bLength = %u, descriptor size = %lu", descriptor->bLength, extensionUnitDescriptorSize);
-        status = STATUS_DEVICE_DATA_ERROR;
-    }
 
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Exit %!STATUS!", status);
 
@@ -1425,44 +1342,6 @@ NTSTATUS USBAudio2ControlInterface::GetRangeFeatureUnit(
 
 _Use_decl_annotations_
 PAGED_CODE_SEG
-NTSTATUS USBAudio2ControlInterface::SetDefaultSelectorUnit(
-    PDEVICE_CONTEXT deviceContext
-)
-{
-    NTSTATUS status = STATUS_SUCCESS;
-    UCHAR    sourceID;
-    UCHAR    defaultIndex = 1;
-
-    PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Entry");
-
-    sourceID = USBAudioConfiguration::InvalidID;
-
-    for (auto & selectorUnitDescriptor : m_acSelectorUnits)
-    {
-        UCHAR selectorIndex = 0; // 1 origin
-        RETURN_NTSTATUS_IF_FAILED(ControlRequestGetSelector(deviceContext, GetInterfaceNumber(), selectorUnitDescriptor->bUnitID, selectorIndex));
-        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - bNrInPins %u, selectorIndex %u", selectorUnitDescriptor->bNrInPins, selectorIndex);
-        ASSERT(selectorIndex > 0);
-        if ((selectorIndex > 0) && (selectorIndex <= selectorUnitDescriptor->bNrInPins))
-        {
-            sourceID = selectorUnitDescriptor->baSourceID[selectorIndex - 1];
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - sourceID 0x%02x", sourceID);
-        }
-        if (selectorIndex != defaultIndex)
-        {
-            RETURN_NTSTATUS_IF_FAILED(ControlRequestSetSelector(deviceContext, GetInterfaceNumber(), selectorUnitDescriptor->bUnitID, defaultIndex));
-        }
-    }
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Exit %!STATUS!", status);
-
-    return status;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
 NTSTATUS USBAudio2ControlInterface::GetClockSourceIDFromTerminal(
     bool    isInput,
     UCHAR   terminalLink,
@@ -1757,32 +1636,6 @@ NTSTATUS USBAudio2ControlInterface::QueryRangeAttributeAll(
 
 _Use_decl_annotations_
 PAGED_CODE_SEG
-NTSTATUS USBAudio2ControlInterface::SetDefaultAttributeAll(
-    PDEVICE_CONTEXT deviceContext
-)
-{
-    NTSTATUS status = STATUS_SUCCESS;
-
-    PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Entry");
-
-    // RETURN_NTSTATUS_IF_FAILED(SetCurrentClockSourceInternal(deviceContext));
-
-    RETURN_NTSTATUS_IF_FAILED(SetDefaultSelectorUnit(deviceContext));
-
-    // Do not change Feature Unit settings (volume, mute, etc.) at driver load.
-    // Calling SetDefaultFeatureUnit here sets the volume to its maximum, which can
-    // unexpectedly override the volume the user has set on the device itself.
-    // RETURN_NTSTATUS_IF_FAILED(SetDefaultFeatureUnit(deviceContext));
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Exit %!STATUS!", status);
-
-    return status;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
 NTSTATUS USBAudio2ControlInterface::SearchOutputTerminal(
     UCHAR &  sourceID,
     USHORT & terminalType,
@@ -1855,34 +1708,6 @@ NTSTATUS USBAudio2ControlInterface::SearchOutputTerminal(
                             sourceID = mixerUnitDescriptor->bUnitID;
                             break;
                         }
-                    }
-                }
-            }
-            break;
-            case NS_USBAudio0200::SELECTOR_UNIT: {
-                NS_USBAudio0200::PCS_AC_SELECTOR_UNIT_DESCRIPTOR selectorUnitDescriptor = (NS_USBAudio0200::PCS_AC_SELECTOR_UNIT_DESCRIPTOR)genericAudioDescriptor.Descriptor;
-                TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - selector unit unit id %02x", selectorUnitDescriptor->bUnitID);
-                for (UCHAR index = 0; index < selectorUnitDescriptor->bNrInPins; index++)
-                {
-                    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_ENTITY, " - selector unit [%u] baSourceID 0x%02x", index, selectorUnitDescriptor->baSourceID[index]);
-                    if (selectorUnitDescriptor->baSourceID[index] == sourceID)
-                    {
-                        sourceID = selectorUnitDescriptor->bUnitID;
-                        break;
-                    }
-                }
-            }
-            break;
-            case NS_USBAudio0200::EXTENSION_UNIT: {
-                NS_USBAudio0200::PCS_AC_EXTENSION_UNIT_DESCRIPTOR extensionUnitDescriptor = (NS_USBAudio0200::PCS_AC_EXTENSION_UNIT_DESCRIPTOR)genericAudioDescriptor.Descriptor;
-                TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - extension unit unit id %02x", extensionUnitDescriptor->bUnitID);
-                for (UCHAR index = 0; index < extensionUnitDescriptor->bNrInPins; index++)
-                {
-                    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_ENTITY, " - extension unit [%u] baSourceID 0x%02x", index, extensionUnitDescriptor->baSourceID[index]);
-                    if (extensionUnitDescriptor->baSourceID[index] == sourceID)
-                    {
-                        sourceID = extensionUnitDescriptor->bUnitID;
-                        break;
                     }
                 }
             }
@@ -1978,7 +1803,6 @@ NTSTATUS USBAudio2ControlInterface::SearchOutputTerminalFromInputTerminal(
 _Use_decl_annotations_
 PAGED_CODE_SEG
 NTSTATUS USBAudio2ControlInterface::SearchInputTerminalFromOutputTerminal(
-    PDEVICE_CONTEXT deviceContext,
     UCHAR           terminalLink,
     UCHAR &         numOfChannels,
     USHORT &        terminalType,
@@ -2064,36 +1888,6 @@ NTSTATUS USBAudio2ControlInterface::SearchInputTerminalFromOutputTerminal(
                     {
                         sourceID = *(((UCHAR *)mixerUnitDescriptor) + sizeof(NS_USBAudio0200::CS_AC_MIXER_UNIT_DESCRIPTOR_COMMON));
                         TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - mixer unit pin[0] baSourceID 0x%02x", sourceID);
-                    }
-                }
-            }
-            break;
-            case NS_USBAudio0200::SELECTOR_UNIT: {
-                NS_USBAudio0200::PCS_AC_SELECTOR_UNIT_DESCRIPTOR selectorUnitDescriptor = (NS_USBAudio0200::PCS_AC_SELECTOR_UNIT_DESCRIPTOR)genericAudioDescriptor.Descriptor;
-                TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - selector unit unit id %02x", selectorUnitDescriptor->bUnitID);
-                if (selectorUnitDescriptor->bUnitID == sourceID)
-                {
-                    UCHAR selectorIndex = 0; // 1 origin
-                    RETURN_NTSTATUS_IF_FAILED(ControlRequestGetSelector(deviceContext, GetInterfaceNumber(), selectorUnitDescriptor->bUnitID, selectorIndex));
-                    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - bNrInPins %u, selectorIndex %u", selectorUnitDescriptor->bNrInPins, selectorIndex);
-                    ASSERT(selectorIndex > 0);
-                    if ((selectorIndex > 0) && (selectorIndex <= selectorUnitDescriptor->bNrInPins))
-                    {
-                        sourceID = selectorUnitDescriptor->baSourceID[selectorIndex - 1];
-                        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - selector unit sourceID 0x%02x", sourceID);
-                    }
-                }
-            }
-            break;
-            case NS_USBAudio0200::EXTENSION_UNIT: {
-                NS_USBAudio0200::PCS_AC_EXTENSION_UNIT_DESCRIPTOR extensionUnitDescriptor = (NS_USBAudio0200::PCS_AC_EXTENSION_UNIT_DESCRIPTOR)genericAudioDescriptor.Descriptor;
-                TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - extension unit unit id %02x", extensionUnitDescriptor->bUnitID);
-                if (extensionUnitDescriptor->bUnitID == sourceID)
-                {
-                    if (extensionUnitDescriptor->bNrInPins != 0)
-                    {
-                        sourceID = extensionUnitDescriptor->baSourceID[0];
-                        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - extension pin[0] unit sourceID 0x%02x", sourceID);
                     }
                 }
             }
@@ -2834,7 +2628,6 @@ NTSTATUS USBAudio2StreamInterface::UpdateCurrentAudioDataFormat(
         // If the device does not support NS_USBAudio0200::AS_AUDIO_DATA_FORMAT_CONTROL, the default value NS_USBAudio0200::PCM will be used.
         if (NT_SUCCESS(status))
         {
-            m_currentAudioDataFormat = audioDataFormat;
         }
     }
 
@@ -2849,7 +2642,6 @@ NTSTATUS USBAudio2StreamInterface::UpdateCurrentAudioDataFormat(
     }
     if (audioDataFormat == 0)
     {
-        m_currentAudioDataFormat = m_audioDataFormat;
     }
 
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Exit %!STATUS!", status);
@@ -3037,19 +2829,6 @@ NTSTATUS USBAudioInterfaceInfo::QueryCurrentAttributeAll(
             RETURN_NTSTATUS_IF_FAILED(usbAudioInterface->QueryCurrentAttributeAll(deviceContext));
         }
     }
-    return status;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS USBAudioInterfaceInfo::SetDefaultAttributeAll(
-    PDEVICE_CONTEXT /* deviceContext */
-)
-{
-    NTSTATUS status = STATUS_SUCCESS;
-
-    PAGED_CODE();
-
     return status;
 }
 
@@ -4113,7 +3892,7 @@ USBAudioStreamInterfaceGroup::GetStreamChannelInfo(
         if (isInput)
         {
             TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - terminal link 0x%02x", terminalLink);
-            status = m_usbAudioControlInterface->SearchInputTerminalFromOutputTerminal(m_deviceContext, terminalLink, numOfChannels, terminalType, terminalID, volumeUnitID, muteUnitID);
+            status = m_usbAudioControlInterface->SearchInputTerminalFromOutputTerminal(terminalLink, numOfChannels, terminalType, terminalID, volumeUnitID, muteUnitID);
         }
         else
         {
@@ -4525,28 +4304,6 @@ USBAudioStreamInterfaceGroup::GetGroupIndex()
     return m_groupIndex;
 }
 
-PAGED_CODE_SEG
-_Use_decl_annotations_
-void USBAudioStreamInterfaceGroup::SetInputGroupIndex(
-    ULONG inputGroupIndex
-)
-{
-    PAGED_CODE();
-
-    m_inputGroupIndex = inputGroupIndex;
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
-void USBAudioStreamInterfaceGroup::SetOutputGroupIndex(
-    ULONG outputGroupIndex
-)
-{
-    PAGED_CODE();
-
-    m_outputGroupIndex = outputGroupIndex;
-}
-
 _Use_decl_annotations_
 PAGED_CODE_SEG
 void USBAudioStreamInterfaceGroup::Dump()
@@ -4699,8 +4456,6 @@ USBAudioConfiguration::CreateInterface(const PUSB_INTERFACE_DESCRIPTOR descripto
 
     if (IsInterfaceProtocolUSBAudio2(descriptor->bInterfaceProtocol))
     {
-        m_isUSBAudio2 = true;
-
         switch (descriptor->bInterfaceSubClass)
         {
         case USB_AUDIO_CONTROL_SUB_CLASS:
@@ -4927,17 +4682,10 @@ USBAudioConfiguration::ParseCSInterface(const NS_USBAudio::PCS_GENERIC_AUDIO_DES
             case NS_USBAudio0200::MIXER_UNIT:
                 status = ((USBAudioControlInterface *)lastInterface)->SetMixerUnit(descriptor);
                 break;
-            case NS_USBAudio0200::SELECTOR_UNIT:
-                status = ((USBAudioControlInterface *)lastInterface)->SetSelectorUnit(descriptor);
-                break;
             case NS_USBAudio0200::FEATURE_UNIT:
                 status = ((USBAudioControlInterface *)lastInterface)->SetFeatureUnit(descriptor);
                 break;
             case NS_USBAudio0200::PROCESSING_UNIT:
-                break;
-            case NS_USBAudio0200::EXTENSION_UNIT:
-                // Extension Units are not supported, but some fields of the descriptor are referenced, so only the length is validated.
-                status = ((USBAudioControlInterface *)lastInterface)->SetExtensionUnit(descriptor);
                 break;
             case NS_USBAudio0200::CLOCK_SELECTOR:
                 status = ((USBAudioControlInterface *)lastInterface)->SetClockSelector(descriptor);
@@ -5246,14 +4994,6 @@ Return Value:
         }
     }
 
-    RETURN_NTSTATUS_IF_FAILED(m_usbAudioControlInterface->SetDefaultAttributeAll(m_deviceContext));
-    for (ULONG index = 0; index < m_numOfUsbAudioStreamInterfaceInfo; index++)
-    {
-        if (m_usbAudioStreamInterfaceInfo[index] != nullptr)
-        {
-            RETURN_NTSTATUS_IF_FAILED(m_usbAudioStreamInterfaceInfo[index]->SetDefaultAttributeAll(m_deviceContext));
-        }
-    }
 
     // for test.
     // CheckInterfaceConfiguration();
@@ -5444,15 +5184,6 @@ bool USBAudioConfiguration::IsInterfaceProtocolUSBAudio2(
         isUSBAudio2 = true;
     }
     return isUSBAudio2;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-bool USBAudioConfiguration::IsUSBAudio2() const
-{
-    PAGED_CODE();
-
-    return m_isUSBAudio2;
 }
 
 _Use_decl_annotations_
@@ -5845,7 +5576,7 @@ PAGED_CODE_SEG
 NTSTATUS USBAudioConfiguration::BuildUsbAudioStreamInterfaceGroups()
 {
     NTSTATUS status = STATUS_SUCCESS;
-    ULONG    groupIndex = 0, inputGroupIndex = 0, outputGroupIndex = 0;
+    ULONG    groupIndex = 0;
 
     PAGED_CODE();
 
@@ -5884,22 +5615,6 @@ NTSTATUS USBAudioConfiguration::BuildUsbAudioStreamInterfaceGroups()
         }
     }
 
-    for (auto usbAudioStreamInterfaceGroup : m_usbAudioStreamInterfaceGroups)
-    {
-        if (usbAudioStreamInterfaceGroup->HasInputIsochronousInterface() && !usbAudioStreamInterfaceGroup->HasOutputIsochronousInterface())
-        {
-            usbAudioStreamInterfaceGroup->SetInputGroupIndex(inputGroupIndex++);
-        }
-        else if (!usbAudioStreamInterfaceGroup->HasInputIsochronousInterface() && usbAudioStreamInterfaceGroup->HasOutputIsochronousInterface())
-        {
-            usbAudioStreamInterfaceGroup->SetOutputGroupIndex(outputGroupIndex++);
-        }
-        else
-        {
-            usbAudioStreamInterfaceGroup->SetInputGroupIndex(inputGroupIndex++);
-            usbAudioStreamInterfaceGroup->SetOutputGroupIndex(outputGroupIndex++);
-        }
-    }
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Exit %!STATUS!", status);
 
     return status;

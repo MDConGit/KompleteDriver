@@ -262,8 +262,6 @@ TransferObject::Reset()
 
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry, m_index = %u", m_index);
 
-    m_isCompleted = false;
-    m_feedbackRemainder = 0;
     m_feedbackSamples = 0;
     m_presendSamples = 0;
 
@@ -1030,8 +1028,6 @@ void TransferObject::CompleteRequest(
     WdfSpinLockAcquire(m_spinLock);
 
     InterlockedExchange(&m_requestState, toLONG(RequestState::Idle));
-    m_completedTimeUs = completedTimeUs;
-    m_periodUs = periodUs;
     m_qpcPosition = qpcPosition;
     m_periodQPCPosition = periodQPCPosition;
     WdfSpinLockRelease(m_spinLock);

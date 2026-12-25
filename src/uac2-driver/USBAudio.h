@@ -36,10 +36,8 @@ namespace NS_USBAudio
 
 enum
 {
-    SIZE_OF_USB_CONFIGURATION_DESC_HEADER = 4,       // sizeof(StandardUSB::ConfigurationDescriptor)
     SIZE_OF_USB_DESCRIPTOR_HEADER = 2,               // sizeof(StandardUSB::Descriptor)
     SIZE_OF_USB_ENDPOINT_DESCRIPTOR = 7,             // sizeof(StandardUSB::EndpointDescriptor)
-    SIZE_OF_USB_SSENDPOINT_COMPANION_DESCRIPTOR = 6, // sizeof(StandardUSB::SuperSpeedEndpointCompanionDescriptor)
     SIZE_OF_USB_INTERFACE_DESCRIPTOR = 9,            // sizeof(StandardUSB::InterfaceDescriptor)
 };
 
@@ -77,31 +75,12 @@ enum
 };
 
 #pragma pack(push, 1)
-typedef struct STANDARD_ENDPOINT_DESCRIPTOR
-{
-    UCHAR  bLength;
-    UCHAR  bDescriptorType;
-    UCHAR  bEndpointAddress;
-    UCHAR  bmAttributes;
-    USHORT wMaxPacketSize;
-    UCHAR  bInterval;
-    UCHAR  bRefresh;
-    UCHAR  bSynchAddress;
-} STANDARD_ENDPOINT_DESCRIPTOR, *PSTANDARD_ENDPOINT_DESCRIPTOR;
-
 typedef struct CS_GENERIC_AUDIO_DESCRIPTOR
 {
     UCHAR bLength;
     UCHAR bDescriptorType;
     UCHAR bDescriptorSubtype;
 } CS_GENERIC_AUDIO_DESCRIPTOR, *PCS_GENERIC_AUDIO_DESCRIPTOR;
-
-typedef struct AUDIO_CHANNEL_CLUSTER_DESCRIPTOR
-{
-    UCHAR bNrChannels;
-    ULONG bmChannelConfig;
-    UCHAR iChannelNames;
-} AUDIO_CHANNEL_CLUSTER_DESCRIPTOR, *PAUDIO_CHANNEL_CLUSTER_DESCRIPTOR;
 
 #pragma pack(pop)
 
@@ -665,25 +644,6 @@ enum
 
 C_ASSERT(sizeof(CS_AC_CLOCK_SELECTOR_DESCRIPTOR) == (SIZE_OF_MINIMUM_CS_AC_CLOCK_SELECTOR_DESCRIPTOR + 1));
 
-// Table 4-8: Clock Multiplier Descriptor
-typedef struct CS_AC_CLOCK_MULTIPLIER_DESCRIPTOR
-{
-    UCHAR bLength;            // Size of this descriptor, in bytes: 7
-    UCHAR bDescriptorType;    // CS_INTERFACE descriptor type.
-    UCHAR bDescriptorSubtype; // CLOCK_MULTIPLIER descriptor subtype.
-    UCHAR bClockID;
-    UCHAR bCSourceID;
-    UCHAR bmControls;
-    UCHAR iClockMultiplier;
-} CS_AC_CLOCK_MULTIPLIER_DESCRIPTOR, *PCS_AC_CLOCK_MULTIPLIER_DESCRIPTOR;
-
-enum
-{
-    SIZE_OF_CS_AC_CLOCK_MULTIPLIER_DESCRIPTOR = 7
-};
-
-C_ASSERT(sizeof(CS_AC_CLOCK_MULTIPLIER_DESCRIPTOR) == (SIZE_OF_CS_AC_CLOCK_MULTIPLIER_DESCRIPTOR));
-
 // Table 4-9: Input Terminal Descriptor
 typedef struct CS_AC_INPUT_TERMINAL_DESCRIPTOR
 {
@@ -740,48 +700,6 @@ typedef struct CS_AC_MIXER_UNIT_DESCRIPTOR_COMMON
     UCHAR bNrInPins;
 } CS_AC_MIXER_UNIT_DESCRIPTOR_COMMON, *PCS_AC_MIXER_UNIT_DESCRIPTOR_COMMON;
 
-/* Commented out because it cannot be expressed in a struct definition.
-typedef struct CS_AC_MIXER_UNIT_DESCRIPTOR {
-    UCHAR		bLength;						// Size of this descriptor, in bytes: 13+p+N
-    UCHAR		bDescriptorType;				// CS_INTERFACE descriptor type.
-    UCHAR		bDescriptorSubtype;				// MIXER_UNIT descriptor subtype.
-    UCHAR		bUnitID;
-    UCHAR		bNrInPins;
-    UCHAR	    baSourceID[p];
-    UCHAR	    bNrChannels;
-    UCHAR	    bmChannelConfig[4];
-    UCHAR	    iChannelNames[1];
-    UCHAR	    bmMixerControls[N];				// caution! Size = N. Bit map indicating which Mixer Controls are programmable.
-    UCHAR	    bmControls;
-    UCHAR	    iMixer;
-} CS_AC_MIXER_UNIT_DESCRIPTOR, *PCS_AC_MIXER_UNIT_DESCRIPTOR;
-*/
-
-enum
-{
-    SIZE_OF_MINIMUM_CS_AC_MIXER_UNIT_DESCRIPTOR = sizeof(CS_AC_MIXER_UNIT_DESCRIPTOR_COMMON) + 1 + 1 + 4 + 1 + 1 + 1
-};
-
-// Table 4-12: Selector Unit Descriptor
-typedef struct CS_AC_SELECTOR_UNIT_DESCRIPTOR
-{
-    UCHAR bLength;            // Size of this descriptor, in bytes: 7+p
-    UCHAR bDescriptorType;    // CS_INTERFACE descriptor type.
-    UCHAR bDescriptorSubtype; // SELECTOR_UNIT descriptor subtype.
-    UCHAR bUnitID;
-    UCHAR bNrInPins;
-    UCHAR baSourceID[1];
-    UCHAR bmControls;
-    UCHAR iSelector;
-} CS_AC_SELECTOR_UNIT_DESCRIPTOR, *PCS_AC_SELECTOR_UNIT_DESCRIPTOR;
-
-enum
-{
-    SIZE_OF_MINIMUM_CS_AC_SELECTOR_UNIT_DESCRIPTOR = 7 + 0
-};
-
-C_ASSERT(sizeof(CS_AC_SELECTOR_UNIT_DESCRIPTOR) == (SIZE_OF_MINIMUM_CS_AC_SELECTOR_UNIT_DESCRIPTOR + 1));
-
 // Table 4-13: Feature Unit Descriptor
 enum
 {
@@ -827,108 +745,6 @@ C_ASSERT(offsetof(CS_AC_FEATURE_UNIT_DESCRIPTOR, ch) == 5);
 C_ASSERT(SIZE_OF_MINIMUM_CS_AC_FEATURE_UNIT_DESCRIPTOR == 10);
 C_ASSERT(sizeof(CS_AC_FEATURE_UNIT_DESCRIPTOR) == SIZE_OF_MINIMUM_CS_AC_FEATURE_UNIT_DESCRIPTOR);
 
-// Table 4-14: Sampling Rate Converter Unit Descriptor
-typedef struct CS_AC_SAMPLING_RATE_CONVERTER_UNIT_DESCRIPTOR
-{
-    UCHAR bLength;            // Size of this descriptor, in bytes: 8
-    UCHAR bDescriptorType;    // CS_INTERFACE descriptor type.
-    UCHAR bDescriptorSubtype; // SAMPLE_RATE_CONVERTER descriptor
-    UCHAR bUnitID;
-    UCHAR bSourceID;
-    UCHAR bCSourceInID;
-    UCHAR bCSourceOutID;
-    UCHAR iSRC;
-} CS_AC_SAMPLING_RATE_CONVERTER_UNIT_DESCRIPTOR, *PCS_AC_SAMPLING_RATE_CONVERTER_UNIT_DESCRIPTOR;
-
-enum
-{
-    SIZE_OF_CS_AC_SAMPLING_RATE_CONVERTER_UNIT_DESCRIPTOR = 8
-};
-
-C_ASSERT(sizeof(CS_AC_SAMPLING_RATE_CONVERTER_UNIT_DESCRIPTOR) == (SIZE_OF_CS_AC_SAMPLING_RATE_CONVERTER_UNIT_DESCRIPTOR));
-
-// Table 4-15: Common Part of the Effect Unit Descriptor
-/* Commented out because it cannot be expressed in a struct definition.
-typedef struct CS_AC_COMMON_PART_OF_EFFECT_UNIT_DESCRIPTOR {
-    UCHAR		bLength;						// Size of this descriptor, in bytes: 16+(ch*4)
-    UCHAR		bDescriptorType;				// CS_INTERFACE descriptor type.
-    UCHAR		bDescriptorSubtype;				// EFFECT_UNIT descriptor subtype.
-    UCHAR		bUnitID;
-    USHORT		wEffectType;
-    UCHAR		bSourceID;
-    typedef struct {
-        UCHAR	bmaControls[4];
-    } ch[1];
-    UCHAR		iEffects;						// caution!
-} CS_AC_COMMON_PART_OF_EFFECT_UNIT_DESCRIPTOR, *PCS_AC_COMMON_PART_OF_EFFECT_UNIT_DESCRIPTOR;
-*/
-
-// Table 4-16: Parametric Equalizer Section Effect Unit Descriptor
-// Table 4-17: Reverberation Effect Unit Descriptor
-// Table 4-18: Modulation Delay Effect Unit Descriptor
-// Table 4-19: Dynamic Range Compressor Effect Unit Descriptor
-
-// Table 4-20: Common Part of the Processing Unit Descriptor
-/* Commented out because it cannot be expressed in a struct definition.
-typedef struct CS_AC_COMMON_PART_OF_PROCESSING_UNIT_DESCRIPTOR
-{
-    UCHAR		bLength;						// Size of this descriptor, in bytes: 17+p+x
-    UCHAR		bDescriptorType;				// CS_INTERFACE descriptor type.
-    UCHAR		bDescriptorSubtype;				// PROCESSING_UNIT descriptor subtype.
-    UCHAR		bUnitID;
-    USHORT		wProcessType;
-    UCHAR		bNrInPins;
-    struct {
-        UCHAR	baSourceID;
-        UCHAR	bNrChannels;
-        UCHAR	bmChannelConfig[4];
-        UCHAR	iChannelNames;
-        UCHAR	bmControls[2];
-        UCHAR	iProcessing;
-        UCHAR	Process-specific[x];
-    } pin[1];
-} CS_AC_COMMON_PART_OF_PROCESSING_UNIT_DESCRIPTOR, *PCS_AC_COMMON_PART_OF_PROCESSING_UNIT_DESCRIPTOR;
-*/
-
-// Table 4-21: Up/Down-mix Processing Unit Descriptor
-// Table 4-22: Dolby Prologic Processing Unit Descriptor
-// Table 4-23: Stereo Extender Processing Unit Descriptor
-
-// Table 4-24: Extension Unit Descriptor
-typedef struct CS_AC_EXTENSION_UNIT_DESCRIPTOR_COMMON
-{
-    UCHAR  bLength;            // Size of this descriptor, in bytes: 16+p
-    UCHAR  bDescriptorType;    // CS_INTERFACE descriptor type.
-    UCHAR  bDescriptorSubtype; // EXTENSION_UNIT descriptor subtype.
-    UCHAR  bUnitID;
-    USHORT wExtensionCode;
-    UCHAR  bNrInPins;
-} CS_AC_EXTENSION_UNIT_DESCRIPTOR_COMMON, *PCS_AC_EXTENSION_UNIT_DESCRIPTOR_COMMON;
-
-typedef struct CS_AC_EXTENSION_UNIT_DESCRIPTOR
-{
-    UCHAR  bLength;            // Size of this descriptor, in bytes: 16+p
-    UCHAR  bDescriptorType;    // CS_INTERFACE descriptor type.
-    UCHAR  bDescriptorSubtype; // EXTENSION_UNIT descriptor subtype.
-    UCHAR  bUnitID;
-    USHORT wExtensionCode;
-    UCHAR  bNrInPins;
-    UCHAR  baSourceID[1];
-    UCHAR  bNrChannels;
-    UCHAR  bmChannelConfig[4];
-    UCHAR  iChannelNames;
-    UCHAR  bmControls;
-    UCHAR  iExtension;
-} CS_AC_EXTENSION_UNIT_DESCRIPTOR, *PCS_AC_EXTENSION_UNIT_DESCRIPTOR;
-
-enum
-{
-    SIZE_OF_MINIMUM_CS_AC_EXTENSION_UNIT_DESCRIPTOR = 7 + 0 + 8
-};
-
-C_ASSERT(sizeof(CS_AC_EXTENSION_UNIT_DESCRIPTOR_COMMON) == 7);
-C_ASSERT(sizeof(CS_AC_EXTENSION_UNIT_DESCRIPTOR) == (SIZE_OF_MINIMUM_CS_AC_EXTENSION_UNIT_DESCRIPTOR + 1));
-
 // Table 4-27: Class-Specific AS Interface Descriptor
 typedef struct CS_AS_INTERFACE_DESCRIPTOR
 {
@@ -950,39 +766,6 @@ enum
 };
 
 C_ASSERT(sizeof(CS_AS_INTERFACE_DESCRIPTOR) == (SIZE_OF_CS_AS_INTERFACE_DESCRIPTOR));
-
-// Table 4-28: Encoder Descriptor
-typedef struct CS_AS_ENCODER_DESCRIPTOR
-{
-    UCHAR bLength;            // Size of this descriptor, in bytes: 21
-    UCHAR bDescriptorType;    // CS_INTERFACE descriptor type.
-    UCHAR bDescriptorSubtype; // ENCODER descriptor subtype.
-    UCHAR bEncoderID;
-    UCHAR bEncoder;
-    UCHAR bReserved[3];
-    UCHAR bmControls[4];
-    UCHAR iParam1;
-    UCHAR iParam2;
-    UCHAR iParam3;
-    UCHAR iParam4;
-    UCHAR iParam5;
-    UCHAR iParam6;
-    UCHAR iParam7;
-    UCHAR iParam8;
-    UCHAR iEncoder;
-} CS_AS_ENCODER_DESCRIPTOR, *PCS_AS_ENCODER_DESCRIPTOR;
-
-enum
-{
-    SIZE_OF_CS_AS_ENCODER_DESCRIPTOR = 21
-};
-
-C_ASSERT(sizeof(CS_AS_ENCODER_DESCRIPTOR) == (SIZE_OF_CS_AS_ENCODER_DESCRIPTOR));
-
-// Table 4-29: MPEG Decoder Descriptor
-// Table 4-30: AC-3 Decoder Descriptor
-// Table 4-31: WMA Decoder Descriptor
-// Table 4-32: DTS Decoder Descriptor
 
 // Table 4-34: Class-Specific AS Isochronous Audio Data Endpoint Descriptor
 enum
@@ -1141,42 +924,7 @@ enum
 
 C_ASSERT(sizeof(CS_AS_TYPE_I_FORMAT_TYPE_DESCRIPTOR) == (SIZE_OF_CS_AS_TYPE_I_FORMAT_TYPE_DESCRIPTOR));
 
-// Table 2-3: Type II Format Type Descriptor
-typedef struct CS_AS_TYPE_II_FORMAT_TYPE_DESCRIPTOR
-{
-    UCHAR  bLength;            // Number Size of this descriptor, in bytes: 8
-    UCHAR  bDescriptorType;    // Constant CS_INTERFACE descriptor type.
-    UCHAR  bDescriptorSubtype; // Constant FORMAT_TYPE descriptor subtype.
-    UCHAR  bFormatType;        // Constant FORMAT_TYPE_II. Constant identifying the Format Type the AudioStreaming interface is using.
-    USHORT wMaxBitRate;        // Number Indicates the maximum number of bits per second this interface can handle. Expressed in kbits/s.
-    USHORT wSlotsPerFrame;     // Number Indicates the number of PCM audio slots
-} CS_AS_TYPE_II_FORMAT_TYPE_DESCRIPTOR, *PCS_AS_TYPE_II_FORMAT_TYPE_DESCRIPTOR;
-
-enum
-{
-    SIZE_OF_CS_AS_TYPE_II_FORMAT_TYPE_DESCRIPTOR = 8
-};
-
-C_ASSERT(sizeof(CS_AS_TYPE_II_FORMAT_TYPE_DESCRIPTOR) == (SIZE_OF_CS_AS_TYPE_II_FORMAT_TYPE_DESCRIPTOR));
-
 // Table 2-4: Type III Format Type Descriptor
-typedef struct CS_AS_TYPE_III_FORMAT_TYPE_DESCRIPTOR
-{
-    UCHAR bLength;            // Number Size of this descriptor, in bytes: 6
-    UCHAR bDescriptorType;    // Constant CS_INTERFACE descriptor type.
-    UCHAR bDescriptorSubtype; // Constant FORMAT_TYPE descriptor subtype.
-    UCHAR bFormatType;        // Constant FORMAT_TYPE_III. Constant identifying the Format Type the AudioStreaming interface is using.
-    UCHAR bSubslotSize;       // Number The number of bytes occupied by one audio subslot. Must be set to two.
-    UCHAR bBitResolution;     // Number The number of effectively used bits from the available bits in an audio subframe.
-} CS_AS_TYPE_III_FORMAT_TYPE_DESCRIPTOR, *PCS_AS_TYPE_III_FORMAT_TYPE_DESCRIPTOR;
-
-enum
-{
-    SIZE_OF_CS_AS_TYPE_III_FORMAT_TYPE_DESCRIPTOR = 6
-};
-
-C_ASSERT(sizeof(CS_AS_TYPE_III_FORMAT_TYPE_DESCRIPTOR) == (SIZE_OF_CS_AS_TYPE_III_FORMAT_TYPE_DESCRIPTOR));
-
 // Universal Serial Bus Device Class Definition for Terminal Types     Release 2.0
 // Table 2-1: USB Terminal Types
 enum

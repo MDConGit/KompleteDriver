@@ -579,7 +579,6 @@ class StreamObject
 
     LONGLONG m_inputWritePosition{0LL};
     LONGLONG m_inputSyncPosition{0LL};
-    LONGLONG m_inputPrevWritePosition{0LL};
     LONGLONG m_inputCompletedPosition{0LL};
     ULONG    m_inputNextIsoFrame{0};
     LONG     m_inputIsoFrameDelay{0};
@@ -596,7 +595,6 @@ class StreamObject
     ULONG    m_feedbackNextIsoFrame{0};
     ULONG    m_feedbackIsoFrameDelay{0};
 
-    ULONG m_startIsoFrame{0};
 
     WDFSPINLOCK m_positionSpinLock{nullptr};
 
@@ -610,7 +608,6 @@ class StreamObject
 
     LONG m_outputRequireZeroFill{0};
 
-    LONG m_inputValidPackets{0};
 
     // m_xxCompletedPacket is protected by SpinLock because it is operated within the DPC.
 

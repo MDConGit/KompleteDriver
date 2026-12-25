@@ -792,7 +792,6 @@ NTSTATUS ControlRequestGetSampleFrequency(
     PAGED_CODE();
 
     RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-    RETURN_NTSTATUS_IF_TRUE(!deviceContext->UsbAudioConfiguration->IsUSBAudio2(), STATUS_NOT_SUPPORTED);
 
     NTSTATUS status = GetCurrentSetting(
         deviceContext,
@@ -819,7 +818,6 @@ NTSTATUS ControlRequestSetSampleFrequency(
     PAGED_CODE();
 
     RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-    RETURN_NTSTATUS_IF_TRUE(!deviceContext->UsbAudioConfiguration->IsUSBAudio2(), STATUS_NOT_SUPPORTED);
 
     NTSTATUS status = SetCurrentSetting(
         deviceContext,
@@ -847,7 +845,6 @@ NTSTATUS ControlRequestGetSampleFrequencyRange(
     PAGED_CODE();
 
     RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-    RETURN_NTSTATUS_IF_TRUE(!deviceContext->UsbAudioConfiguration->IsUSBAudio2(), STATUS_NOT_SUPPORTED);
 
     NTSTATUS status = GetRangeWithAllocate(
         deviceContext->UsbDevice,
@@ -876,7 +873,6 @@ NTSTATUS ControlRequestGetClockSelector(
     PAGED_CODE();
 
     RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-    RETURN_NTSTATUS_IF_TRUE(!deviceContext->UsbAudioConfiguration->IsUSBAudio2(), STATUS_NOT_SUPPORTED);
 
     NTSTATUS status = GetCurrentSetting(
         deviceContext,
@@ -906,7 +902,6 @@ NTSTATUS ControlRequestGetClockValid(
 
     isValid = false;
     RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-    RETURN_NTSTATUS_IF_TRUE(!deviceContext->UsbAudioConfiguration->IsUSBAudio2(), STATUS_NOT_SUPPORTED);
 
     NTSTATUS status = GetCurrentSetting(
         deviceContext,
@@ -937,7 +932,6 @@ NTSTATUS ControlRequestSetClockSelector(
     PAGED_CODE();
 
     RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-    RETURN_NTSTATUS_IF_TRUE(!deviceContext->UsbAudioConfiguration->IsUSBAudio2(), STATUS_NOT_SUPPORTED);
 
     NTSTATUS status = SetCurrentSetting(
         deviceContext,
@@ -946,60 +940,6 @@ NTSTATUS ControlRequestSetClockSelector(
         NS_USBAudio0200::CX_CLOCK_SELECTOR_CONTROL,
         0,
         clockSelectorIndex
-    );
-
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, "%!FUNC! %!STATUS!", status);
-    return status;
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
-NTSTATUS ControlRequestGetSelector(
-    PDEVICE_CONTEXT deviceContext,
-    UCHAR           interfaceNumber,
-    UCHAR           entityID,
-    UCHAR &         selectorIndex
-)
-{
-    PAGED_CODE();
-
-    RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-    RETURN_NTSTATUS_IF_TRUE(!deviceContext->UsbAudioConfiguration->IsUSBAudio2(), STATUS_NOT_SUPPORTED);
-
-    NTSTATUS status = GetCurrentSetting(
-        deviceContext,
-        interfaceNumber,
-        entityID,
-        NS_USBAudio0200::SU_SELECTOR_CONTROL,
-        0,
-        selectorIndex
-    );
-
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, "%!FUNC! %!STATUS!", status);
-    return status;
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
-NTSTATUS ControlRequestSetSelector(
-    PDEVICE_CONTEXT deviceContext,
-    UCHAR           interfaceNumber,
-    UCHAR           entityID,
-    UCHAR           selectorIndex
-)
-{
-    PAGED_CODE();
-
-    RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-    RETURN_NTSTATUS_IF_TRUE(!deviceContext->UsbAudioConfiguration->IsUSBAudio2(), STATUS_NOT_SUPPORTED);
-
-    NTSTATUS status = SetCurrentSetting(
-        deviceContext,
-        interfaceNumber,
-        entityID,
-        NS_USBAudio0200::SU_SELECTOR_CONTROL,
-        0,
-        selectorIndex
     );
 
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, "%!FUNC! %!STATUS!", status);
@@ -1018,7 +958,6 @@ ControlRequestGetACTValAltSettingsControl(
     PAGED_CODE();
 
     RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-    RETURN_NTSTATUS_IF_TRUE(!deviceContext->UsbAudioConfiguration->IsUSBAudio2(), STATUS_NOT_SUPPORTED);
 
     NTSTATUS status = GetCurrentSetting(
         deviceContext,
@@ -1050,7 +989,6 @@ ControlRequestGetACTAltSettingsControl(
     PAGED_CODE();
 
     RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-    RETURN_NTSTATUS_IF_TRUE(!deviceContext->UsbAudioConfiguration->IsUSBAudio2(), STATUS_NOT_SUPPORTED);
 
     activeAlternateSetting = 0;
 
@@ -1081,7 +1019,6 @@ NTSTATUS ControlRequestGetAudioDataFormat(
 {
     PAGED_CODE();
 
-    RETURN_NTSTATUS_IF_TRUE(!deviceContext->UsbAudioConfiguration->IsUSBAudio2(), STATUS_NOT_SUPPORTED);
 
     NTSTATUS status = GetCurrentSetting(
         deviceContext,
@@ -1110,7 +1047,6 @@ NTSTATUS ControlRequestGetMute(
     PAGED_CODE();
 
     RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-    RETURN_NTSTATUS_IF_TRUE(!deviceContext->UsbAudioConfiguration->IsUSBAudio2(), STATUS_NOT_SUPPORTED);
 
     NTSTATUS status = GetCurrentSetting(
         deviceContext,
@@ -1149,7 +1085,6 @@ NTSTATUS ControlRequestSetMute(
     PAGED_CODE();
 
     RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-    RETURN_NTSTATUS_IF_TRUE(!deviceContext->UsbAudioConfiguration->IsUSBAudio2(), STATUS_NOT_SUPPORTED);
 
     NTSTATUS status = SetCurrentSetting(
         deviceContext,
@@ -1177,7 +1112,6 @@ NTSTATUS ControlRequestGetVolume(
     PAGED_CODE();
 
     RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-    RETURN_NTSTATUS_IF_TRUE(!deviceContext->UsbAudioConfiguration->IsUSBAudio2(), STATUS_NOT_SUPPORTED);
 
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, " - interface %u, entity id 0x%02x, channel 0x%02x", interfaceNumber, entityID, channel);
 
@@ -1208,7 +1142,6 @@ NTSTATUS ControlRequestGetVolumeRange(
     PAGED_CODE();
 
     RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-    RETURN_NTSTATUS_IF_TRUE(!deviceContext->UsbAudioConfiguration->IsUSBAudio2(), STATUS_NOT_SUPPORTED);
 
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, " - interface %u, entity id 0x%02x, channel 0x%02x", interfaceNumber, entityID, channel);
 

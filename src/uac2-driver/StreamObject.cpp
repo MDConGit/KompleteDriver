@@ -266,7 +266,7 @@ void StreamObject::SetStartIsoFrame(
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
     WdfSpinLockAcquire(m_positionSpinLock);
-    m_inputNextIsoFrame = m_outputNextIsoFrame = m_feedbackNextIsoFrame = m_startIsoFrame = currentFrame;
+    m_inputNextIsoFrame = m_outputNextIsoFrame = m_feedbackNextIsoFrame = currentFrame;
 
     if (outputFrameDelay >= 0)
     {
@@ -667,7 +667,6 @@ StreamObject::CalculateTransferSizeAndSetURB(
             m_inputTransferObject[irpIndex]->SetFeedbackSamples(0);
         }
     }
-    m_inputPrevWritePosition = inPosition;
 
     if ((m_audioIsochronousEngine->GetAudioStreamPropertySet().IsDeviceSynchronous) || ((m_streamStatus & toInt(c_ioStable)) != (ULONG)toInt(c_ioStable) && !m_feedbackStable) || (lockDelayCount != 0) || (requiredSamples < numPackets))
     {
@@ -1455,7 +1454,6 @@ void StreamObject::UpdatePositionsIn(ULONG length)
     WdfSpinLockAcquire(m_positionSpinLock);
     m_inputWritePosition += length;
     m_inputSyncPosition += length;
-    ++m_inputValidPackets;
     WdfSpinLockRelease(m_positionSpinLock);
 }
 

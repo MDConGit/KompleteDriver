@@ -115,17 +115,6 @@ typedef struct UAC_USB_LATENCY_
     ULONG OutputMinOffsetFrame;
 } UAC_USB_LATENCY, *PUAC_USB_LATENCY;
 
-typedef struct AC_CLOCK_SOURCE_INFO_
-{
-    UCHAR ClockId;
-    UCHAR ClockSelectorId;
-    UCHAR ClockSelectorIndex;
-    UCHAR Attributes;
-    UCHAR Controls;
-    UCHAR AssociatedTerminal;
-    UCHAR iClockSource;
-} AC_CLOCK_SOURCE_INFO, *PAC_CLOCK_SOURCE_INFO;
-
 typedef struct _UAC_DRIVER_PARAMETER
 {
     ULONG ClassicFramesPerIrp;

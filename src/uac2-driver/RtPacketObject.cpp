@@ -160,12 +160,10 @@ RtPacketObject::SetDataFormat(
     if (isInput)
     {
         m_inputBytesPerSample = bytesPerSample;
-        m_inputAvgBytesPerSec = avgBytesPerSec;
     }
     else
     {
         m_outputBytesPerSample = bytesPerSample;
-        m_outputAvgBytesPerSec = avgBytesPerSec;
     }
 
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - waveFormatEx = %p, waveFormatExtensible = %p", waveFormatEx, waveFormatExtensible);

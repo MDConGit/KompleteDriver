@@ -318,15 +318,7 @@ class USBAudioControlInterface : public USBAudioInterface
         _In_ const NS_USBAudio::PCS_GENERIC_AUDIO_DESCRIPTOR descriptor
     ) = 0;
 
-    virtual NTSTATUS SetSelectorUnit(
-        _In_ const NS_USBAudio::PCS_GENERIC_AUDIO_DESCRIPTOR descriptor
-    ) = 0;
-
     virtual NTSTATUS SetFeatureUnit(
-        _In_ const NS_USBAudio::PCS_GENERIC_AUDIO_DESCRIPTOR descriptor
-    ) = 0;
-
-    virtual NTSTATUS SetExtensionUnit(
         _In_ const NS_USBAudio::PCS_GENERIC_AUDIO_DESCRIPTOR descriptor
     ) = 0;
 
@@ -339,10 +331,6 @@ class USBAudioControlInterface : public USBAudioInterface
     ) = 0;
 
     virtual NTSTATUS QueryRangeAttributeAll(
-        _In_ PDEVICE_CONTEXT deviceContext
-    ) = 0;
-
-    virtual NTSTATUS SetDefaultAttributeAll(
         _In_ PDEVICE_CONTEXT deviceContext
     ) = 0;
 
@@ -375,7 +363,6 @@ class USBAudioControlInterface : public USBAudioInterface
 
     _Success_(NT_SUCCESS(return))
     virtual NTSTATUS SearchInputTerminalFromOutputTerminal(
-        _In_ PDEVICE_CONTEXT deviceContext,
         _In_ UCHAR           terminalLink,
         _Out_ UCHAR &        numOfChannels,
         _Out_ USHORT &       terminalType,
@@ -580,19 +567,7 @@ class USBAudio2ControlInterface : public USBAudioControlInterface
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    virtual NTSTATUS SetSelectorUnit(
-        _In_ const NS_USBAudio::PCS_GENERIC_AUDIO_DESCRIPTOR descriptor
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
     virtual NTSTATUS SetFeatureUnit(
-        _In_ const NS_USBAudio::PCS_GENERIC_AUDIO_DESCRIPTOR descriptor
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    virtual NTSTATUS SetExtensionUnit(
         _In_ const NS_USBAudio::PCS_GENERIC_AUDIO_DESCRIPTOR descriptor
     );
 
@@ -621,12 +596,6 @@ class USBAudio2ControlInterface : public USBAudioControlInterface
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     virtual NTSTATUS QueryRangeAttributeAll(
-        _In_ PDEVICE_CONTEXT deviceContext
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    virtual NTSTATUS SetDefaultAttributeAll(
         _In_ PDEVICE_CONTEXT deviceContext
     );
 
@@ -669,7 +638,6 @@ class USBAudio2ControlInterface : public USBAudioControlInterface
     PAGED_CODE_SEG
     _Success_(NT_SUCCESS(return))
     virtual NTSTATUS SearchInputTerminalFromOutputTerminal(
-        _In_ PDEVICE_CONTEXT deviceContext,
         _In_ UCHAR           terminalLink,
         _Out_ UCHAR &        numOfChannels,
         _Out_ USHORT &       terminalType,
@@ -764,12 +732,6 @@ class USBAudio2ControlInterface : public USBAudioControlInterface
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    NTSTATUS SetDefaultSelectorUnit(
-        _In_ PDEVICE_CONTEXT deviceContext
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
     _Success_(NT_SUCCESS(return))
     NTSTATUS GetClockSourceIDFromTerminal(
         _In_ bool     isInput,
@@ -813,9 +775,7 @@ class USBAudio2ControlInterface : public USBAudioControlInterface
     {
         MAX_CLOCK_SELECTOR = 10,
         MAX_TERMINAL = 10,
-        MAX_FEATURE_UNIT = 10,
-        MAX_SELECTOR_UNIT = 10,
-        MAX_MIXER_UNIT = 10
+        MAX_FEATURE_UNIT = 10
     };
 
     // NS_USBAudio0200::PCS_AC_INTERFACE_HEADER_DESCRIPTOR m_interfaceDescriptor{nullptr};
@@ -824,8 +784,6 @@ class USBAudio2ControlInterface : public USBAudioControlInterface
     VariableArray<NS_USBAudio0200::PCS_AC_OUTPUT_TERMINAL_DESCRIPTOR, MAX_TERMINAL>      m_acOutputTerminals;
     VariableArray<NS_USBAudio0200::PCS_AC_INPUT_TERMINAL_DESCRIPTOR, MAX_TERMINAL>       m_acInputTerminals;
     VariableArray<NS_USBAudio0200::PCS_AC_FEATURE_UNIT_DESCRIPTOR, MAX_FEATURE_UNIT>     m_acFeatureUnits;
-    VariableArray<NS_USBAudio0200::PCS_AC_SELECTOR_UNIT_DESCRIPTOR, MAX_SELECTOR_UNIT>   m_acSelectorUnits;
-    VariableArray<NS_USBAudio0200::PCS_AC_MIXER_UNIT_DESCRIPTOR_COMMON, MAX_MIXER_UNIT>  m_acMixerUnits;
     ULONG                                                                                m_clockEntityBitmap[8]{};
     ULONG                                                                                m_clockEntityCount{0};
 };
@@ -989,7 +947,6 @@ class USBAudio2StreamInterface : public USBAudioStreamInterface
     ULONG                                                              m_validAlternateSettingMap{0};                        // valid only when alternate interface is 0
     ULONG                                                              m_formatType{NS_USBAudio0200::FORMAT_TYPE_UNDEFINED}; // valid only when alternate interface is not 0
     ULONG                                                              m_audioDataFormat{NS_USBAudio0200::PCM};              // valid only when alternate interface is not 0
-    ULONG                                                              m_currentAudioDataFormat{NS_USBAudio0200::PCM};       // valid only when alternate interface is not 0
     bool                                                               m_enableGetFormatType{false};
     USBAudioDataFormat *                                               m_usbAudioDataFormat{nullptr};
     NS_USBAudio0200::PCS_AS_TYPE_I_FORMAT_TYPE_DESCRIPTOR              m_formatITypeDescriptor{nullptr};
@@ -1030,12 +987,6 @@ class USBAudioInterfaceInfo
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     NTSTATUS QueryCurrentAttributeAll(
-        _In_ PDEVICE_CONTEXT deviceContext
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS SetDefaultAttributeAll(
         _In_ PDEVICE_CONTEXT deviceContext
     );
 
@@ -1336,18 +1287,6 @@ class USBAudioStreamInterfaceGroup
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    void SetInputGroupIndex(
-        _In_ ULONG inputGroupIndex
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    void SetOutputGroupIndex(
-        _In_ ULONG outputGroupIndex
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
     void Dump();
 
     __drv_maxIRQL(PASSIVE_LEVEL)
@@ -1395,8 +1334,6 @@ class USBAudioStreamInterfaceGroup
     USBAudioDataFormatManager                                                 m_outputUsbAudioDataFormatManager;
     VariableArray<USBAudioInterfaceInfo *, DEFAULT_SIZE_OF_STREAM_INTERFACES> m_usbAudioStreamInterfaceInfo;
     ULONG                                                                     m_groupIndex{0};
-    ULONG                                                                     m_inputGroupIndex{0};
-    ULONG                                                                     m_outputGroupIndex{0};
     UCHAR                                                                     m_clockSourceID{0};
     UCHAR                                                                     m_targetClockSourceID{0};
 };
@@ -1483,10 +1420,6 @@ class USBAudioConfiguration
     bool IsInterfaceProtocolUSBAudio2(
         _In_ UCHAR interfaceProtocol
     ) const;
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    bool IsUSBAudio2() const;
 
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
@@ -1610,7 +1543,6 @@ class USBAudioConfiguration
     USBAudioInterfaceInfo **                                                               m_usbAudioStreamInterfaceInfo{nullptr};
     WDFMEMORY                                                                              m_usbAudioStreamInterfaceInfoMemory{nullptr};
     ULONG                                                                                  m_numOfUsbAudioStreamInterfaceInfo{0};
-    bool                                                                                   m_isUSBAudio2{false};
     bool                                                                                   m_isInterruptDataMessageInterfaceExists{false};
     ULONG                                                                                  m_clockEntityCountForTerminal{0};
     ULONG                                                                                  m_clockEntityCountForInterface{0};
