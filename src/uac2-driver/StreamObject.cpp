@@ -711,6 +711,16 @@ StreamObject::CalculateTransferSizeAndSetURB(
                 }
             }
 
+            if (Ka6IsFastStart(m_deviceContext->Ka6SendInUse.FastOutput, m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SampleRate))
+            {
+                const ULONG fastSamples = Ka6FastStartSamples(m_ka6FirstPackets, m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SampleRate);
+                if (fastSamples != 0)
+                {
+                    samples = fastSamples;
+                    ++m_ka6FirstPackets;
+                }
+            }
+
             ULONG packetSize = samples * m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.BytesPerBlock;
             if (transferSize + packetSize > m_audioIsochronousEngine->GetOutputInterfaceAndPipe().MaximumTransferSize)
             {

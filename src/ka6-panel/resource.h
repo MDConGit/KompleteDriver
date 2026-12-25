@@ -16,3 +16,4 @@
 #define IDC_MIDI             1015
 #define IDC_USB              1017
 #define IDC_EARLY            1018
+#define IDC_FAST             1019

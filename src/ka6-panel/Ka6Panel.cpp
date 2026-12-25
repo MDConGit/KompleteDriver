@@ -99,7 +99,7 @@ bool IsChecked(int id) { return IsDlgButtonChecked(g_Panel.Window, id) == BST_CH
 
 void EnableAll(bool enable)
 {
-    for (int id : {IDC_RATE, IDC_BUFFER, IDC_USB, IDC_EARLY, IDC_CLOCK, IDC_MONITOR, IDC_MONITOR_12, IDC_MONITOR_34, IDC_WINDOWS, IDC_RESET})
+    for (int id : {IDC_RATE, IDC_BUFFER, IDC_USB, IDC_EARLY, IDC_FAST, IDC_CLOCK, IDC_MONITOR, IDC_MONITOR_12, IDC_MONITOR_34, IDC_WINDOWS, IDC_RESET})
     {
         EnableWindow(GetDlgItem(g_Panel.Window, id), enable);
     }
@@ -228,6 +228,8 @@ void Refresh()
     SelectItem(IDC_USB, options.AsioSend);
     SelectItem(IDC_EARLY, options.EarlyInput);
     EnableWindow(GetDlgItem(panel.Window, IDC_EARLY), options.AsioSend >= KA6_ASIO_LEAD_MIN);
+    SelectItem(IDC_FAST, options.FastOutput);
+    EnableWindow(GetDlgItem(panel.Window, IDC_FAST), (options.AsioSend >= KA6_ASIO_LEAD_MIN) && (audio.SampleRate > 48000));
     EnableWindow(GetDlgItem(panel.Window, IDC_RATE), info.ClockSource == KA6_CLOCK_INTERNAL);
 
     if (info.ClockFallbacks != panel.ClockFallbacks)
@@ -296,7 +298,7 @@ void SendMonitor(int changed)
 
 void SaveOptions()
 {
-    const KA6_OPTIONS options{SelectedItem(IDC_USB), SelectedItem(IDC_WINDOWS), SelectedItem(IDC_EARLY)};
+    const KA6_OPTIONS options{SelectedItem(IDC_USB), SelectedItem(IDC_WINDOWS), SelectedItem(IDC_EARLY), SelectedItem(IDC_FAST)};
     if (!g_Panel.Client.Set(KSPROPERTY_KA6_OPTIONS, options))
     {
         ShowError(L"The setting could not be saved.", GetLastError());
@@ -329,7 +331,7 @@ void OnCommand(int id, int code)
             ShowError(L"The buffer size could not be changed.", GetLastError());
         }
     }
-    else if (((id == IDC_USB) || (id == IDC_EARLY)) && chosen)
+    else if (((id == IDC_USB) || (id == IDC_EARLY) || (id == IDC_FAST)) && chosen)
     {
         SaveOptions();
     }
@@ -390,6 +392,8 @@ INT_PTR CALLBACK PanelProc(HWND window, UINT message, WPARAM wParam, LPARAM lPar
         AddItem(IDC_EARLY, L"Input: normal", 0);
         AddItem(IDC_EARLY, L"Input: early", 1);
         AddItem(IDC_EARLY, L"Input: earliest", 2);
+        AddItem(IDC_FAST, L"Output: normal", 0);
+        AddItem(IDC_FAST, L"Output: fast", 1);
         AddItem(IDC_CLOCK, L"Internal", KA6_CLOCK_INTERNAL);
         AddItem(IDC_CLOCK, L"S/PDIF input", KA6_CLOCK_SPDIF);
         AddItem(IDC_WINDOWS, L"Safest, about 28 ms", KA6_WINDOWS_BUFFERING_SAFE);

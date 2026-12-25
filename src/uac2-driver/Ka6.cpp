@@ -38,6 +38,7 @@ static constexpr ULONG KA6_MIX_BYTES = 4096;
 DECLARE_CONST_UNICODE_STRING(c_Ka6AsioSendName, L"Ka6AsioSend");
 DECLARE_CONST_UNICODE_STRING(c_Ka6WindowsBufferingName, L"Ka6WindowsBuffering");
 DECLARE_CONST_UNICODE_STRING(c_Ka6EarlyInputName, L"Ka6EarlyInput");
+DECLARE_CONST_UNICODE_STRING(c_Ka6FastOutputName, L"Ka6FastOutput");
 
 static bool Ka6IsAsioSend(_In_ ULONG value)
 {
@@ -52,7 +53,7 @@ static void Ka6LoadOptions(_In_ PDEVICE_CONTEXT deviceContext, _Out_ PKA6_OPTION
 
     PAGED_CODE();
 
-    *options = {KA6_ASIO_LEAD_DEFAULT, KA6_WINDOWS_BUFFERING_SAFE, 0};
+    *options = {KA6_ASIO_LEAD_DEFAULT, KA6_WINDOWS_BUFFERING_SAFE, 0, 0};
     if (NT_SUCCESS(WdfDeviceOpenRegistryKey(deviceContext->Device, PLUGPLAY_REGKEY_DEVICE, KEY_READ, WDF_NO_OBJECT_ATTRIBUTES, &key)))
     {
         if (NT_SUCCESS(WdfRegistryQueryULong(key, &c_Ka6AsioSendName, &value)) && Ka6IsAsioSend(value))
@@ -66,6 +67,10 @@ static void Ka6LoadOptions(_In_ PDEVICE_CONTEXT deviceContext, _Out_ PKA6_OPTION
         if (NT_SUCCESS(WdfRegistryQueryULong(key, &c_Ka6EarlyInputName, &value)) && (value <= 2))
         {
             options->EarlyInput = value;
+        }
+        if (NT_SUCCESS(WdfRegistryQueryULong(key, &c_Ka6FastOutputName, &value)) && (value <= 1))
+        {
+            options->FastOutput = value;
         }
         WdfRegistryClose(key);
     }
@@ -87,6 +92,10 @@ static NTSTATUS Ka6SaveOptions(_In_ PDEVICE_CONTEXT deviceContext, _In_ const KA
     if (NT_SUCCESS(status))
     {
         status = WdfRegistryAssignULong(key, &c_Ka6EarlyInputName, options.EarlyInput);
+    }
+    if (NT_SUCCESS(status))
+    {
+        status = WdfRegistryAssignULong(key, &c_Ka6FastOutputName, options.FastOutput);
     }
     WdfRegistryClose(key);
     return status;
@@ -128,6 +137,7 @@ NTSTATUS Ka6PrepareHardware(PDEVICE_CONTEXT deviceContext)
     deviceContext->Ka6FillBeforeSend = true;
     deviceContext->Ka6AsioSend = options.AsioSend;
     deviceContext->Ka6EarlyOption = options.EarlyInput;
+    deviceContext->Ka6FastOutputOption = options.FastOutput;
     deviceContext->Ka6WindowsBuffering = options.WindowsBuffering;
     deviceContext->Ka6ClockSource = KA6_CLOCK_INTERNAL; // start-up always selects the internal clock
     deviceContext->Ka6ClockFallbacks = 0;
@@ -525,6 +535,7 @@ bool Ka6GetSendSettings(PDEVICE_CONTEXT deviceContext, ULONG bufferPeriod, bool 
         settings->Tuning = {1, 6, 0}; // writing stops one transfer short of the end, so 4 would leave no room at the longest lead
         settings->LeadEighths = deviceContext->Ka6AsioSend;
         settings->EarlyInput = deviceContext->Ka6EarlyOption;
+        settings->FastOutput = deviceContext->Ka6FastOutputOption;
     }
     else if (isAsio && (deviceContext->Ka6AsioSend == KA6_ASIO_SEND_LOW))
     {
@@ -719,7 +730,7 @@ VOID Ka6EvtOptionsProcessRequest(
     else if (params.Parameters.Property.Verb == AcxPropertyVerbSet)
     {
         RtlCopyMemory(&options, params.Parameters.Property.Value, sizeof(options));
-        if (Ka6IsAsioSend(options.AsioSend) && (options.WindowsBuffering <= KA6_WINDOWS_BUFFERING_LOW) && (options.EarlyInput <= 2))
+        if (Ka6IsAsioSend(options.AsioSend) && (options.WindowsBuffering <= KA6_WINDOWS_BUFFERING_LOW) && (options.EarlyInput <= 2) && (options.FastOutput <= 1))
         {
             status = Ka6SaveOptions(deviceContext, options);
         }
@@ -728,6 +739,7 @@ VOID Ka6EvtOptionsProcessRequest(
             deviceContext->Ka6WindowsBuffering = options.WindowsBuffering;
             deviceContext->Ka6AsioSend = options.AsioSend;
             deviceContext->Ka6EarlyOption = options.EarlyInput;
+            deviceContext->Ka6FastOutputOption = options.FastOutput;
             Ka6RefreshSendSettings(deviceContext);
         }
     }

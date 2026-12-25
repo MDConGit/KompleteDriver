@@ -588,6 +588,7 @@ class StreamObject
     ULONG    m_outputNextIsoFrame{0};
     LONG     m_outputIsoFrameDelay{0};
     LONG     m_outputRemainder{0};
+    ULONG    m_ka6FirstPackets{0}; // counted at the start only, see Ka6FastStartSamples
 
     LONGLONG m_feedbackPosition{0LL};
     ULONG    m_feedbackRemainder{0};

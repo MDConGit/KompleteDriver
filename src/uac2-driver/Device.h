@@ -261,6 +261,7 @@ typedef struct KA6_SEND_SETTINGS_
     KA6_SEND_TUNING Tuning;
     ULONG           LeadEighths; // eighths of a millisecond. 0: audio is copied just before its transfer is queued
     ULONG           EarlyInput;  // see KA6_OPTIONS
+    ULONG           FastOutput;  // see KA6_OPTIONS
 } KA6_SEND_SETTINGS, *PKA6_SEND_SETTINGS;
 
 typedef struct _DEVICE_CONTEXT
@@ -346,6 +347,7 @@ typedef struct _DEVICE_CONTEXT
     ULONG           Ka6LateLastGapUs;
     LONGLONG        Ka6WriteStartUs;     // first write of this stream
     ULONG           Ka6EarlyOption;      // KA6_OPTIONS::EarlyInput
+    ULONG           Ka6FastOutputOption; // KA6_OPTIONS::FastOutput
     volatile LONG   Ka6EarlyPackets;
     volatile LONG   Ka6EarlyWrong;
     volatile LONG   Ka6InputBehind;

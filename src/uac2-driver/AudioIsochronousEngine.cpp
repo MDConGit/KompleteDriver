@@ -598,6 +598,10 @@ AudioIsochronousEngine::CalculateUsbLatency(
     const ULONG converterDelay = Ka6GetConverterDelay(sampleRate, m_deviceContext->Ka6SendInUse.LeadEighths != 0);
     usbLatency->InputLatency += converterDelay;
     usbLatency->OutputLatency += converterDelay;
+    if (Ka6IsFastStart(m_deviceContext->Ka6SendInUse.FastOutput, sampleRate))
+    {
+        usbLatency->OutputLatency -= Ka6FastStartGain(sampleRate);
+    }
 
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "Total Latency : In %usamples, Out %usamples", usbLatency->InputLatency, usbLatency->OutputLatency);
 

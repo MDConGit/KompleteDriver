@@ -84,6 +84,35 @@ bool Ka6GetSendSettings(_In_ PDEVICE_CONTEXT deviceContext, _In_ ULONG bufferPer
 
 // Packets between the input position and the bus while input is read early: one still arriving, one kept back until it is certain.
 // Setting 2 does not keep one back.
+// The KA6 plays silence until 598 bytes are waiting, and a packet takes 4 bytes plus 24 per sample. At 88.2 and 96 kHz two
+// normal packets just miss that, so it waits for a third and stays that much behind. 13 and 12 samples are enough.
+// It seems to miss the first packet at times, so any two in a row here are enough. The last three take back what is sent after the
+// KA6 has started, so it ends up holding 22 to 25 samples.
+constexpr ULONG Ka6FastStartHeld = 25;
+constexpr UCHAR Ka6FastStart88[] = {13, 12, 13, 12, 10, 10, 10};
+constexpr UCHAR Ka6FastStart96[] = {13, 12, 13, 12, 13, 12, 13, 12, 11, 11, 11};
+
+constexpr bool Ka6IsFastStart(ULONG fastOutput, ULONG sampleRate)
+{
+    return (fastOutput != 0) && (sampleRate > 48000);
+}
+
+// The size of a packet, counted from the start of the stream. 0: not a special one.
+constexpr ULONG Ka6FastStartSamples(ULONG packet, ULONG sampleRate)
+{
+    if (sampleRate == 88200)
+    {
+        return (packet < ARRAYSIZE(Ka6FastStart88)) ? Ka6FastStart88[packet] : 0;
+    }
+    return (packet < ARRAYSIZE(Ka6FastStart96)) ? Ka6FastStart96[packet] : 0;
+}
+
+// How much less the KA6 then holds than after three normal packets.
+constexpr ULONG Ka6FastStartGain(ULONG sampleRate)
+{
+    return (3 * sampleRate / 8000) - Ka6FastStartHeld;
+}
+
 constexpr ULONG Ka6EarlyGap(ULONG earlyInput)
 {
     return (earlyInput == 2) ? 1 : 2;
