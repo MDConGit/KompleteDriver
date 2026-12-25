@@ -39,15 +39,6 @@ DECLARE_CONST_UNICODE_STRING(c_Ka6AsioSendName, L"Ka6AsioSend");
 DECLARE_CONST_UNICODE_STRING(c_Ka6WindowsBufferingName, L"Ka6WindowsBuffering");
 DECLARE_CONST_UNICODE_STRING(c_Ka6EarlyInputName, L"Ka6EarlyInput");
 
-PAGED_CODE_SEG
-_Use_decl_annotations_
-bool Ka6IsSupportedDevice(PDEVICE_CONTEXT deviceContext)
-{
-    PAGED_CODE();
-
-    return Ka6IsDevice(deviceContext);
-}
-
 static bool Ka6IsAsioSend(_In_ ULONG value)
 {
     return (value <= KA6_ASIO_SEND_LOW) || ((value >= KA6_ASIO_LEAD_MIN) && (value <= KA6_ASIO_LEAD_MAX));
@@ -113,7 +104,7 @@ NTSTATUS Ka6PrepareHardware(PDEVICE_CONTEXT deviceContext)
     deviceContext->Ka6FillBeforeSend = false;
     if (!Ka6IsDevice(deviceContext))
     {
-        return STATUS_SUCCESS;
+        return STATUS_NOT_SUPPORTED;
     }
 
     WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
@@ -407,13 +398,9 @@ VOID Ka6EvtDirectMonitorProcessRequest(
 
     PDEVICE_CONTEXT deviceContext = GetDeviceContext(AcxCircuitGetWdfDevice((ACXCIRCUIT)object));
 
-    if (!Ka6IsSupportedDevice(deviceContext))
-    {
-        status = STATUS_NOT_SUPPORTED;
-    }
-    else if ((params.Type != AcxRequestTypeProperty) ||
-             (params.Parameters.Property.Value == nullptr) ||
-             (params.Parameters.Property.ValueCb < sizeof(KA6_DIRECT_MONITOR)))
+    if ((params.Type != AcxRequestTypeProperty) ||
+        (params.Parameters.Property.Value == nullptr) ||
+        (params.Parameters.Property.ValueCb < sizeof(KA6_DIRECT_MONITOR)))
     {
         status = STATUS_INVALID_PARAMETER;
     }
@@ -463,12 +450,6 @@ VOID Ka6EvtStreamStatsProcessRequest(
     AcxRequestGetParameters(request, &params);
 
     PDEVICE_CONTEXT deviceContext = GetDeviceContext(AcxCircuitGetWdfDevice((ACXCIRCUIT)object));
-
-    if (!Ka6IsSupportedDevice(deviceContext))
-    {
-        WdfRequestComplete(request, STATUS_NOT_SUPPORTED);
-        return;
-    }
 
     WdfWaitLockAcquire(deviceContext->Ka6ControlLock, nullptr);
     if (!deviceContext->Ka6HardwareReady || (deviceContext->ErrorStatistics == nullptr))
@@ -535,10 +516,6 @@ bool Ka6GetSendSettings(PDEVICE_CONTEXT deviceContext, ULONG bufferPeriod, bool 
     PAGED_CODE();
 
     *settings = {};
-    if (!Ka6IsDevice(deviceContext))
-    {
-        return false;
-    }
     if (deviceContext->Ka6Tuning.TransferMs != 0)
     {
         settings->Tuning = deviceContext->Ka6Tuning;
@@ -680,12 +657,8 @@ VOID Ka6EvtDeviceInfoProcessRequest(
 
     PDEVICE_CONTEXT deviceContext = GetDeviceContext(AcxCircuitGetWdfDevice((ACXCIRCUIT)object));
 
-    if (!Ka6IsSupportedDevice(deviceContext))
-    {
-        status = STATUS_NOT_SUPPORTED;
-    }
-    else if ((params.Type == AcxRequestTypeProperty) && (params.Parameters.Property.Verb == AcxPropertyVerbGet) &&
-             (params.Parameters.Property.Value != nullptr) && (params.Parameters.Property.ValueCb >= sizeof(KA6_DEVICE_INFO)))
+    if ((params.Type == AcxRequestTypeProperty) && (params.Parameters.Property.Verb == AcxPropertyVerbGet) &&
+        (params.Parameters.Property.Value != nullptr) && (params.Parameters.Property.ValueCb >= sizeof(KA6_DEVICE_INFO)))
     {
         KA6_DEVICE_INFO info{};
 
@@ -732,11 +705,7 @@ VOID Ka6EvtOptionsProcessRequest(
 
     PDEVICE_CONTEXT deviceContext = GetDeviceContext(AcxCircuitGetWdfDevice((ACXCIRCUIT)object));
 
-    if (!Ka6IsSupportedDevice(deviceContext))
-    {
-        status = STATUS_NOT_SUPPORTED;
-    }
-    else if ((params.Type != AcxRequestTypeProperty) || (params.Parameters.Property.Value == nullptr) || (params.Parameters.Property.ValueCb < sizeof(options)))
+    if ((params.Type != AcxRequestTypeProperty) || (params.Parameters.Property.Value == nullptr) || (params.Parameters.Property.ValueCb < sizeof(options)))
     {
         status = STATUS_INVALID_PARAMETER;
     }
@@ -783,12 +752,8 @@ VOID Ka6EvtSendTuningProcessRequest(
 
     PDEVICE_CONTEXT deviceContext = GetDeviceContext(AcxCircuitGetWdfDevice((ACXCIRCUIT)object));
 
-    if (!Ka6IsSupportedDevice(deviceContext))
-    {
-        status = STATUS_NOT_SUPPORTED;
-    }
-    else if ((params.Type == AcxRequestTypeProperty) && (params.Parameters.Property.Verb == AcxPropertyVerbSet) &&
-             (params.Parameters.Property.Value != nullptr) && (params.Parameters.Property.ValueCb == sizeof(KA6_SEND_TUNING)))
+    if ((params.Type == AcxRequestTypeProperty) && (params.Parameters.Property.Verb == AcxPropertyVerbSet) &&
+        (params.Parameters.Property.Value != nullptr) && (params.Parameters.Property.ValueCb == sizeof(KA6_SEND_TUNING)))
     {
         const KA6_SEND_TUNING tuning = *static_cast<PKA6_SEND_TUNING>(params.Parameters.Property.Value);
         const bool            automatic = (tuning.TransferMs == 0) && (tuning.Transfers == 0) && (tuning.ReserveUs == 0);
@@ -946,12 +911,6 @@ VOID Ka6EvtCaptureProcessRequest(
     AcxRequestGetParameters(request, &params);
 
     PDEVICE_CONTEXT deviceContext = GetDeviceContext(AcxCircuitGetWdfDevice((ACXCIRCUIT)object));
-
-    if (!Ka6IsSupportedDevice(deviceContext))
-    {
-        WdfRequestComplete(request, STATUS_NOT_SUPPORTED);
-        return;
-    }
 
     WdfWaitLockAcquire(deviceContext->Ka6ControlLock, nullptr);
     if (InterlockedCompareExchange(&deviceContext->Ka6CaptureActive, 0, 0) != 0)

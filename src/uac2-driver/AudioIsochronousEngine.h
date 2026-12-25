@@ -806,43 +806,8 @@ class AudioIsochronousEngine
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     NTSTATUS
-    InitializePipeContextForSuperSpeedDevice(
-        _In_ WDFUSBINTERFACE interface,
-        _In_ UCHAR           selectedAlternateSetting,
-        _In_ WDFUSBPIPE      pipe
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    InitializePipeContextForSuperSpeedIsochPipe(
-        _In_ UCHAR      interfaceNumber,
-        _In_ UCHAR      selectedAlternateSetting,
-        _In_ WDFUSBPIPE pipe
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
     InitializePipeContextForHighSpeedDevice(
         _In_ WDFUSBPIPE pipe
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    InitializePipeContextForFullSpeedDevice(
-        _In_ WDFUSBPIPE pipe
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    PUSB_ENDPOINT_DESCRIPTOR
-    GetEndpointDescriptorForEndpointAddress(
-        _In_ UCHAR                                            interfaceNumber,
-        _In_ UCHAR                                            selectedAlternateSetting,
-        _In_ UCHAR                                            endpointAddress,
-        _Out_ PUSB_SUPERSPEED_ENDPOINT_COMPANION_DESCRIPTOR * endpointCompanionDescriptor
     );
 
     __drv_maxIRQL(PASSIVE_LEVEL)

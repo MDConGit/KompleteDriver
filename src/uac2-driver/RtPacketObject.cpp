@@ -36,13 +36,6 @@ Environment:
 #include "RtPacketObject.tmh"
 #endif
 
-#if !defined(STATIC_KSDATAFORMAT_SUBTYPE_IEEE_FLOAT)
-#define STATIC_KSDATAFORMAT_SUBTYPE_IEEE_FLOAT \
-    DEFINE_WAVEFORMATEX_GUID(WAVE_FORMAT_IEEE_FLOAT)
-DEFINE_GUIDSTRUCT("00000003-0000-0010-8000-00aa00389b71", KSDATAFORMAT_SUBTYPE_IEEE_FLOAT);
-#define KSDATAFORMAT_SUBTYPE_IEEE_FLOAT DEFINE_GUIDNAMED(KSDATAFORMAT_SUBTYPE_IEEE_FLOAT)
-#endif
-
 _Use_decl_annotations_
 PAGED_CODE_SEG
 RtPacketObject * RtPacketObject::Create(
@@ -148,18 +141,12 @@ RtPacketObject::SetDataFormat(
     PWAVEFORMATEX &                waveFormat = isInput ? m_inputWaveFormat : m_outputWaveFormat;
     PWAVEFORMATEX                  waveFormatEx = static_cast<PWAVEFORMATEX>(AcxDataFormatGetWaveFormatEx(dataFormat));
     PWAVEFORMATEXTENSIBLE          waveFormatExtensible = static_cast<PWAVEFORMATEXTENSIBLE>(AcxDataFormatGetWaveFormatExtensible(dataFormat));
-    PWAVEFORMATEXTENSIBLE_IEC61937 waveFormatExtensibleIEC61937 = static_cast<PWAVEFORMATEXTENSIBLE_IEC61937>(AcxDataFormatGetWaveFormatExtensibleIec61937(dataFormat));
     ULONG                          avgBytesPerSec = 0;
     ULONG                          bytesPerSample = 0;
 
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - waveFormatEx = %p, waveFormatExtensible = %p, waveFormatExtensibleIEC61937 = %p", waveFormatEx, waveFormatExtensible, waveFormatExtensibleIEC61937);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - waveFormatEx = %p, waveFormatExtensible = %p", waveFormatEx, waveFormatExtensible);
 
-    if (waveFormatExtensibleIEC61937)
-    {
-        bytesPerSample = waveFormatExtensibleIEC61937->FormatExt.Format.wBitsPerSample / 8;
-        avgBytesPerSec = waveFormatExtensibleIEC61937->FormatExt.Format.nAvgBytesPerSec;
-    }
-    else if (waveFormatExtensible)
+    if (waveFormatExtensible)
     {
         bytesPerSample = waveFormatExtensible->Format.wBitsPerSample / 8;
         avgBytesPerSec = waveFormatExtensible->Format.nAvgBytesPerSec;
@@ -181,7 +168,7 @@ RtPacketObject::SetDataFormat(
         m_outputAvgBytesPerSec = avgBytesPerSec;
     }
 
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - waveFormatEx = %p, waveFormatExtensible = %p, waveFormatExtensibleIEC61937 = %p", waveFormatEx, waveFormatExtensible, waveFormatExtensibleIEC61937);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - waveFormatEx = %p, waveFormatExtensible = %p", waveFormatEx, waveFormatExtensible);
     if (waveFormatEx)
     {
         // Free the previously allocated waveformat

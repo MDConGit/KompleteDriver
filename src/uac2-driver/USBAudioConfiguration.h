@@ -140,40 +140,6 @@ class USBAudioEndpoint
     PUSB_ENDPOINT_DESCRIPTOR m_endpointDescriptor{nullptr};
 };
 
-class USBAudioEndpointCompanion
-{
-  public:
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    USBAudioEndpointCompanion(
-        _In_ WDFOBJECT                                     parentObject,
-        _In_ PUSB_SUPERSPEED_ENDPOINT_COMPANION_DESCRIPTOR endpoint
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    virtual ~USBAudioEndpointCompanion();
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    UCHAR GetMaxBurst() const;
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    USHORT GetBytesPerInterval() const;
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    static USBAudioEndpointCompanion * Create(
-        _In_ WDFOBJECT                                           parentObject,
-        _In_ const PUSB_SUPERSPEED_ENDPOINT_COMPANION_DESCRIPTOR descriptor
-    );
-
-  protected:
-    WDFOBJECT                                     m_parentObject{nullptr};
-    PUSB_SUPERSPEED_ENDPOINT_COMPANION_DESCRIPTOR m_endpointCompanionDescriptor{nullptr};
-};
-
 class USBAudioInterface
 {
   public:
@@ -272,20 +238,6 @@ class USBAudioInterface
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    virtual NTSTATUS SetEndpointCompanion(
-        _In_ const PUSB_SUPERSPEED_ENDPOINT_COMPANION_DESCRIPTOR endpoint
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    _Success_(return == true)
-    virtual bool GetBytesPerInterval(
-        _In_ ULONG     index,
-        _Out_ USHORT & wBytesPerInterval
-    ) const;
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
     virtual bool IsEndpointTypeSupported(
         _In_ UCHAR endpointType
     );
@@ -319,10 +271,7 @@ class USBAudioInterface
     PUSB_INTERFACE_DESCRIPTOR    m_interfaceDescriptor{nullptr};
     USBAudioEndpoint **          m_usbAudioEndpoints{nullptr};
     WDFMEMORY                    m_usbAudioEndpointsMemory{nullptr};
-    USBAudioEndpointCompanion ** m_usbAudioEndpointCompanions{nullptr};
-    WDFMEMORY                    m_usbAudioEndpointCompanionsMemory{nullptr};
     ULONG                        m_numOfEndpoint{0};
-    ULONG                        m_numOfEndpointCompanion{0};
 };
 
 class USBAudioControlInterface : public USBAudioInterface
@@ -1044,7 +993,6 @@ class USBAudio2StreamInterface : public USBAudioStreamInterface
     bool                                                               m_enableGetFormatType{false};
     USBAudioDataFormat *                                               m_usbAudioDataFormat{nullptr};
     NS_USBAudio0200::PCS_AS_TYPE_I_FORMAT_TYPE_DESCRIPTOR              m_formatITypeDescriptor{nullptr};
-    NS_USBAudio0200::PCS_AS_TYPE_III_FORMAT_TYPE_DESCRIPTOR            m_formatIIITypeDescriptor{nullptr};
     NS_USBAudio0200::PCS_AS_INTERFACE_DESCRIPTOR                       m_csAsInterfaceDescriptor{nullptr};
     NS_USBAudio0200::PCS_AS_ISOCHRONOUS_AUDIO_DATA_ENDPOINT_DESCRIPTOR m_isochronousAudioDataEndpointDescriptor{nullptr};
 };
@@ -1607,13 +1555,6 @@ class USBAudioConfiguration
     NTSTATUS ParseEndpointDescriptor(
         _In_ PUSB_ENDPOINT_DESCRIPTOR descriptor,
         _Inout_ USBAudioInterface *&  lastInterface
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS ParseEndpointCompanionDescriptor(
-        _In_ PUSB_SUPERSPEED_ENDPOINT_COMPANION_DESCRIPTOR descriptor,
-        _Inout_ USBAudioInterface *&                       lastInterface
     );
 
     __drv_maxIRQL(PASSIVE_LEVEL)

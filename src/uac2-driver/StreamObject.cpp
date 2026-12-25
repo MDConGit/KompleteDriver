@@ -1473,18 +1473,9 @@ ULONG StreamObject::UpdatePositionsFeedback(
 
     if (validFeedback != 0)
     {
-        if ((m_deviceContext->IsDeviceSuperSpeed && m_deviceContext->SuperSpeedCompatible) || (m_deviceContext->IsDeviceHighSpeed))
-        {
-            // For high-speed endpoints, the value is treated as a fixed-point number in 16.16 format.
-            m_lastFeedbackSize = feedbackSum / 0x10000;
-            m_feedbackRemainder = feedbackSum % 0x10000;
-        }
-        else
-        {
-            // For full-speed endpoints, the value is treated as a fixed-point number in 10.14 format.
-            m_lastFeedbackSize = feedbackSum / 0x4000;
-            m_feedbackRemainder = feedbackSum % 0x4000;
-        }
+        // For high-speed endpoints, the value is treated as a fixed-point number in 16.16 format.
+        m_lastFeedbackSize = feedbackSum / 0x10000;
+        m_feedbackRemainder = feedbackSum % 0x10000;
 
         {
             m_feedbackPosition += m_lastFeedbackSize;
@@ -1743,7 +1734,7 @@ void StreamObject::MixingEngineThreadMain(
     const bool      hasInputIsochronousInterface = m_audioIsochronousEngine->HasInputIsochronousInterface();
     const bool      hasOutputIsochronousInterface = m_audioIsochronousEngine->HasOutputIsochronousInterface();
     const ULONG     basePacketsPerIrp = hasInputIsochronousInterface ? inputPacketsPerIrp : outputPacketsPerIrp;
-    const bool      earlyInput = Ka6IsDevice(deviceContext) && (deviceContext->Ka6SendInUse.EarlyInput != 0) && hasInputIsochronousInterface && hasOutputIsochronousInterface && (inputPacketsPerIrp == 8) && (numIrp >= 5);
+    const bool      earlyInput = (deviceContext->Ka6SendInUse.EarlyInput != 0) && hasInputIsochronousInterface && hasOutputIsochronousInterface && (inputPacketsPerIrp == 8) && (numIrp >= 5);
     const ULONG     inputLag = earlyInput ? Ka6EarlyGap(deviceContext->Ka6SendInUse.EarlyInput) : outputPacketsPerIrp; // how far the input position is behind the bus
     const bool      takeLastPacket = (deviceContext->Ka6SendInUse.EarlyInput == 2);
     ULONG           earlyStatsAge = 0;

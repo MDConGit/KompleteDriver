@@ -249,7 +249,7 @@ AudioIsochronousEngine::Initialize()
     }
 
     // The KA6 queue length changes with its settings, so allocate for the longest.
-    m_contiguousMemory = ContiguousMemory::Create(Ka6IsDevice(m_deviceContext) ? UAC_MAX_IRP_NUMBER : m_audioStreamPropertySet.InternalParameters.MaxIrpNumber);
+    m_contiguousMemory = ContiguousMemory::Create(UAC_MAX_IRP_NUMBER);
     RETURN_NTSTATUS_IF_TRUE(m_contiguousMemory == nullptr, STATUS_INSUFFICIENT_RESOURCES);
 
     m_rtPacketObject = RtPacketObject::Create(m_deviceContext, this);
@@ -267,7 +267,7 @@ AudioIsochronousEngine::Initialize()
         }
     }
 
-    m_audioStreamPropertySet.AudioProperty.ClockSources = Ka6IsDevice(m_deviceContext) ? KA6_CLOCK_SOURCES : 1;
+    m_audioStreamPropertySet.AudioProperty.ClockSources = KA6_CLOCK_SOURCES;
     m_audioStreamPropertySet.AudioProperty.IsEnableASIO = TRUE;
 
     ULONG desiredSampleRate = UAC_DEFAULT_SAMPLE_RATE;
@@ -568,7 +568,7 @@ AudioIsochronousEngine::CalculateUsbLatency(
         usbLatency->OutputLatency = (outHardwareMs + outHubMs) * sampleRate / 1000;
     }
 
-    if (Ka6IsDevice(m_deviceContext) && (m_deviceContext->Ka6SendInUse.LeadEighths != 0))
+    if (m_deviceContext->Ka6SendInUse.LeadEighths != 0)
     {
         const ULONG lead = m_deviceContext->Ka6SendInUse.LeadEighths;
 
@@ -583,7 +583,7 @@ AudioIsochronousEngine::CalculateUsbLatency(
             usbLatency->InputLatency = usbLatency->InputDriverBuffer;
         }
     }
-    else if (Ka6IsDevice(m_deviceContext) && (m_deviceContext->Ka6SendInUse.Tuning.TransferMs != 0))
+    else if (m_deviceContext->Ka6SendInUse.Tuning.TransferMs != 0)
     {
         const KA6_SEND_TUNING & send = m_deviceContext->Ka6SendInUse.Tuning;
 
@@ -595,12 +595,9 @@ AudioIsochronousEngine::CalculateUsbLatency(
         usbLatency->OutputLatency = usbLatency->OutputDriverBuffer;
     }
 
-    if (Ka6IsDevice(m_deviceContext))
-    {
-        const ULONG converterDelay = Ka6GetConverterDelay(sampleRate, m_deviceContext->Ka6SendInUse.LeadEighths != 0);
-        usbLatency->InputLatency += converterDelay;
-        usbLatency->OutputLatency += converterDelay;
-    }
+    const ULONG converterDelay = Ka6GetConverterDelay(sampleRate, m_deviceContext->Ka6SendInUse.LeadEighths != 0);
+    usbLatency->InputLatency += converterDelay;
+    usbLatency->OutputLatency += converterDelay;
 
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "Total Latency : In %usamples, Out %usamples", usbLatency->InputLatency, usbLatency->OutputLatency);
 
@@ -1012,18 +1009,7 @@ NTSTATUS AudioIsochronousEngine::StartIsoStream()
                 TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "Pipe is not set");
                 break;
             }
-            if (m_deviceContext->IsDeviceSuperSpeed && m_deviceContext->SuperSpeedCompatible)
-            {
-                status = InitializePipeContextForSuperSpeedDevice(interfaceAndPipe[index]->UsbInterface, interfaceAndPipe[index]->SelectedAlternateSetting, interfaceAndPipe[index]->Pipe);
-            }
-            else if (m_deviceContext->IsDeviceHighSpeed)
-            {
-                status = InitializePipeContextForHighSpeedDevice(interfaceAndPipe[index]->Pipe);
-            }
-            else
-            {
-                status = InitializePipeContextForFullSpeedDevice(interfaceAndPipe[index]->Pipe);
-            }
+            status = InitializePipeContextForHighSpeedDevice(interfaceAndPipe[index]->Pipe);
             if (!NT_SUCCESS(status))
             {
                 TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "InitializePipeContext failed ");
@@ -1844,369 +1830,6 @@ Return Value:
 PAGED_CODE_SEG
 _Use_decl_annotations_
 NTSTATUS
-AudioIsochronousEngine::InitializePipeContextForSuperSpeedDevice(
-    WDFUSBINTERFACE Interface,
-    UCHAR           selectedAlternateSetting,
-    WDFUSBPIPE      pipe
-)
-/*++
-
-Routine Description
-
-    This function initialize pipe context for super speed isoch and
-    bulk endpoints.
-
-Return Value:
-
-    NT status value
-
---*/
-{
-    WDF_USB_PIPE_INFORMATION pipeInfo;
-    NTSTATUS                 status = STATUS_SUCCESS;
-
-    PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
-
-    WDF_USB_PIPE_INFORMATION_INIT(&pipeInfo);
-    WdfUsbTargetPipeGetInformation(pipe, &pipeInfo);
-
-    //
-    // We only use pipe context for super speed isoch and bulk speed bulk endpoints.
-    //
-    if ((WdfUsbPipeTypeIsochronous == pipeInfo.PipeType))
-    {
-
-        status = InitializePipeContextForSuperSpeedIsochPipe(WdfUsbInterfaceGetInterfaceNumber(Interface), selectedAlternateSetting, pipe);
-    }
-    else if (WdfUsbPipeTypeBulk == pipeInfo.PipeType)
-    {
-
-        ASSERT(WdfUsbPipeTypeBulk != pipeInfo.PipeType);
-    }
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
-
-    return status;
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
-PUSB_ENDPOINT_DESCRIPTOR
-AudioIsochronousEngine::GetEndpointDescriptorForEndpointAddress(
-    UCHAR                                           InterfaceNumber,
-    UCHAR                                           selectedAlternateSetting,
-    UCHAR                                           endpointAddress,
-    PUSB_SUPERSPEED_ENDPOINT_COMPANION_DESCRIPTOR * endpointCompanionDescriptor
-)
-/*++
-
-Routine Description:
-
-    The helper routine gets the Endpoint Descriptor matched with endpointAddress and return
-    its Endpoint Companion Descriptor if it has.
-
-    USBAudioAcxDriverValidateConfigurationDescriptor already validates that descriptors lie within
-    allocated buffer.
-
-Arguments:
-
-    deviceContext - pointer to the device context which includes configuration descriptor
-
-    interfaceNumber - interfaceNumber of selected interface
-
-    endpointAddress - endpointAddress of the Pipe
-
-    endpointCompanionDescriptor - pointer to the Endpoint Companion Descriptor pointer
-
-Return Value:
-
-    Pointer to Endpoint Descriptor
-
---*/
-{
-
-    PUSB_COMMON_DESCRIPTOR        pCommonDescriptorHeader = nullptr;
-    PUSB_CONFIGURATION_DESCRIPTOR pConfigurationDescriptor = nullptr;
-    PUSB_INTERFACE_DESCRIPTOR     pInterfaceDescriptor = nullptr;
-    PUSB_ENDPOINT_DESCRIPTOR      pEndpointDescriptor = nullptr;
-    PUCHAR                        startingPosition;
-    ULONG                         index;
-    bool                          found = false;
-
-    PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - interface %u, alternate %u, endpoint %u", InterfaceNumber, selectedAlternateSetting, endpointAddress);
-
-    pConfigurationDescriptor = m_deviceContext->UsbConfigurationDescriptor;
-
-    *endpointCompanionDescriptor = nullptr;
-
-    //
-    // Parse the ConfigurationDescriptor (including all Interface and
-    // Endpoint Descriptors) and locate a Interface Descriptor which
-    // matches the interfaceNumber, AlternateSetting, InterfaceClass,
-    // InterfaceSubClass, and InterfaceProtocol parameters.
-    //
-    pInterfaceDescriptor = USBD_ParseConfigurationDescriptorEx(
-        pConfigurationDescriptor,
-        pConfigurationDescriptor,
-        InterfaceNumber,
-        selectedAlternateSetting,
-        -1, // InterfaceClass, don't care
-        -1, // InterfaceSubClass, don't care
-        -1  // InterfaceProtocol, don't care
-    );
-
-    if (pInterfaceDescriptor == nullptr)
-    {
-        TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "%!FUNC! USBD_ParseConfigurationDescriptorEx failed to retrieve Interface Descriptor.");
-        goto End;
-    }
-
-    startingPosition = (PUCHAR)pInterfaceDescriptor;
-
-    for (index = 0; index < pInterfaceDescriptor->bNumEndpoints; index++)
-    {
-        pCommonDescriptorHeader = USBD_ParseDescriptors(pConfigurationDescriptor, pConfigurationDescriptor->wTotalLength, startingPosition, USB_ENDPOINT_DESCRIPTOR_TYPE);
-        if (pCommonDescriptorHeader == nullptr)
-        {
-            TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "%!FUNC! USBD_ParseDescriptors failed to retrieve SuperSpeed Endpoint Descriptor unexpectedly");
-            goto End;
-        }
-
-        //
-        // USBAudioAcxDriverValidateConfigurationDescriptor validates all descriptors.
-        // This means that the descriptor pointed to by pCommonDescriptorHeader( received above ) is completely
-        // contained within the buffer representing ConfigurationDescriptor and
-        // it also verifies that pCommonDescriptorHeader->bLength is equal to sizeof(USB_ENDPOINT_DESCRIPTOR).
-        //
-
-        pEndpointDescriptor = (PUSB_ENDPOINT_DESCRIPTOR)pCommonDescriptorHeader;
-
-        //
-        // Search an Endpoint Descriptor that matches the endpointAddress
-        //
-        if (pEndpointDescriptor->bEndpointAddress == endpointAddress)
-        {
-
-            found = true;
-
-            break;
-        }
-
-        //
-        // Skip the current Endpoint Descriptor and search for the next.
-        //
-        startingPosition = (PUCHAR)pCommonDescriptorHeader + pCommonDescriptorHeader->bLength;
-    }
-
-    if (found)
-    {
-        //
-        // Locate the SuperSpeed Endpoint Companion Descriptor associated with the endpoint descriptor
-        //
-        pCommonDescriptorHeader = USBD_ParseDescriptors(pConfigurationDescriptor, pConfigurationDescriptor->wTotalLength, pEndpointDescriptor, USB_SUPERSPEED_ENDPOINT_COMPANION_DESCRIPTOR_TYPE);
-        if (pCommonDescriptorHeader != nullptr)
-        {
-
-            //
-            // USBAudioAcxDriverValidateConfigurationDescriptor validates all descriptors.
-            // This means that the descriptor pointed to by pCommonDescriptorHeader( received above ) is completely
-            // contained within the buffer representing ConfigurationDescriptor and
-            // it also verifies that pCommonDescriptorHeader->bLength is >= sizeof(USB_SUPERSPEED_ENDPOINT_COMPANION_DESCRIPTOR)
-            //
-
-            *endpointCompanionDescriptor =
-                (PUSB_SUPERSPEED_ENDPOINT_COMPANION_DESCRIPTOR)pCommonDescriptorHeader;
-        }
-        else
-        {
-            TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "%!FUNC! USBD_ParseDescriptors failed to retrieve SuperSpeed Endpoint Companion Descriptor unexpectedly");
-        }
-    }
-
-End:
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
-    return pEndpointDescriptor;
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
-NTSTATUS
-AudioIsochronousEngine::InitializePipeContextForSuperSpeedIsochPipe(
-    UCHAR      interfaceNumber,
-    UCHAR      selectedAlternateSetting,
-    WDFUSBPIPE pipe
-)
-/*++
-
-Routine Description
-
-    This function validates all the isoch related fields in the endpoint descriptor
-    to make sure it's in conformance with the spec and Microsoft core stack
-    implementation and initializes the pipe context.
-
-    The TransferSizePerMicroframe and TransferSizePerFrame values will be
-    used in the I/O path to do read and write transfers.
-
-Return Value:
-
-    NT status value
-
--*/
-{
-    WDF_USB_PIPE_INFORMATION                      pipeInfo;
-    PPIPE_CONTEXT                                 pipeContext;
-    UCHAR                                         endpointAddress;
-    PUSB_ENDPOINT_DESCRIPTOR                      pEndpointDescriptor;
-    PUSB_SUPERSPEED_ENDPOINT_COMPANION_DESCRIPTOR pEndpointCompanionDescriptor;
-    USHORT                                        wMaxPacketSize;
-    UCHAR                                         bMaxBurst;
-    UCHAR                                         bMult;
-    USHORT                                        wBytesPerInterval;
-
-    PAGED_CODE();
-
-    WDF_USB_PIPE_INFORMATION_INIT(&pipeInfo);
-    WdfUsbTargetPipeGetInformation(pipe, &pipeInfo);
-
-    //
-    // We use the pipe context only for isoch endpoints.
-    //
-    if ((WdfUsbPipeTypeIsochronous != pipeInfo.PipeType))
-    {
-
-        return STATUS_SUCCESS;
-    }
-
-    pipeContext = GetPipeContext(pipe);
-
-    endpointAddress = pipeInfo.EndpointAddress;
-
-    pEndpointDescriptor = GetEndpointDescriptorForEndpointAddress(
-        interfaceNumber,
-        selectedAlternateSetting,
-        endpointAddress,
-        &pEndpointCompanionDescriptor
-    );
-
-    if (pEndpointDescriptor == nullptr || pEndpointCompanionDescriptor == nullptr)
-    {
-        TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "%!FUNC! failed. pEndpointDescriptor or pEndpointCompanionDescriptor is invalid (nullptr)");
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    //
-    // For SuperSpeed isoch endpoint, it uses wBytesPerInterval from its
-    // endpoint companion descriptor. If bMaxBurst field in its endpoint
-    // companion descriptor is greater than zero, wMaxPacketSize must be
-    // 1024. If the value in the bMaxBurst field is set to zero then
-    // wMaxPacketSize can have any value from 0 to 1024.
-    //
-    wBytesPerInterval = pEndpointCompanionDescriptor->wBytesPerInterval;
-    wMaxPacketSize = pEndpointDescriptor->wMaxPacketSize;
-    bMaxBurst = pEndpointCompanionDescriptor->bMaxBurst;
-    bMult = pEndpointCompanionDescriptor->bmAttributes.Isochronous.Mult;
-
-    if (wBytesPerInterval > (wMaxPacketSize * (bMaxBurst + 1) * (bMult + 1)))
-    {
-
-        TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "%!FUNC! failed. SuperSpeed isochronous endpoints's wBytesPerInterval value (%d) is greater than wMaxPacketSize * (bMaxBurst+1) * (Mult +1) (%d) ", wBytesPerInterval, (wMaxPacketSize * (bMaxBurst + 1) * (bMult + 1)));
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    if (bMaxBurst > 0)
-    {
-
-        if (wMaxPacketSize != USB_ENDPOINT_SUPERSPEED_ISO_MAX_PACKET_SIZE)
-        {
-
-            TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "%!FUNC! failed. SuperSpeed isochronous endpoints must have wMaxPacketSize value of %d bytes when bMaxpBurst is %d ", USB_ENDPOINT_SUPERSPEED_ISO_MAX_PACKET_SIZE, bMaxBurst);
-            return STATUS_INVALID_PARAMETER;
-        }
-    }
-    else
-    {
-
-        if (wMaxPacketSize > USB_ENDPOINT_SUPERSPEED_ISO_MAX_PACKET_SIZE)
-        {
-
-            TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "%!FUNC! failed. SuperSpeed isochronous endpoints must have wMaxPacketSize value no more than %d bytes when bMaxpBurst is %d ", USB_ENDPOINT_SUPERSPEED_ISO_MAX_PACKET_SIZE, bMaxBurst);
-            return STATUS_INVALID_PARAMETER;
-        }
-    }
-
-    //
-    // This sample demos how to use wBytesPerInterval from its Endpoint
-    // Companion Descriptor. Actually, for Superspeed isochronous endpoints,
-    // MaximumPacketSize in WDF_USB_PIPE_INFORMATION and USBD_PIPE_INFORMATION
-    // is returned with the value of wBytesPerInterval in the endpoint
-    // companion descriptor. This is different than the true MaxPacketSize of
-    // the endpoint descriptor.
-    //
-    NT_ASSERT(pipeInfo.MaximumPacketSize == wBytesPerInterval);
-    pipeContext->TransferSizePerMicroframe = wBytesPerInterval;
-
-    //
-    // Microsoft USB 3.0 stack only supports bInterval value of 1, 2, 3 and 4
-    // (or polling period of 1, 2, 4 and 8).
-    // For super-speed isochronous endpoints, the bInterval value is used as
-    // the exponent for a 2^(bInterval-1) value expressed in microframes;
-    // e.g., a bInterval of 4 means a period of 8 (2^(4-1)) microframes.
-    //
-    if (pipeInfo.Interval == 0 || pipeInfo.Interval > 4)
-    {
-
-        TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "%!FUNC! failed. bInterval value %u in pipeInfo is invalid (0 or > 4)", pipeInfo.Interval);
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    switch (pipeInfo.Interval)
-    {
-    case 1:
-        //
-        // Transfer period is every microframe (8 times a frame).
-        //
-        pipeContext->TransferSizePerFrame = pipeContext->TransferSizePerMicroframe * 8;
-        break;
-
-    case 2:
-        //
-        // Transfer period is every 2 microframes (4 times a frame).
-        //
-        pipeContext->TransferSizePerFrame = pipeContext->TransferSizePerMicroframe * 4;
-        break;
-
-    case 3:
-        //
-        // Transfer period is every 4 microframes (2 times a frame).
-        //
-        pipeContext->TransferSizePerFrame = pipeContext->TransferSizePerMicroframe * 2;
-        break;
-
-    case 4:
-        //
-        // Transfer period is every 8 microframes (1 times a frame).
-        //
-        pipeContext->TransferSizePerFrame = pipeContext->TransferSizePerMicroframe;
-        break;
-    }
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "MaxPacketSize = %d, bInterval = %d", pipeInfo.MaximumPacketSize, pipeInfo.Interval);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "TransferSizePerFrame = %d, TransferSizePerMicroframe = %d", pipeContext->TransferSizePerFrame, pipeContext->TransferSizePerMicroframe);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
-
-    return STATUS_SUCCESS;
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
-NTSTATUS
 AudioIsochronousEngine::InitializePipeContextForHighSpeedDevice(
     WDFUSBPIPE pipe
 )
@@ -2328,88 +1951,6 @@ Return Value:
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "MaxPacketSize = %d, bInterval = %d", pipeInfo.MaximumPacketSize, pipeInfo.Interval);
 
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "TransferSizePerFrame = %d, TransferSizePerMicroframe = %d", pipeContext->TransferSizePerFrame, pipeContext->TransferSizePerMicroframe);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
-
-    return STATUS_SUCCESS;
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
-NTSTATUS
-AudioIsochronousEngine::InitializePipeContextForFullSpeedDevice(
-    WDFUSBPIPE pipe
-)
-/*++
-
-Routine Description
-
-    This function validates all the isoch related fields in the endpoint descriptor
-    to make sure it's in conformance with the spec and Microsoft core stack
-    implementation and initializes the pipe context.
-
-    The TransferSizePerMicroframe and TransferSizePerFrame values will be
-    used in the I/O path to do read and write transfers.
-
-Return Value:
-
-    NT status value
-
---*/
-{
-    WDF_USB_PIPE_INFORMATION pipeInfo;
-    PPIPE_CONTEXT            pipeContext;
-
-    PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
-
-    WDF_USB_PIPE_INFORMATION_INIT(&pipeInfo);
-    WdfUsbTargetPipeGetInformation(pipe, &pipeInfo);
-
-    //
-    // We use the pipe context only for isoch endpoints.
-    //
-    if ((WdfUsbPipeTypeIsochronous != pipeInfo.PipeType))
-    {
-        return STATUS_SUCCESS;
-    }
-
-    pipeContext = GetPipeContext(pipe);
-
-    if (pipeInfo.MaximumPacketSize == 0)
-    {
-        TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "%!FUNC! failed. MaximumPacketSize in the endpoint descriptor is invalid");
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    //
-    // Universal Serial Bus Specification Revision 2.0
-    // 5.6.3 Isochronous Transfer Packet Size Constraints
-    //
-    // The USB limits the maximum data payload size to 1,023 bytes
-    // for each full-speed isochronous endpoint.
-    //
-    if (pipeInfo.MaximumPacketSize > 1023)
-    {
-        TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "%!FUNC! failed. MaximumPacketSize in the endpoint descriptor is invalid");
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    //
-    // Microsoft USB stack only supports bInterval value of 1 for
-    // full-speed isochronous endpoints.
-    //
-    if (pipeInfo.Interval != 1)
-    {
-        TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "%!FUNC! failed. bInterval value in endpoint descriptor is invalid");
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    pipeContext->TransferSizePerFrame = pipeInfo.MaximumPacketSize;
-    pipeContext->TransferSizePerMicroframe = 0;
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "TransferSizePerFrame = %d", pipeContext->TransferSizePerFrame);
 
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
 
@@ -3706,8 +3247,7 @@ NTSTATUS AudioIsochronousEngine::GetClockInfo(
 
     PAGED_CODE();
 
-    const bool isKa6 = Ka6IsDevice(m_deviceContext);
-    ULONG      numClockSources = isKa6 ? KA6_CLOCK_SOURCES : 1;
+    const ULONG numClockSources = KA6_CLOCK_SOURCES;
     minValueSize = static_cast<ULONG>(offsetof(UAC_GET_CLOCK_INFO_CONTEXT, ClockSource) + (sizeof(UAC_CLOCK_INFO) * numClockSources));
 
     if (contextSize == 0)
@@ -3727,7 +3267,7 @@ NTSTATUS AudioIsochronousEngine::GetClockInfo(
             clockInfo->ClockSource[i].Index = i;
             clockInfo->ClockSource[i].AssociatedChannel = 0; // not used
             clockInfo->ClockSource[i].AssociatedGroup = 0;   // not used
-            clockInfo->ClockSource[i].IsCurrentSource = !isKa6 || (i == m_deviceContext->Ka6ClockSource);
+            clockInfo->ClockSource[i].IsCurrentSource = (i == m_deviceContext->Ka6ClockSource);
             clockInfo->ClockSource[i].IsLocked = 0;          // not used
             NTSTATUS copyStatus = RtlStringCchCopyW(clockInfo->ClockSource[i].Name, UAC_MAX_CLOCK_SOURCE_NAME_LENGTH, (i == KA6_CLOCK_INTERNAL) ? L"Internal" : L"S/PDIF");
             if (!NT_SUCCESS(copyStatus))
@@ -3752,10 +3292,6 @@ NTSTATUS AudioIsochronousEngine::SetClockSource(
 
     minValueSize = 0;
 
-    if (!Ka6IsDevice(m_deviceContext))
-    {
-        return STATUS_SUCCESS;
-    }
     RETURN_NTSTATUS_IF_TRUE((clockSource == nullptr) || (contextSize < sizeof(*clockSource)), STATUS_INVALID_PARAMETER);
 
     const ULONG index = clockSource->Index;
@@ -3988,7 +3524,7 @@ NTSTATUS AudioIsochronousEngine::ChangeSampleRate(
     AcquireStreamWaitLock();
 
     // Refuse before anything is stopped: an external clock decides the rate.
-    if (Ka6IsDevice(m_deviceContext) && !m_usbAudioStreamInterfaceGroup->CanSetSampleFrequency())
+    if (!m_usbAudioStreamInterfaceGroup->CanSetSampleFrequency())
     {
         ULONG clockRate = 0;
         status = m_usbAudioStreamInterfaceGroup->GetCurrentSampleFrequency(clockRate);
@@ -4050,7 +3586,7 @@ NTSTATUS AudioIsochronousEngine::ChangeSampleRate(
         status = ActivateAudioInterfaceWithStreamStopped(desiredSampleRate, desiredFormatType, desiredFormat, m_audioStreamPropertySet.InputProperty.BytesPerSample, m_audioStreamPropertySet.InputProperty.ValidBitsPerSample, m_audioStreamPropertySet.OutputProperty.BytesPerSample, m_audioStreamPropertySet.OutputProperty.ValidBitsPerSample);
         if (NT_SUCCESS(status))
         {
-            if (Ka6IsDevice(m_deviceContext) && (rateBeforeChange != desiredSampleRate))
+            if (rateBeforeChange != desiredSampleRate)
             {
                 m_ka6PreviousRate = rateBeforeChange;
                 m_ka6RateChangedAt = KeQueryInterruptTime();
@@ -4150,12 +3686,8 @@ NTSTATUS AudioIsochronousEngine::GetAsioOwnership(
         status = USBAudioDataFormat::ConvertFormatToSampleFormat(m_audioStreamPropertySet.AudioProperty.CurrentSampleFormat, desiredFormatType, desiredFormat);
         IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
 
-        if (m_audioStreamPropertySet.AudioProperty.SupportedSampleFormats & (1UL << toULong(UACSampleFormat::UAC_SAMPLE_FORMAT_PCM)))
-        {
-            m_audioStreamPropertySet.SampleFormatBackup = m_audioStreamPropertySet.AudioProperty.CurrentSampleFormat;
-            desiredFormatType = NS_USBAudio0200::FORMAT_TYPE_I;
-            desiredFormat = NS_USBAudio0200::PCM;
-        }
+        desiredFormatType = NS_USBAudio0200::FORMAT_TYPE_I;
+        desiredFormat = NS_USBAudio0200::PCM;
 
         if (m_usbAudioStreamInterfaceGroup->HasInputIsochronousInterface())
         {
@@ -4521,10 +4053,7 @@ NTSTATUS AudioIsochronousEngine::SetBufferPeriod(
         IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
 
         m_audioStreamPropertySet.InternalParameters.SuggestedBufferPeriod = bufferPeriod;
-        if (Ka6IsDevice(m_deviceContext))
-        {
-            SaveInternalParametersToDeviceRegistry(); // keep it over a restart
-        }
+        SaveInternalParametersToDeviceRegistry(); // keep it over a restart
 
         CalculateUsbLatency(&m_usbLatency);
 
@@ -5031,16 +4560,7 @@ NTSTATUS AudioIsochronousEngine::UpdateFramesPerIrp(
         m_audioStreamPropertySet.InternalParameters.MaxIrpNumber = ka6Settings.Tuning.Transfers;
     }
 
-    if (m_deviceContext->IsDeviceHighSpeed || m_deviceContext->IsDeviceSuperSpeed)
-    {
-        // USB 2.0 or USB 3.0
-        m_audioStreamPropertySet.ClassicFramesPerIrp = m_audioStreamPropertySet.InternalParameters.ClassicFramesPerIrp2;
-    }
-    else
-    {
-        // USB 1.1
-        m_audioStreamPropertySet.ClassicFramesPerIrp = m_audioStreamPropertySet.InternalParameters.ClassicFramesPerIrp;
-    }
+    m_audioStreamPropertySet.ClassicFramesPerIrp = m_audioStreamPropertySet.InternalParameters.ClassicFramesPerIrp2;
     if (m_audioStreamPropertySet.ClassicFramesPerIrp == 0)
     {
         m_audioStreamPropertySet.ClassicFramesPerIrp = 1;

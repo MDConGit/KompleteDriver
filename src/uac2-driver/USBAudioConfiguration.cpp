@@ -159,67 +159,6 @@ UCHAR USBAudioEndpoint::GetAttributes() const
 
 // ======================================================================
 
-_Use_decl_annotations_
-PAGED_CODE_SEG
-USBAudioEndpointCompanion::USBAudioEndpointCompanion(
-    WDFOBJECT                                     parentObject,
-    PUSB_SUPERSPEED_ENDPOINT_COMPANION_DESCRIPTOR endpoint
-)
-    : m_parentObject(parentObject), m_endpointCompanionDescriptor(endpoint)
-{
-    PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Entry");
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Exit");
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-USBAudioEndpointCompanion::~USBAudioEndpointCompanion()
-{
-    PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Entry");
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Exit");
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-USBAudioEndpointCompanion * USBAudioEndpointCompanion::Create(
-    WDFOBJECT                                           parentObject,
-    const PUSB_SUPERSPEED_ENDPOINT_COMPANION_DESCRIPTOR descriptor
-)
-{
-    PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Entry");
-
-    USBAudioEndpointCompanion * endpoint = new (POOL_FLAG_NON_PAGED, DRIVER_TAG) USBAudioEndpointCompanion(parentObject, descriptor);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Exit");
-    return endpoint;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-UCHAR USBAudioEndpointCompanion::GetMaxBurst() const
-{
-    PAGED_CODE();
-
-    return m_endpointCompanionDescriptor->bMaxBurst;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-USHORT USBAudioEndpointCompanion::GetBytesPerInterval() const
-{
-    PAGED_CODE();
-
-    return m_endpointCompanionDescriptor->wBytesPerInterval;
-}
-
 // ======================================================================
 
 _Use_decl_annotations_
@@ -262,25 +201,6 @@ USBAudioInterface::~USBAudioInterface()
     {
         WdfObjectDelete(m_usbAudioEndpointsMemory);
         m_usbAudioEndpointsMemory = nullptr;
-    }
-
-    if (m_usbAudioEndpointCompanions != nullptr)
-    {
-        for (ULONG index = 0; index < GetNumEndpoints(); index++)
-        {
-            if (m_usbAudioEndpointCompanions[index] != nullptr)
-            {
-                delete m_usbAudioEndpointCompanions[index];
-                m_usbAudioEndpointCompanions[index] = nullptr;
-            }
-        }
-        m_usbAudioEndpointCompanions = nullptr;
-    }
-
-    if (m_usbAudioEndpointCompanionsMemory != nullptr)
-    {
-        WdfObjectDelete(m_usbAudioEndpointCompanionsMemory);
-        m_usbAudioEndpointCompanionsMemory = nullptr;
     }
 
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Exit");
@@ -467,15 +387,6 @@ bool USBAudioInterface::GetMaxPacketSize(
                     currentMaxPacketSize = m_usbAudioEndpoints[index]->GetMaxPacketSize();
                 }
 
-                if ((m_usbAudioEndpointCompanions != nullptr) && (m_usbAudioEndpointCompanions[index] != nullptr) && (m_usbAudioEndpointCompanions[index]->GetMaxBurst() != 0))
-                {
-                    if (m_usbAudioEndpointCompanions[index]->GetBytesPerInterval() > currentMaxPacketSize)
-                    {
-                        currentMaxPacketSize = m_usbAudioEndpointCompanions[index]->GetBytesPerInterval();
-
-                        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "MaxPacketSize updated by endpoint companion descriptor, direction %s, size %u", GetDirectionString(direction), currentMaxPacketSize);
-                    }
-                }
                 result = true;
             }
         }
@@ -542,56 +453,6 @@ bool USBAudioInterface::GetAttributes(ULONG index, UCHAR & bmAttributes) const
         bmAttributes = m_usbAudioEndpoints[index]->GetAttributes();
         result = true;
     }
-    return result;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS USBAudioInterface::SetEndpointCompanion(const PUSB_SUPERSPEED_ENDPOINT_COMPANION_DESCRIPTOR endpoint)
-{
-    PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Entry");
-
-    RETURN_NTSTATUS_IF_TRUE(GetNumEndpoints() == 0, STATUS_INVALID_PARAMETER);
-    RETURN_NTSTATUS_IF_TRUE(m_numOfEndpointCompanion >= GetNumEndpoints(), STATUS_DEVICE_DATA_ERROR);
-
-    if (m_usbAudioEndpointCompanions == nullptr)
-    {
-        WDF_OBJECT_ATTRIBUTES attributes;
-
-        WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
-        attributes.ParentObject = m_parentObject;
-
-        RETURN_NTSTATUS_IF_TRUE(m_numOfEndpointCompanion != 0, STATUS_UNSUCCESSFUL);
-
-        RETURN_NTSTATUS_IF_FAILED(WdfMemoryCreate(&attributes, NonPagedPoolNx, DRIVER_TAG, sizeof(USBAudioEndpointCompanion *) * GetNumEndpoints(), &m_usbAudioEndpointCompanionsMemory, (PVOID *)&m_usbAudioEndpointCompanions));
-        RtlZeroMemory(m_usbAudioEndpointCompanions, sizeof(USBAudioEndpointCompanion *) * GetNumEndpoints());
-    }
-
-    m_usbAudioEndpointCompanions[m_numOfEndpointCompanion] = USBAudioEndpointCompanion::Create(m_parentObject, endpoint);
-    RETURN_NTSTATUS_IF_TRUE(m_usbAudioEndpointCompanions[m_numOfEndpointCompanion] == nullptr, STATUS_INSUFFICIENT_RESOURCES);
-    m_numOfEndpointCompanion++;
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Exit");
-
-    return STATUS_SUCCESS;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-bool USBAudioInterface::GetBytesPerInterval(ULONG index, USHORT & wBytesPerInterval) const
-{
-    bool result = false;
-
-    PAGED_CODE();
-
-    if ((m_usbAudioEndpointCompanions != nullptr) && (index < GetNumEndpoints()) && (m_usbAudioEndpointCompanions[index] != nullptr))
-    {
-        wBytesPerInterval = m_usbAudioEndpointCompanions[index]->GetBytesPerInterval();
-        result = true;
-    }
-
     return result;
 }
 
@@ -2355,9 +2216,9 @@ NTSTATUS USBAudio2StreamInterface::SetFormatType(
     switch (((NS_USBAudio0200::PCS_AS_TYPE_I_FORMAT_TYPE_DESCRIPTOR)descriptor)->bFormatType)
     {
     case NS_USBAudio0200::FORMAT_TYPE_I: {
-        if ((m_formatITypeDescriptor != nullptr) || (m_formatIIITypeDescriptor != nullptr))
+        if (m_formatITypeDescriptor != nullptr)
         {
-            TraceEvents(TRACE_LEVEL_WARNING, TRACE_DESCRIPTOR, "Format type I or III descriptor is already set.");
+            TraceEvents(TRACE_LEVEL_WARNING, TRACE_DESCRIPTOR, "Format type I descriptor is already set.");
         }
         NS_USBAudio0200::PCS_AS_TYPE_I_FORMAT_TYPE_DESCRIPTOR formatITypeDescriptor = (NS_USBAudio0200::PCS_AS_TYPE_I_FORMAT_TYPE_DESCRIPTOR)descriptor;
 
@@ -2419,57 +2280,7 @@ NTSTATUS USBAudio2StreamInterface::SetFormatType(
         TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - interface %u, alternate setting %u, %u ch, %u bytes per sample, %u valid bits, audio data format 0x%x, %s", GetInterfaceNumber(), GetAlternateSetting(), GetCurrentChannels(), formatITypeDescriptor->bSubslotSize, formatITypeDescriptor->bBitResolution, m_formatITypeDescriptor != nullptr ? m_formatITypeDescriptor->bFormatType : 0, m_enableGetFormatType ? "get audio data format enable." : " ");
     }
     break;
-    case NS_USBAudio0200::FORMAT_TYPE_III: {
-        if ((m_formatITypeDescriptor != nullptr) || (m_formatIIITypeDescriptor != nullptr))
-        {
-            TraceEvents(TRACE_LEVEL_WARNING, TRACE_DESCRIPTOR, "Format type I or III descriptor is already set.");
-        }
-        NS_USBAudio0200::PCS_AS_TYPE_III_FORMAT_TYPE_DESCRIPTOR formatIIITypeDescriptor = (NS_USBAudio0200::PCS_AS_TYPE_III_FORMAT_TYPE_DESCRIPTOR)descriptor;
-        RETURN_NTSTATUS_IF_TRUE(descriptor->bLength != NS_USBAudio0200::SIZE_OF_CS_AS_TYPE_III_FORMAT_TYPE_DESCRIPTOR, STATUS_DEVICE_DATA_ERROR);
-
-        //
-        // Type III uses 2-byte subslots (UAC2 Format Types, Table 2-4), and the stream code assumes 2 bytes per sample.
-        //
-        if (formatIIITypeDescriptor->bSubslotSize != 2)
-        {
-            TraceEvents(TRACE_LEVEL_ERROR, TRACE_DESCRIPTOR, "Invalid format type III descriptor: bSubslotSize %u", formatIIITypeDescriptor->bSubslotSize);
-            return STATUS_DEVICE_DATA_ERROR;
-        }
-        m_enableGetFormatType = false;
-
-        m_formatIIITypeDescriptor = formatIIITypeDescriptor;
-        //
-        // If multiple formats are supported, allow obtaining the format type via a Control Request.
-        //
-        if (m_csAsInterfaceDescriptor != nullptr)
-        {
-            ULONG formats = USBAudioDataFormat::ConvertBmFormats(m_csAsInterfaceDescriptor->bmFormats);
-            for (ULONG mask = 1, count = 0; mask != 0; mask <<= 1)
-            {
-                ULONG format = formats & mask;
-                if (format != 0)
-                {
-                    if (count == 0)
-                    {
-                        m_formatType = ((NS_USBAudio0200::PCS_AS_TYPE_III_FORMAT_TYPE_DESCRIPTOR)descriptor)->bFormatType;
-                    }
-                    count++;
-                    if (count >= 2)
-                    {
-                        m_enableGetFormatType = true;
-                        TraceEvents(TRACE_LEVEL_WARNING, TRACE_DESCRIPTOR, "Several formats are defined.");
-                        break;
-                    }
-                }
-            }
-        }
-        else
-        {
-            TraceEvents(TRACE_LEVEL_WARNING, TRACE_DESCRIPTOR, "Class-Specific AS interface descriptor is null.");
-        }
-        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - interface %u, alternate setting %u, %u ch, %u bytes per sample, %u valid bits, audio data format 0x%x, %s", GetInterfaceNumber(), GetAlternateSetting(), GetCurrentChannels(), formatIIITypeDescriptor->bSubslotSize, formatIIITypeDescriptor->bBitResolution, m_formatIIITypeDescriptor != nullptr ? m_formatIIITypeDescriptor->bFormatType : 0, m_enableGetFormatType ? "get audio data format enable." : " ");
-    }
-    break;
+    case NS_USBAudio0200::FORMAT_TYPE_III:
     case NS_USBAudio0200::FORMAT_TYPE_II:
     case NS_USBAudio0200::FORMAT_TYPE_IV:
     default:
@@ -2604,10 +2415,6 @@ USBAudio2StreamInterface::GetMaxSupportedBytesPerSample()
     {
         maxSupportedBytesPerSample = m_formatITypeDescriptor->bSubslotSize;
     }
-    else if (m_formatIIITypeDescriptor != nullptr)
-    {
-        maxSupportedBytesPerSample = m_formatIIITypeDescriptor->bSubslotSize;
-    }
     return maxSupportedBytesPerSample;
 }
 
@@ -2622,10 +2429,6 @@ ULONG USBAudio2StreamInterface::GetMaxSupportedValidBitsPerSample()
     if (m_formatITypeDescriptor != nullptr)
     {
         maxSupportedValidBitsPerSample = m_formatITypeDescriptor->bBitResolution;
-    }
-    else if (m_formatIIITypeDescriptor != nullptr)
-    {
-        maxSupportedValidBitsPerSample = m_formatIIITypeDescriptor->bBitResolution;
     }
     return maxSupportedValidBitsPerSample;
 }
@@ -2658,10 +2461,6 @@ UCHAR USBAudio2StreamInterface::GetValidBitsPerSample()
     {
         validBitsPerSample = m_formatITypeDescriptor->bBitResolution;
     }
-    else if (m_formatIIITypeDescriptor != nullptr)
-    {
-        validBitsPerSample = m_formatIIITypeDescriptor->bBitResolution;
-    }
     return validBitsPerSample;
 }
 
@@ -2676,10 +2475,6 @@ UCHAR USBAudio2StreamInterface::GetBytesPerSample()
     if (m_formatITypeDescriptor != nullptr)
     {
         bytesPerSample = m_formatITypeDescriptor->bSubslotSize;
-    }
-    else if (m_formatIIITypeDescriptor != nullptr)
-    {
-        bytesPerSample = m_formatIIITypeDescriptor->bSubslotSize;
     }
     return bytesPerSample;
 }
@@ -3105,7 +2900,7 @@ NTSTATUS USBAudio2StreamInterface::RegisterUSBAudioDataFormatManager(
     {
         ULONG formats = USBAudioDataFormat::ConvertBmFormats(m_csAsInterfaceDescriptor->bmFormats);
 
-        if ((m_formatITypeDescriptor != nullptr) || (m_formatIIITypeDescriptor != nullptr))
+        if (m_formatITypeDescriptor != nullptr)
         {
             UCHAR formatType = 0;
             UCHAR subslotSize = 0;
@@ -3115,12 +2910,6 @@ NTSTATUS USBAudio2StreamInterface::RegisterUSBAudioDataFormatManager(
                 formatType = m_formatITypeDescriptor->bFormatType;
                 subslotSize = m_formatITypeDescriptor->bSubslotSize;
                 bitResolution = m_formatITypeDescriptor->bBitResolution;
-            }
-            if (m_formatIIITypeDescriptor != nullptr)
-            {
-                formatType = m_formatIIITypeDescriptor->bFormatType;
-                subslotSize = m_formatIIITypeDescriptor->bSubslotSize;
-                bitResolution = m_formatIIITypeDescriptor->bBitResolution;
             }
             for (ULONG index = 0; (index < GetNumEndpoints() && (m_usbAudioDataFormat == nullptr)); index++)
             {
@@ -3648,8 +3437,6 @@ USBAudioInterfaceInfo::SelectAlternateInterface(
                                  * @param bInterval         bInterval from the Endpoint Descriptor (typically 1 for ISO)
                                  * @param wMaxPacketSize    wMaxPacketSize from the Endpoint Descriptor
                                  *                          - USB 2.0: Bits 10..0 (size) / Bits 12..11 (additional transactions: 0-2)
-                                 *                          - USB 3.0: Packet size (e.g., 1024 bytes)
-                                 * @param wBytesPerInterval wBytesPerInterval from the SuperSpeed Companion Descriptor (USB 3.0 only / 0-1024)
                                  * @param bNrChannels       Number of channels (e.g., AS Interface)
                                  * @param bSubslotSize      Bytes per sample per channel (e.g., AS Format Type; 24-bit=3, 32-bit=4)
                                  *
@@ -3672,55 +3459,27 @@ USBAudioInterfaceInfo::SelectAlternateInterface(
                                     ULONGLONG maxBandwidth = 0;
 
                                     USHORT wMaxPacketSize = 0;
-                                    USHORT bytesPerInterval = 0;
                                     for (ULONG endpointIndex = 0; endpointIndex < usbAudioStreamInterface->GetNumEndpoints(); endpointIndex++)
                                     {
                                         UCHAR endpointAddress = 0;
                                         if (usbAudioStreamInterface->GetEndpointAddress(endpointIndex, endpointAddress) && (endpointAddress == currentSettings.EndpointAddress))
                                         {
                                             usbAudioStreamInterface->GetMaxPacketSize(endpointIndex, wMaxPacketSize);
-                                            usbAudioStreamInterface->GetBytesPerInterval(endpointIndex, bytesPerInterval);
                                             break;
                                         }
                                     }
 
-                                    if (deviceContext->IsDeviceSuperSpeed && deviceContext->SuperSpeedCompatible)
-                                    {
-                                        // --- USB 3.0 (SuperSpeed) ---
-                                        // Frame period: 125us (8000 times/sec)
-                                        // transfersPerSecond = 8000 / (2 ^ (interval - 1))
-                                        ULONG transfersPerSecond = 8000 >> (interval - 1);
+                                    // --- USB 2.0 (High-Speed) ---
+                                    // Frame period: 125us (8000 times/sec)
+                                    // transfersPerSecond = 8000 / (2 ^ (interval - 1))
+                                    ULONG transfersPerSecond = 8000 >> (interval - 1);
+                                    // Get the number of additional transactions from the upper bits of wMaxPacketSize (Bits 12..11)
+                                    ULONG packetSize = wMaxPacketSize & 0x07FF;                   // Bits 10..0
+                                    UCHAR additionalTransactions = (wMaxPacketSize >> 11) & 0x03; // Bits 12..11
 
-                                        maxBandwidth = (ULONGLONG)transfersPerSecond * bytesPerInterval;
+                                    maxBandwidth = (ULONGLONG)transfersPerSecond * packetSize * (1 + additionalTransactions);
 
-                                        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - Super Speed: maxBandwidth %llu, transfersPerSecond %lu, bytesPerInterval %lu.", maxBandwidth, transfersPerSecond, bytesPerInterval);
-                                    }
-                                    else if (deviceContext->IsDeviceHighSpeed)
-                                    {
-                                        // --- USB 2.0 (High-Speed) ---
-                                        // Frame period: 125us (8000 times/sec)
-                                        // transfersPerSecond = 8000 / (2 ^ (interval - 1))
-                                        ULONG transfersPerSecond = 8000 >> (interval - 1);
-                                        // Get the number of additional transactions from the upper bits of wMaxPacketSize (Bits 12..11)
-                                        ULONG packetSize = wMaxPacketSize & 0x07FF;                   // Bits 10..0
-                                        UCHAR additionalTransactions = (wMaxPacketSize >> 11) & 0x03; // Bits 12..11
-
-                                        maxBandwidth = (ULONGLONG)transfersPerSecond * packetSize * (1 + additionalTransactions);
-
-                                        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - High Speed: maxBandwidth %llu, transfersPerSecond %lu, packetSize %lu, additionalTransactions %u.", maxBandwidth, transfersPerSecond, packetSize, additionalTransactions);
-                                    }
-                                    else
-                                    {
-                                        // --- USB 1.0 / 1.1 (Full-Speed) ---
-                                        // Frame period: 1ms (1000 times/sec)
-                                        // transfersPerSecond = 1000 / bInterval
-                                        ULONG transfersPerSecond = 1000 / interval;
-                                        ULONG packetSize = wMaxPacketSize & 0x07FF; // Bits 10..0
-
-                                        maxBandwidth = (ULONGLONG)transfersPerSecond * packetSize;
-
-                                        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - Full Speed: maxBandwidth %llu, transfersPerSecond %lu, packetSize %lu.", maxBandwidth, transfersPerSecond, packetSize);
-                                    }
+                                    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - High Speed: maxBandwidth %llu, transfersPerSecond %lu, packetSize %lu, additionalTransactions %u.", maxBandwidth, transfersPerSecond, packetSize, additionalTransactions);
 
                                     // Theoretical maximum sample rate (Hz)
                                     currentSettings.CalcMaxSampleRate = (ULONG)(maxBandwidth / frameSize);
@@ -4105,7 +3864,7 @@ Return Value:
     const ULONG previousSampleRate = sampleRate;
 
     // An external clock sets the rate. Going on with a different one would play at the wrong speed.
-    if (Ka6IsSupportedDevice(m_deviceContext) && (sampleRate != desiredSampleRate) && !CanSetSampleFrequency())
+    if ((sampleRate != desiredSampleRate) && !CanSetSampleFrequency())
     {
         RETURN_NTSTATUS_IF_FAILED(STATUS_NOT_SUPPORTED);
     }
@@ -5124,37 +4883,6 @@ USBAudioConfiguration::ParseEndpointDescriptor(PUSB_ENDPOINT_DESCRIPTOR descript
 _Use_decl_annotations_
 PAGED_CODE_SEG
 NTSTATUS
-USBAudioConfiguration::ParseEndpointCompanionDescriptor(PUSB_SUPERSPEED_ENDPOINT_COMPANION_DESCRIPTOR descriptor, USBAudioInterface *& lastInterface)
-{
-    NTSTATUS status = STATUS_SUCCESS;
-
-    PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Entry");
-
-    RETURN_NTSTATUS_IF_TRUE(descriptor == nullptr, STATUS_INVALID_PARAMETER);
-    // If the interface is not supported, skip this processing but complete normally.
-    RETURN_NTSTATUS_IF_TRUE(lastInterface == nullptr, STATUS_SUCCESS);
-    RETURN_NTSTATUS_IF_TRUE(descriptor->bLength != NS_USBAudio::SIZE_OF_USB_SSENDPOINT_COMPANION_DESCRIPTOR, STATUS_DEVICE_DATA_ERROR);
-
-    if ((lastInterface != nullptr) && (descriptor->bLength >= NS_USBAudio::SIZE_OF_USB_SSENDPOINT_COMPANION_DESCRIPTOR))
-    {
-        status = lastInterface->SetEndpointCompanion(descriptor);
-
-        if (NT_SUCCESS(status))
-        {
-            m_deviceContext->SuperSpeedCompatible = true;
-        }
-    }
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Exit %!STATUS!", status);
-
-    return status;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
 USBAudioConfiguration::ParseCSInterface(const NS_USBAudio::PCS_GENERIC_AUDIO_DESCRIPTOR descriptor, USBAudioInterface *& lastInterface)
 {
     NTSTATUS status = STATUS_SUCCESS;
@@ -5394,9 +5122,6 @@ USBAudioConfiguration::ParseDescriptors(PUSB_CONFIGURATION_DESCRIPTOR usbConfigu
                     break;
                 case USB_ENDPOINT_DESCRIPTOR_TYPE:
                     status = ParseEndpointDescriptor((PUSB_ENDPOINT_DESCRIPTOR)commonDescriptor, lastInterface);
-                    break;
-                case USB_SUPERSPEED_ENDPOINT_COMPANION_DESCRIPTOR_TYPE:
-                    status = ParseEndpointCompanionDescriptor((PUSB_SUPERSPEED_ENDPOINT_COMPANION_DESCRIPTOR)commonDescriptor, lastInterface);
                     break;
                 case NS_USBAudio0200::CS_INTERFACE:
                     status = ParseCSInterface((NS_USBAudio::PCS_GENERIC_AUDIO_DESCRIPTOR)commonDescriptor, lastInterface);

@@ -28,7 +28,6 @@ Environment:
 #include "Private.h"
 #include "Common.h"
 #include "DeviceControl.h"
-#include "AudioFormats.h"
 #include "ErrorStatistics.h"
 #include "USBAudioDataFormat.h"
 #include "CircuitHelper.h"
@@ -229,106 +228,21 @@ bool USBAudioDataFormat::IsSupportedFormat(
     _In_ ULONG format
 )
 {
-    bool isSupportedFormat = false;
-
     PAGED_CODE();
 
-    for (ULONG formatMask = 0x01; (formatMask != 0) && !isSupportedFormat; formatMask <<= 1)
-    {
-        switch (formatType)
-        {
-        case NS_USBAudio0200::FORMAT_TYPE_I:
-            switch (format & formatMask)
-            {
-            case NS_USBAudio0200::PCM:
-                isSupportedFormat = true;
-                break;
-            case NS_USBAudio0200::PCM8:
-                // TBD
-                break;
-            case NS_USBAudio0200::IEEE_FLOAT:
-                isSupportedFormat = true;
-                break;
-            default:
-                break;
-            }
-            break;
-        case NS_USBAudio0200::FORMAT_TYPE_III:
-            switch (format & formatMask)
-            {
-            case NS_USBAudio0200::IEC61937_AC_3:
-            // case NS_USBAudio0200::IEC61937_MPEG_2_AAC_ADTS:
-            case NS_USBAudio0200::IEC61937_DTS_I:
-            case NS_USBAudio0200::IEC61937_DTS_II:
-            case NS_USBAudio0200::IEC61937_DTS_III:
-            case NS_USBAudio0200::TYPE_III_WMA:
-                isSupportedFormat = true;
-                break;
-            default:
-                break;
-            }
-        }
-    }
-
-    return isSupportedFormat;
+    return (formatType == NS_USBAudio0200::FORMAT_TYPE_I) && ((format & NS_USBAudio0200::PCM) != 0);
 }
 
 PAGED_CODE_SEG
 _Use_decl_annotations_
 UACSampleFormat USBAudioDataFormat::ConvertFormatToSampleFormat(
-    _In_ ULONG formatType,
-    _In_ ULONG format
+    _In_ ULONG /* formatType */,
+    _In_ ULONG /* format */
 )
 {
     PAGED_CODE();
 
-    UACSampleFormat sampleFormat = UACSampleFormat::UAC_SAMPLE_FORMAT_PCM;
-
-    switch (formatType)
-    {
-    case NS_USBAudio0200::FORMAT_TYPE_I:
-        switch (format)
-        {
-        case NS_USBAudio0200::PCM:
-            sampleFormat = UACSampleFormat::UAC_SAMPLE_FORMAT_PCM;
-            break;
-        case NS_USBAudio0200::PCM8:
-            sampleFormat = UACSampleFormat::UAC_SAMPLE_FORMAT_PCM8;
-            break;
-        case NS_USBAudio0200::IEEE_FLOAT:
-            sampleFormat = UACSampleFormat::UAC_SAMPLE_FORMAT_IEEE_FLOAT;
-            break;
-        default:
-            break;
-        }
-        break;
-    case NS_USBAudio0200::FORMAT_TYPE_III:
-        switch (format)
-        {
-        case NS_USBAudio0200::IEC61937_AC_3:
-            sampleFormat = UACSampleFormat::UAC_SAMPLE_FORMAT_IEC61937_AC_3;
-            break;
-        case NS_USBAudio0200::IEC61937_MPEG_2_AAC_ADTS:
-            sampleFormat = UACSampleFormat::UAC_SAMPLE_FORMAT_IEC61937_MPEG_2_AAC_ADTS;
-            break;
-        case NS_USBAudio0200::IEC61937_DTS_I:
-            sampleFormat = UACSampleFormat::UAC_SAMPLE_FORMAT_IEC61937_DTS_I;
-            break;
-        case NS_USBAudio0200::IEC61937_DTS_II:
-            sampleFormat = UACSampleFormat::UAC_SAMPLE_FORMAT_IEC61937_DTS_II;
-            break;
-        case NS_USBAudio0200::IEC61937_DTS_III:
-            sampleFormat = UACSampleFormat::UAC_SAMPLE_FORMAT_IEC61937_DTS_III;
-            break;
-        case NS_USBAudio0200::TYPE_III_WMA:
-            sampleFormat = UACSampleFormat::UAC_SAMPLE_FORMAT_TYPE_III_WMA;
-            break;
-        default:
-            break;
-        }
-    }
-
-    return sampleFormat;
+    return UACSampleFormat::UAC_SAMPLE_FORMAT_PCM; // the only one the KA6 has
 }
 
 PAGED_CODE_SEG
@@ -339,57 +253,12 @@ NTSTATUS USBAudioDataFormat::ConvertFormatToSampleFormat(
     ULONG &         format
 )
 {
-    NTSTATUS status = STATUS_SUCCESS;
-
     PAGED_CODE();
 
-    switch (sampleFormat)
-    {
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_PCM:
-        formatType = NS_USBAudio0200::FORMAT_TYPE_I;
-        format = NS_USBAudio0200::PCM;
-        break;
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_PCM8:
-        formatType = NS_USBAudio0200::FORMAT_TYPE_I;
-        format = NS_USBAudio0200::PCM8;
-        break;
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_IEEE_FLOAT:
-        formatType = NS_USBAudio0200::FORMAT_TYPE_I;
-        format = NS_USBAudio0200::IEEE_FLOAT;
-        break;
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_IEC61937_AC_3:
-        formatType = NS_USBAudio0200::FORMAT_TYPE_III;
-        format = NS_USBAudio0200::IEC61937_AC_3;
-        break;
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_IEC61937_MPEG_2_AAC_ADTS:
-        formatType = NS_USBAudio0200::FORMAT_TYPE_III;
-        format = NS_USBAudio0200::IEC61937_MPEG_2_AAC_ADTS;
-        break;
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_IEC61937_DTS_I:
-        formatType = NS_USBAudio0200::FORMAT_TYPE_III;
-        format = NS_USBAudio0200::IEC61937_DTS_I;
-        break;
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_IEC61937_DTS_II:
-        formatType = NS_USBAudio0200::FORMAT_TYPE_III;
-        format = NS_USBAudio0200::IEC61937_DTS_II;
-        break;
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_IEC61937_DTS_III:
-        formatType = NS_USBAudio0200::FORMAT_TYPE_III;
-        format = NS_USBAudio0200::IEC61937_DTS_III;
-        break;
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_TYPE_III_WMA:
-        formatType = NS_USBAudio0200::FORMAT_TYPE_III;
-        format = NS_USBAudio0200::TYPE_III_WMA;
-        break;
-    default:
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_DSD_SINGLE:
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_DSD_DOUBLE:
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_DSD_NATIVE:
-        status = STATUS_INVALID_PARAMETER;
-        break;
-    }
+    formatType = NS_USBAudio0200::FORMAT_TYPE_I;
+    format = NS_USBAudio0200::PCM;
 
-    return status;
+    return (sampleFormat == UACSampleFormat::UAC_SAMPLE_FORMAT_PCM) ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
 }
 
 PAGED_CODE_SEG
@@ -453,19 +322,6 @@ USBAudioDataFormat::ConverSampleFormatToSampleType(
             break;
         }
         break;
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_IEEE_FLOAT:
-        if ((bytesPerSample == 4) && (validBitsPerSample == 32))
-        {
-            sampleType = UACSampleType::UACSTFloat32LSB;
-        }
-        break;
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_IEC61937_AC_3:
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_IEC61937_MPEG_2_AAC_ADTS:
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_IEC61937_DTS_I:
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_IEC61937_DTS_II:
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_IEC61937_DTS_III:
-    case UACSampleFormat::UAC_SAMPLE_FORMAT_TYPE_III_WMA:
-        // ASIO does not support these sample formats.
     default:
         sampleType = UACSampleType::UACSTLastEntry;
         break;
@@ -548,10 +404,6 @@ NTSTATUS USBAudioDataFormat::BuildWaveFormatExtensible(
     {
         size = sizeof(KSDATAFORMAT_WAVEFORMATEXTENSIBLE);
     }
-    else if (formatType == NS_USBAudio0200::FORMAT_TYPE_III)
-    {
-        size = sizeof(KSDATAFORMAT_WAVEFORMATEXTENSIBLE) + (sizeof(WAVEFORMATEXTENSIBLE_IEC61937) - sizeof(WAVEFORMATEXTENSIBLE));
-    }
     else
     {
         status = STATUS_INVALID_PARAMETER;
@@ -602,163 +454,6 @@ NTSTATUS USBAudioDataFormat::BuildWaveFormatExtensible(
             }
             ksDataFormatWaveFormatExtensible->WaveFormatExt.SubFormat = *ksDataFormatSubType;
             status = STATUS_SUCCESS;
-        }
-        else if (formatType == NS_USBAudio0200::FORMAT_TYPE_III)
-        {
-            //
-            // https://learn.microsoft.com/en-us/windows/win32/coreaudio/representing-formats-for-iec-61937-transmissions
-            //
-            static_assert((sizeof(WAVEFORMATEXTENSIBLE_IEC61937) - sizeof(WAVEFORMATEX)) == 34);
-            if (bytesPerSample == 2)
-            {
-                switch (format)
-                {
-                case NS_USBAudio0200::IEC61937_AC_3:
-                    if (channels == 2)
-                    {
-                        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - IEC61937_AC_3, %u, %u, %u, %u, %u, 0x%x", sampleRate, channels, bytesPerSample, validBits, formatType, format);
-                        *ksDataFormatWaveFormatExtensible = DolbyDigital;
-                        ksDataFormatWaveFormatExtensible->DataFormat.FormatSize = size;
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE_IEC61937) - sizeof(WAVEFORMATEX);
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.nChannels = static_cast<WORD>(channels);
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.nSamplesPerSec = sampleRate;
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.nAvgBytesPerSec = channels * bytesPerSample * sampleRate;
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.nBlockAlign = static_cast<WORD>(channels * bytesPerSample);
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.wBitsPerSample = static_cast<WORD>(bytesPerSample * 8);
-                        ((WAVEFORMATEXTENSIBLE_IEC61937 *)&(ksDataFormatWaveFormatExtensible->WaveFormatExt))->dwEncodedSamplesPerSec = sampleRate;
-                        // WaveFormatEx.FormatExt.dwChannelMask = KSAUDIO_SPEAKER_STEREO
-                        ((WAVEFORMATEXTENSIBLE_IEC61937 *)&(ksDataFormatWaveFormatExtensible->WaveFormatExt))->dwEncodedChannelCount = GetChannelsFromMask(ksDataFormatWaveFormatExtensible->WaveFormatExt.dwChannelMask);
-                        ((WAVEFORMATEXTENSIBLE_IEC61937 *)&(ksDataFormatWaveFormatExtensible->WaveFormatExt))->dwAverageBytesPerSec = 0;
-                        status = STATUS_SUCCESS;
-                    }
-                    else
-                    {
-                        status = STATUS_NOT_SUPPORTED;
-                    }
-                    break;
-                case NS_USBAudio0200::IEC61937_MPEG_2_AAC_ADTS:
-                    if (channels == 2)
-                    {
-                        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - IEC61937_MPEG_2_AAC_ADTS, %u, %u, %u, %u, %u, 0x%x", sampleRate, channels, bytesPerSample, validBits, formatType, format);
-                        *ksDataFormatWaveFormatExtensible = AacAdts;
-                        ksDataFormatWaveFormatExtensible->DataFormat.FormatSize = size;
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE_IEC61937) - sizeof(WAVEFORMATEX);
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.nChannels = static_cast<WORD>(channels);
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.nSamplesPerSec = sampleRate;
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.nAvgBytesPerSec = channels * bytesPerSample * sampleRate;
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.nBlockAlign = static_cast<WORD>(channels * bytesPerSample);
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.wBitsPerSample = static_cast<WORD>(bytesPerSample * 8);
-                        ((WAVEFORMATEXTENSIBLE_IEC61937 *)&(ksDataFormatWaveFormatExtensible->WaveFormatExt))->dwEncodedSamplesPerSec = sampleRate;
-                        // WaveFormatEx.FormatExt.dwChannelMask = KSAUDIO_SPEAKER_STEREO
-                        ((WAVEFORMATEXTENSIBLE_IEC61937 *)&(ksDataFormatWaveFormatExtensible->WaveFormatExt))->dwEncodedChannelCount = GetChannelsFromMask(ksDataFormatWaveFormatExtensible->WaveFormatExt.dwChannelMask);
-                        ((WAVEFORMATEXTENSIBLE_IEC61937 *)&(ksDataFormatWaveFormatExtensible->WaveFormatExt))->dwAverageBytesPerSec = 0;
-                        status = STATUS_SUCCESS;
-                    }
-                    else
-                    {
-                        status = STATUS_NOT_SUPPORTED;
-                    }
-                    break;
-                case NS_USBAudio0200::IEC61937_DTS_I:
-                    if (channels == 2)
-                    {
-                        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - IEC61937_DTS_I, %u, %u, %u, %u, %u, 0x%x", sampleRate, channels, bytesPerSample, validBits, formatType, format);
-                        *ksDataFormatWaveFormatExtensible = DtsSurround;
-                        ksDataFormatWaveFormatExtensible->DataFormat.FormatSize = size;
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE_IEC61937) - sizeof(WAVEFORMATEX);
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.nChannels = static_cast<WORD>(channels);
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.nSamplesPerSec = sampleRate;
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.nAvgBytesPerSec = channels * bytesPerSample * sampleRate;
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.nBlockAlign = static_cast<WORD>(channels * bytesPerSample);
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.wBitsPerSample = static_cast<WORD>(bytesPerSample * 8);
-                        ((WAVEFORMATEXTENSIBLE_IEC61937 *)&(ksDataFormatWaveFormatExtensible->WaveFormatExt))->dwEncodedSamplesPerSec = sampleRate;
-                        // WaveFormatEx.FormatExt.dwChannelMask = KSAUDIO_SPEAKER_STEREO
-                        ((WAVEFORMATEXTENSIBLE_IEC61937 *)&(ksDataFormatWaveFormatExtensible->WaveFormatExt))->dwEncodedChannelCount = GetChannelsFromMask(ksDataFormatWaveFormatExtensible->WaveFormatExt.dwChannelMask);
-                        ((WAVEFORMATEXTENSIBLE_IEC61937 *)&(ksDataFormatWaveFormatExtensible->WaveFormatExt))->dwAverageBytesPerSec = 0;
-                        status = STATUS_SUCCESS;
-                    }
-                    else
-                    {
-                        status = STATUS_NOT_SUPPORTED;
-                    }
-                    break;
-                case NS_USBAudio0200::IEC61937_DTS_II:
-                    if (channels == 8)
-                    {
-                        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - IEC61937_DTS_II, %u, %u, %u, %u, %u, 0x%x", sampleRate, channels, bytesPerSample, validBits, formatType, format);
-                        *ksDataFormatWaveFormatExtensible = DtsHD;
-                        ksDataFormatWaveFormatExtensible->DataFormat.FormatSize = size;
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE_IEC61937) - sizeof(WAVEFORMATEX);
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.nChannels = static_cast<WORD>(channels);
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.nSamplesPerSec = sampleRate;
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.nAvgBytesPerSec = channels * bytesPerSample * sampleRate;
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.nBlockAlign = static_cast<WORD>(channels * bytesPerSample);
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.wBitsPerSample = static_cast<WORD>(bytesPerSample * 8);
-                        ((WAVEFORMATEXTENSIBLE_IEC61937 *)&(ksDataFormatWaveFormatExtensible->WaveFormatExt))->dwEncodedSamplesPerSec = sampleRate;
-                        // WaveFormatEx.FormatExt.dwChannelMask = KSAUDIO_SPEAKER_7POINT1
-                        ((WAVEFORMATEXTENSIBLE_IEC61937 *)&(ksDataFormatWaveFormatExtensible->WaveFormatExt))->dwEncodedChannelCount = GetChannelsFromMask(ksDataFormatWaveFormatExtensible->WaveFormatExt.dwChannelMask);
-                        ((WAVEFORMATEXTENSIBLE_IEC61937 *)&(ksDataFormatWaveFormatExtensible->WaveFormatExt))->dwAverageBytesPerSec = 0;
-                        status = STATUS_SUCCESS;
-                    }
-                    else
-                    {
-                        status = STATUS_NOT_SUPPORTED;
-                    }
-                    break;
-                case NS_USBAudio0200::IEC61937_DTS_III:
-                    if (channels == 8)
-                    {
-                        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - IEC61937_DTS_III, %u, %u, %u, %u, %u, 0x%x", sampleRate, channels, bytesPerSample, validBits, formatType, format);
-                        *ksDataFormatWaveFormatExtensible = DtsXE1;
-                        ksDataFormatWaveFormatExtensible->DataFormat.FormatSize = size;
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE_IEC61937) - sizeof(WAVEFORMATEX);
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.nChannels = static_cast<WORD>(channels);
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.nSamplesPerSec = sampleRate;
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.nAvgBytesPerSec = channels * bytesPerSample * sampleRate;
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.nBlockAlign = static_cast<WORD>(channels * bytesPerSample);
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.wBitsPerSample = static_cast<WORD>(bytesPerSample * 8);
-                        ((WAVEFORMATEXTENSIBLE_IEC61937 *)&(ksDataFormatWaveFormatExtensible->WaveFormatExt))->dwEncodedSamplesPerSec = sampleRate;
-                        // WaveFormatEx.FormatExt.dwChannelMask = KSAUDIO_SPEAKER_7POINT1
-                        ((WAVEFORMATEXTENSIBLE_IEC61937 *)&(ksDataFormatWaveFormatExtensible->WaveFormatExt))->dwEncodedChannelCount = GetChannelsFromMask(ksDataFormatWaveFormatExtensible->WaveFormatExt.dwChannelMask);
-                        ((WAVEFORMATEXTENSIBLE_IEC61937 *)&(ksDataFormatWaveFormatExtensible->WaveFormatExt))->dwAverageBytesPerSec = 0;
-                        status = STATUS_SUCCESS;
-                    }
-                    else
-                    {
-                        status = STATUS_NOT_SUPPORTED;
-                    }
-                    break;
-                case NS_USBAudio0200::TYPE_III_WMA:
-                    if (channels == 2)
-                    {
-                        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - TYPE_III_WMA, %u, %u, %u, %u, %u, 0x%x", sampleRate, channels, bytesPerSample, validBits, formatType, format);
-                        *ksDataFormatWaveFormatExtensible = WMAPro;
-                        ksDataFormatWaveFormatExtensible->DataFormat.FormatSize = size;
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE_IEC61937) - sizeof(WAVEFORMATEX);
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.nChannels = static_cast<WORD>(channels);
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.nSamplesPerSec = sampleRate;
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.nAvgBytesPerSec = channels * bytesPerSample * sampleRate;
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.nBlockAlign = static_cast<WORD>(channels * bytesPerSample);
-                        ksDataFormatWaveFormatExtensible->WaveFormatExt.Format.wBitsPerSample = static_cast<WORD>(bytesPerSample * 8);
-                        ((WAVEFORMATEXTENSIBLE_IEC61937 *)&(ksDataFormatWaveFormatExtensible->WaveFormatExt))->dwEncodedSamplesPerSec = sampleRate;
-                        // WaveFormatEx.FormatExt.dwChannelMask = KSAUDIO_SPEAKER_5POINT1
-                        ((WAVEFORMATEXTENSIBLE_IEC61937 *)&(ksDataFormatWaveFormatExtensible->WaveFormatExt))->dwEncodedChannelCount = GetChannelsFromMask(ksDataFormatWaveFormatExtensible->WaveFormatExt.dwChannelMask);
-                        ((WAVEFORMATEXTENSIBLE_IEC61937 *)&(ksDataFormatWaveFormatExtensible->WaveFormatExt))->dwAverageBytesPerSec = 0;
-                        status = STATUS_SUCCESS;
-                    }
-                    else
-                    {
-                        status = STATUS_NOT_SUPPORTED;
-                    }
-                    break;
-                default:
-                    break;
-                }
-            }
-            else
-            {
-                status = STATUS_NOT_SUPPORTED;
-            }
         }
     }
 

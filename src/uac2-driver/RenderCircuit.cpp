@@ -29,7 +29,6 @@ Environment:
 #include <ks.h>
 #include <mmsystem.h>
 #include <ksmedia.h>
-#include "AudioFormats.h"
 #include "StreamEngine.h"
 #include "CircuitHelper.h"
 #include "Device.h"

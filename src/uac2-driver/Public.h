@@ -47,7 +47,6 @@ EXTERN_C_START
 #define NONPAGED_CODE_SEG __declspec(code_seg("NOPAGE"))
 #endif
 
-
 #define UAC_MAX_CLASSIC_FRAMES_PER_IRP       32
 #define UAC_MIN_MAX_IRP_NUMBER               2
 #define UAC_MAX_PRE_SEND_FRAMES              1000
@@ -57,19 +56,10 @@ EXTERN_C_START
 #define UAC_MAX_ASIO_CHANNEL                 64
 #define UAC_MAX_CLOCK_SOURCE                 32
 
-
 #define UAC_MAX_SERIAL_NUMBER_LENGTH         128
 #define UAC_MAX_CHANNEL_NAME_LENGTH          32
 #define UAC_MAX_CLOCK_SOURCE_NAME_LENGTH     32
 #define UAC_MAX_DETECTED_ERROR               9
-
-
-
-#define DSD_ZERO_BYTE                        0x96
-#define DSD_ZERO_WORD                        0x9696
-
-
-
 
 //
 // Define an Interface Guid so that app can find the device and talk to it.

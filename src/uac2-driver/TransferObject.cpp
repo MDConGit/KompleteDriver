@@ -405,23 +405,9 @@ TransferObject::SetUrbIsochronousParametersInput(
 
         RETURN_NTSTATUS_IF_TRUE_ACTION(pipeContext->TransferSizePerFrame == 0, status = STATUS_UNSUCCESSFUL, status);
 
-        if (m_deviceContext->IsDeviceSuperSpeed && m_deviceContext->SuperSpeedCompatible)
-        {
-            RETURN_NTSTATUS_IF_TRUE_ACTION(pipeContext->TransferSizePerMicroframe == 0, status = STATUS_UNSUCCESSFUL, status);
-            numberOfFrames = TotalLength / pipeContext->TransferSizePerFrame;
-            numberOfPackets = TotalLength / pipeContext->TransferSizePerMicroframe;
-        }
-        else if (m_deviceContext->IsDeviceHighSpeed)
-        {
-            RETURN_NTSTATUS_IF_TRUE_ACTION(pipeContext->TransferSizePerMicroframe == 0, status = STATUS_UNSUCCESSFUL, status);
-            numberOfFrames = TotalLength / pipeContext->TransferSizePerFrame;
-            numberOfPackets = TotalLength / pipeContext->TransferSizePerMicroframe;
-        }
-        else
-        {
-            numberOfPackets = TotalLength / pipeContext->TransferSizePerFrame;
-            numberOfFrames = numberOfPackets;
-        }
+        RETURN_NTSTATUS_IF_TRUE_ACTION(pipeContext->TransferSizePerMicroframe == 0, status = STATUS_UNSUCCESSFUL, status);
+        numberOfFrames = TotalLength / pipeContext->TransferSizePerFrame;
+        numberOfPackets = TotalLength / pipeContext->TransferSizePerMicroframe;
 
         // TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "old UrbIsochronousTransfer.Hdr.Length           = %u", GET_ISO_URB_SIZE(numberOfPackets));
         // TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "old UrbIsochronousTransfer.TransferBufferLength = %u", TotalLength);
@@ -591,23 +577,9 @@ TransferObject::SetUrbIsochronousParametersOutput(
 
         RETURN_NTSTATUS_IF_TRUE_ACTION(pipeContext->TransferSizePerFrame == 0, status = STATUS_UNSUCCESSFUL, status);
 
-        if (m_deviceContext->IsDeviceSuperSpeed && m_deviceContext->SuperSpeedCompatible)
-        {
-            RETURN_NTSTATUS_IF_TRUE_ACTION(pipeContext->TransferSizePerMicroframe == 0, status = STATUS_UNSUCCESSFUL, status);
-            numberOfFrames = TotalLength / pipeContext->TransferSizePerFrame;
-            numberOfPackets = TotalLength / pipeContext->TransferSizePerMicroframe;
-        }
-        else if (m_deviceContext->IsDeviceHighSpeed)
-        {
-            RETURN_NTSTATUS_IF_TRUE_ACTION(pipeContext->TransferSizePerMicroframe == 0, status = STATUS_UNSUCCESSFUL, status);
-            numberOfFrames = TotalLength / pipeContext->TransferSizePerFrame;
-            numberOfPackets = TotalLength / pipeContext->TransferSizePerMicroframe;
-        }
-        else
-        {
-            numberOfPackets = TotalLength / pipeContext->TransferSizePerFrame;
-            numberOfFrames = numberOfPackets;
-        }
+        RETURN_NTSTATUS_IF_TRUE_ACTION(pipeContext->TransferSizePerMicroframe == 0, status = STATUS_UNSUCCESSFUL, status);
+        numberOfFrames = TotalLength / pipeContext->TransferSizePerFrame;
+        numberOfPackets = TotalLength / pipeContext->TransferSizePerMicroframe;
 
         // TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "old UrbIsochronousTransfer.Hdr.Length           = %u", GET_ISO_URB_SIZE(numberOfPackets));
         // TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "old UrbIsochronousTransfer.TransferBufferLength = %u", TotalLength);
@@ -787,34 +759,17 @@ TransferObject::SetUrbIsochronousParametersFeedback(
 
         RETURN_NTSTATUS_IF_TRUE_ACTION(pipeContext->TransferSizePerFrame == 0, status = STATUS_UNSUCCESSFUL, status);
 
-        if (m_deviceContext->IsDeviceSuperSpeed && m_deviceContext->SuperSpeedCompatible)
-        {
-            RETURN_NTSTATUS_IF_TRUE_ACTION(pipeContext->TransferSizePerMicroframe == 0, status = STATUS_UNSUCCESSFUL, status);
-            numberOfFrames = TotalLength / pipeContext->TransferSizePerFrame;
-            numberOfPackets = TotalLength / pipeContext->TransferSizePerMicroframe;
-        }
-        else if (m_deviceContext->IsDeviceHighSpeed)
-        {
-            RETURN_NTSTATUS_IF_TRUE_ACTION(pipeContext->TransferSizePerMicroframe == 0, status = STATUS_UNSUCCESSFUL, status);
-            numberOfFrames = TotalLength / pipeContext->TransferSizePerFrame;
-            numberOfPackets = TotalLength / pipeContext->TransferSizePerMicroframe;
-        }
-        else
-        {
-            numberOfPackets = TotalLength / pipeContext->TransferSizePerFrame;
-            numberOfFrames = numberOfPackets;
-        }
+        RETURN_NTSTATUS_IF_TRUE_ACTION(pipeContext->TransferSizePerMicroframe == 0, status = STATUS_UNSUCCESSFUL, status);
+        numberOfFrames = TotalLength / pipeContext->TransferSizePerFrame;
+        numberOfPackets = TotalLength / pipeContext->TransferSizePerMicroframe;
 
         // TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "old UrbIsochronousTransfer.Hdr.Length           = %u", GET_ISO_URB_SIZE(numberOfPackets));
         // TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "old UrbIsochronousTransfer.TransferBufferLength = %u", TotalLength);
         // TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "old UrbIsochronousTransfer.NumberOfPackets      = %u", numberOfPackets);
     }
 
-    if (Ka6IsDevice(m_deviceContext))
-    {
-        // Anything found here after the transfer was put there by the transfer.
-        RtlZeroMemory(m_dataBuffer, static_cast<SIZE_T>(m_numIsoPackets) * m_isoPacketSize);
-    }
+    // Anything found here after the transfer was put there by the transfer.
+    RtlZeroMemory(m_dataBuffer, static_cast<SIZE_T>(m_numIsoPackets) * m_isoPacketSize);
 
     m_urb->UrbIsochronousTransfer.StartFrame = startFrame;
     m_urb->UrbIsochronousTransfer.Hdr.Length = (USHORT)siz;
@@ -1277,21 +1232,18 @@ void TransferObject::RecordIsoPacketLength()
     ASSERT(m_urb != nullptr);
     ASSERT(m_urb->UrbIsochronousTransfer.NumberOfPackets == m_numIsoPackets);
 
-    if (Ka6IsDevice(m_deviceContext))
+    WdfSpinLockAcquire(m_spinLock);
+    m_ka6Marked = false; // the results below are final
+    for (ULONG i = 0; i < min(m_ka6EarlyCount, m_numIsoPackets); ++i)
     {
-        WdfSpinLockAcquire(m_spinLock);
-        m_ka6Marked = false; // the results below are final
-        for (ULONG i = 0; i < min(m_ka6EarlyCount, m_numIsoPackets); ++i)
+        const bool sameLength = (m_ka6EarlyLength[i] == m_urb->UrbIsochronousTransfer.IsoPacket[i].Length);
+        if (!sameLength || (m_ka6HasCheck[i] && (m_ka6Check[i] != Ka6GetCheck(i, m_ka6EarlyLength[i]))))
         {
-            const bool sameLength = (m_ka6EarlyLength[i] == m_urb->UrbIsochronousTransfer.IsoPacket[i].Length);
-            if (!sameLength || (m_ka6HasCheck[i] && (m_ka6Check[i] != Ka6GetCheck(i, m_ka6EarlyLength[i]))))
-            {
-                InterlockedIncrement(&m_deviceContext->Ka6EarlyWrong);
-            }
+            InterlockedIncrement(&m_deviceContext->Ka6EarlyWrong);
         }
-        m_ka6EarlyCount = 0;
-        WdfSpinLockRelease(m_spinLock);
     }
+    m_ka6EarlyCount = 0;
+    WdfSpinLockRelease(m_spinLock);
 
     for (ULONG i = 0; i < m_urb->UrbIsochronousTransfer.NumberOfPackets; ++i)
     {

@@ -144,18 +144,6 @@ static NTSTATUS GetHubCount(
 
 __drv_maxIRQL(PASSIVE_LEVEL)
 PAGED_CODE_SEG
-static NTSTATUS
-GetStackCapability(
-    _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ const GUID *    capabilityType,
-    _In_ ULONG           outputBufferLength,
-    _When_(outputBufferLength == 0, _Pre_null_)
-        _When_(outputBufferLength != 0, _Out_writes_bytes_(outputBufferLength))
-            PUCHAR OutputBuffer
-);
-
-__drv_maxIRQL(PASSIVE_LEVEL)
-PAGED_CODE_SEG
 static NTSTATUS SetInterruptPipeInformation(
     _In_ PDEVICE_CONTEXT deviceContext
 );
@@ -378,8 +366,6 @@ Return Value:
 
     deviceContext->ExcludeD3Cold = WdfFalse;
     deviceContext->IsDeviceRemoteWakeable = false;
-    deviceContext->IsDeviceHighSpeed = false;
-    deviceContext->IsDeviceSuperSpeed = false;
     deviceContext->IsIdleStopSucceeded = FALSE;
 
     deviceContext->ErrorStatistics = ErrorStatistics::Create();
@@ -532,21 +518,8 @@ Return Value:
     //
     // Sets the LatencyOffsetList etc. for this device.
     //
-    if (deviceContext->IsDeviceSuperSpeed)
-    {
-        deviceContext->FramesPerMs = 8;
-        deviceContext->LatencyOffsetList = &(g_LatencyOffsetList[1]);
-    }
-    else if (deviceContext->IsDeviceHighSpeed)
-    {
-        deviceContext->FramesPerMs = 8;
-        deviceContext->LatencyOffsetList = &(g_LatencyOffsetList[1]);
-    }
-    else
-    {
-        deviceContext->FramesPerMs = 1;
-        deviceContext->LatencyOffsetList = &(g_LatencyOffsetList[0]);
-    }
+    deviceContext->FramesPerMs = 8;
+    deviceContext->LatencyOffsetList = &(g_LatencyOffsetList[1]);
 
     // EvtDeviceReleaseHardware deletes this, and the device can be started again without being added again.
     if (deviceContext->ErrorStatistics == nullptr)
@@ -646,11 +619,8 @@ Return Value:
     }
 
     // Audio still works without MIDI, so a failure here is not fatal.
-    if (Ka6IsDevice(deviceContext))
-    {
-        NTSTATUS midiStatus = Ka6MidiPrepareHardware(deviceContext);
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "Ka6MidiPrepareHardware %!STATUS!", midiStatus);
-    }
+    NTSTATUS midiStatus = Ka6MidiPrepareHardware(deviceContext);
+    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "Ka6MidiPrepareHardware %!STATUS!", midiStatus);
 
     if (NT_SUCCESS(status))
     {
@@ -841,16 +811,13 @@ USBAudioAcxDriverEvtDeviceD0Entry(
         TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "WdfIoTargetStart %!STATUS!", status);
     }
 
-    if (Ka6IsDevice(deviceContext))
-    {
-        Ka6SendStartRequest(deviceContext);
-        Ka6MidiD0Entry(deviceContext);
+    Ka6SendStartRequest(deviceContext);
+    Ka6MidiD0Entry(deviceContext);
 
-        // The device may have lost its clock settings while it was powered down.
-        if (previousState != WdfPowerDeviceD3Final)
-        {
-            Ka6RequestClockCheck(deviceContext, KA6_CLOCK_CHECK_POWER_UP);
-        }
+    // The device may have lost its clock settings while it was powered down.
+    if (previousState != WdfPowerDeviceD3Final)
+    {
+        Ka6RequestClockCheck(deviceContext, KA6_CLOCK_CHECK_POWER_UP);
     }
 
     TraceEvents(TRACE_LEVEL_INFORMATION, FLAG_POWER, "%!FUNC! Exit");
@@ -1023,22 +990,17 @@ RetrieveDeviceInformation(
         return status;
     }
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - HcdPortCapabilities = 0x%x, Traits = 0x%x", info.HcdPortCapabilities, info.Traits);
-    deviceContext->IsDeviceHighSpeed = (info.Traits & WDF_USB_DEVICE_TRAIT_AT_HIGH_SPEED) ? true : false;
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, " - DeviceIsHighSpeed: %!bool!", deviceContext->IsDeviceHighSpeed);
+    if ((info.Traits & WDF_USB_DEVICE_TRAIT_AT_HIGH_SPEED) == 0)
+    {
+        // Everything after this counts on eight packets per millisecond. An old USB 1.1 hub would cause this.
+        TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "The device is not connected at high speed.");
+        return STATUS_NOT_SUPPORTED;
+    }
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, " - IsDeviceSelfPowered: %!bool!", (info.Traits & WDF_USB_DEVICE_TRAIT_SELF_POWERED) ? TRUE : FALSE);
 
     deviceContext->IsDeviceRemoteWakeable = (info.Traits & WDF_USB_DEVICE_TRAIT_REMOTE_WAKE_CAPABLE) ? true : false;
 
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, " - IsDeviceRemoteWakeable: %!bool!", deviceContext->IsDeviceRemoteWakeable);
-
-    status = GetStackCapability(deviceContext, &GUID_USB_CAPABILITY_DEVICE_CONNECTION_SUPER_SPEED_COMPATIBLE, 0, nullptr);
-    if (NT_SUCCESS(status))
-    {
-        deviceContext->IsDeviceSuperSpeed = true;
-    }
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, " - DeviceIsSuperSpeed: %!bool!", deviceContext->IsDeviceSuperSpeed);
 
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
 
@@ -1579,50 +1541,6 @@ GetCurrentFrame(
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! frameNumber %u", currentFrameNumber);
 GetCurrentFrame_Exit:
     return currentFrameNumber;
-}
-
-PAGED_CODE_SEG
-static _Use_decl_annotations_
-NTSTATUS
-GetStackCapability(
-    PDEVICE_CONTEXT deviceContext,
-    const GUID *    capabilityType,
-    ULONG           outputBufferLength,
-    PUCHAR          outputBuffer
-)
-/*++
-
-Routine Description:
-
-    The helper routine gets stack's capability.
-
-Arguments:
-
-    deviceContext -
-
-    capabilityType - Pointer to capability type GUID
-
-    outputBufferLength - Length of output buffer
-
-    OutPutBuffer - Output buffer
-
-Return Value:
-
-    NTSTATUS
-
---*/
-{
-    NTSTATUS status = STATUS_SUCCESS;
-
-    PAGED_CODE();
-
-    status = WdfUsbTargetDeviceQueryUsbCapability(deviceContext->UsbDevice, capabilityType, outputBufferLength, outputBuffer, nullptr);
-    if (NT_SUCCESS(status))
-    {
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "WdfUsbTargetDeviceQueryUsbCapability %x", status);
-    }
-
-    return status;
 }
 
 NONPAGED_CODE_SEG
@@ -2962,13 +2880,10 @@ void ReportInternalParameters(
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - Interrupt InterfaceNumber    %d", deviceContext->InterruptMessageProperty.InterfaceNumber);
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - Interrupt EndpointNumber     0x%d", deviceContext->InterruptMessageProperty.EndpointNumber);
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - Interrupt Interval           %d", deviceContext->InterruptMessageProperty.Interval);
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - IsDeviceHighSpeed            %!bool!", deviceContext->IsDeviceHighSpeed);
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - IsDeviceSuperSpeed           %!bool!", deviceContext->IsDeviceSuperSpeed);
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - NumberOfConfiguredInterfaces %d", deviceContext->NumberOfConfiguredInterfaces);
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - DeviceName                   %ws", deviceContext->DeviceName);
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - SerialNumber                 %ws", deviceContext->SerialNumber);
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - FramesPerMs                  %d", deviceContext->FramesPerMs);
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - DeviceClass                  %d", deviceContext->DeviceClass);
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - DeviceProtocol               %d", deviceContext->DeviceProtocol);
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - SuperSpeedCompatible         %d", deviceContext->SuperSpeedCompatible);
 }

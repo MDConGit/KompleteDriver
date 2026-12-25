@@ -31,13 +31,6 @@ Environment:
 #include "CircuitHelper.tmh"
 #endif
 
-#if !defined(STATIC_KSDATAFORMAT_SUBTYPE_IEEE_FLOAT)
-#define STATIC_KSDATAFORMAT_SUBTYPE_IEEE_FLOAT \
-    DEFINE_WAVEFORMATEX_GUID(WAVE_FORMAT_IEEE_FLOAT)
-DEFINE_GUIDSTRUCT("00000003-0000-0010-8000-00aa00389b71", KSDATAFORMAT_SUBTYPE_IEEE_FLOAT);
-#define KSDATAFORMAT_SUBTYPE_IEEE_FLOAT DEFINE_GUIDNAMED(KSDATAFORMAT_SUBTYPE_IEEE_FLOAT)
-#endif
-
 const ULONG _DSP_STREAM_PROPERTY_UI4_VALUE = 1;
 const ULONG c_SampleRateList[] = {
     11025, 22050, 32000, 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000
@@ -283,37 +276,6 @@ const GUID * ConvertAudioDataFormat(
         case NS_USBAudio0200::PCM:
             ksDataFormatSubType = &KSDATAFORMAT_SUBTYPE_PCM;
             break;
-        case NS_USBAudio0200::PCM8:
-            // TBD
-            break;
-        case NS_USBAudio0200::IEEE_FLOAT:
-            ksDataFormatSubType = &KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
-            break;
-        default:
-            break;
-        }
-        break;
-    case NS_USBAudio0200::FORMAT_TYPE_III:
-        switch (Format)
-        {
-        case NS_USBAudio0200::IEC61937_AC_3:
-            ksDataFormatSubType = &KSDATAFORMAT_SUBTYPE_IEC61937_DOLBY_DIGITAL;
-            break;
-        case NS_USBAudio0200::IEC61937_MPEG_2_AAC_ADTS:
-            ksDataFormatSubType = &KSDATAFORMAT_SUBTYPE_IEC61937_AAC;
-            break;
-        case NS_USBAudio0200::IEC61937_DTS_I:
-            ksDataFormatSubType = &KSDATAFORMAT_SUBTYPE_IEC61937_DTS;
-            break;
-        case NS_USBAudio0200::IEC61937_DTS_II:
-            ksDataFormatSubType = &KSDATAFORMAT_SUBTYPE_IEC61937_DTS_HD;
-            break;
-        case NS_USBAudio0200::IEC61937_DTS_III:
-            ksDataFormatSubType = &KSDATAFORMAT_SUBTYPE_IEC61937_DTSX_E1;
-            break;
-        case NS_USBAudio0200::TYPE_III_WMA:
-            ksDataFormatSubType = &KSDATAFORMAT_SUBTYPE_IEC61937_WMA_PRO;
-            break;
         default:
             break;
         }
@@ -346,73 +308,8 @@ NTSTATUS ConvertAudioDataFormat(
         Format = NS_USBAudio0200::PCM;
         status = STATUS_SUCCESS;
     }
-    else if (IsEqualGUIDAligned(ksDataFormatSubType, KSDATAFORMAT_SUBTYPE_IEEE_FLOAT))
-    {
-        FormatType = NS_USBAudio0200::FORMAT_TYPE_I;
-        Format = NS_USBAudio0200::IEEE_FLOAT;
-        status = STATUS_SUCCESS;
-    }
-    else if (IsEqualGUIDAligned(ksDataFormatSubType, KSDATAFORMAT_SUBTYPE_IEC61937_DOLBY_DIGITAL))
-    {
-        FormatType = NS_USBAudio0200::FORMAT_TYPE_III;
-        Format = NS_USBAudio0200::IEC61937_AC_3;
-        status = STATUS_SUCCESS;
-    }
-    else if (IsEqualGUIDAligned(ksDataFormatSubType, KSDATAFORMAT_SUBTYPE_IEC61937_AAC))
-    {
-        FormatType = NS_USBAudio0200::FORMAT_TYPE_III;
-        Format = NS_USBAudio0200::IEC61937_MPEG_2_AAC_ADTS;
-        status = STATUS_SUCCESS;
-    }
-    else if (IsEqualGUIDAligned(ksDataFormatSubType, KSDATAFORMAT_SUBTYPE_IEC61937_DTS))
-    {
-        FormatType = NS_USBAudio0200::FORMAT_TYPE_III;
-        Format = NS_USBAudio0200::IEC61937_DTS_I;
-        status = STATUS_SUCCESS;
-    }
-    else if (IsEqualGUIDAligned(ksDataFormatSubType, KSDATAFORMAT_SUBTYPE_IEC61937_DTS_HD))
-    {
-        FormatType = NS_USBAudio0200::FORMAT_TYPE_III;
-        Format = NS_USBAudio0200::IEC61937_DTS_II;
-        status = STATUS_SUCCESS;
-    }
-    else if (IsEqualGUIDAligned(ksDataFormatSubType, KSDATAFORMAT_SUBTYPE_IEC61937_DTSX_E1))
-    {
-        FormatType = NS_USBAudio0200::FORMAT_TYPE_III;
-        Format = NS_USBAudio0200::IEC61937_DTS_III;
-        status = STATUS_SUCCESS;
-    }
-    else if (IsEqualGUIDAligned(ksDataFormatSubType, KSDATAFORMAT_SUBTYPE_IEC61937_WMA_PRO))
-    {
-        FormatType = NS_USBAudio0200::FORMAT_TYPE_III;
-        Format = NS_USBAudio0200::TYPE_III_WMA;
-        status = STATUS_SUCCESS;
-    }
 
     return status;
-}
-
-PAGED_CODE_SEG
-ULONG GetChannelsFromMask(
-    _In_ DWORD ChannelMask
-)
-{
-    PAGED_CODE();
-
-    ULONG channels = 0;
-    ChannelMask &= ~SPEAKER_RESERVED;
-
-    for (; ChannelMask != 0; ChannelMask >>= 1)
-    {
-        if (ChannelMask & 0x01)
-        {
-            channels++;
-        }
-    }
-
-    ASSERT(channels != 0);
-
-    return channels;
 }
 
 PAGED_CODE_SEG
@@ -460,9 +357,9 @@ NTSTATUS SplitAcxDataFormatByDeviceChannels(
     pcmWaveFormatExtensible.DataFormat.Specifier = KSDATAFORMAT_SPECIFIER_WAVEFORMATEX;
 
     //
-    // Compressed audio data formats such as IEC61937 are not supported.
+    // The KA6 has nothing but PCM.
     //
-    ASSERT(IsEqualGUIDAligned(pcmWaveFormatExtensible.DataFormat.SubFormat, KSDATAFORMAT_SUBTYPE_PCM) || IsEqualGUIDAligned(pcmWaveFormatExtensible.DataFormat.SubFormat, KSDATAFORMAT_SUBTYPE_IEEE_FLOAT));
+    ASSERT(IsEqualGUIDAligned(pcmWaveFormatExtensible.DataFormat.SubFormat, KSDATAFORMAT_SUBTYPE_PCM));
 
     pcmWaveFormatExtensible.WaveFormatExt.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
     pcmWaveFormatExtensible.WaveFormatExt.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
@@ -562,34 +459,6 @@ const char * GetKsDataFormatSubTypeString(
     {
         return "KSDATAFORMAT_SUBTYPE_PCM";
     }
-    else if (IsEqualGUIDAligned(ksDataFormatSubType, KSDATAFORMAT_SUBTYPE_IEEE_FLOAT))
-    {
-        return "KSDATAFORMAT_SUBTYPE_IEEE_FLOAT";
-    }
-    else if (IsEqualGUIDAligned(ksDataFormatSubType, KSDATAFORMAT_SUBTYPE_IEC61937_DOLBY_DIGITAL))
-    {
-        return "KSDATAFORMAT_SUBTYPE_IEC61937_DOLBY_DIGITAL";
-    }
-    else if (IsEqualGUIDAligned(ksDataFormatSubType, KSDATAFORMAT_SUBTYPE_IEC61937_AAC))
-    {
-        return "KSDATAFORMAT_SUBTYPE_IEC61937_AAC";
-    }
-    else if (IsEqualGUIDAligned(ksDataFormatSubType, KSDATAFORMAT_SUBTYPE_IEC61937_DTS))
-    {
-        return "KSDATAFORMAT_SUBTYPE_IEC61937_DTS";
-    }
-    else if (IsEqualGUIDAligned(ksDataFormatSubType, KSDATAFORMAT_SUBTYPE_IEC61937_DTS_HD))
-    {
-        return "KSDATAFORMAT_SUBTYPE_IEC61937_DTS_HD";
-    }
-    else if (IsEqualGUIDAligned(ksDataFormatSubType, KSDATAFORMAT_SUBTYPE_IEC61937_DTSX_E1))
-    {
-        return "KSDATAFORMAT_SUBTYPE_IEC61937_DTSX_E1";
-    }
-    else if (IsEqualGUIDAligned(ksDataFormatSubType, KSDATAFORMAT_SUBTYPE_IEC61937_WMA_PRO))
-    {
-        return "KSDATAFORMAT_SUBTYPE_IEC61937_WMA_PRO";
-    }
     return "KSDATAFORMAT_SUBTYPE unknown";
 }
 
@@ -603,25 +472,8 @@ void TraceAcxDataFormat(
 
     PWAVEFORMATEX                  waveFormatEx = static_cast<PWAVEFORMATEX>(AcxDataFormatGetWaveFormatEx(DataFormat));
     PWAVEFORMATEXTENSIBLE          waveFormatExtensible = static_cast<PWAVEFORMATEXTENSIBLE>(AcxDataFormatGetWaveFormatExtensible(DataFormat));
-    PWAVEFORMATEXTENSIBLE_IEC61937 waveFormatExtensibleIEC61937 = static_cast<PWAVEFORMATEXTENSIBLE_IEC61937>(AcxDataFormatGetWaveFormatExtensibleIec61937(DataFormat));
 
-    if (waveFormatExtensibleIEC61937)
-    {
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEX::wFormatTag      0x%x", waveFormatExtensibleIEC61937->FormatExt.Format.wFormatTag);
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEX::nChannels       %u", waveFormatExtensibleIEC61937->FormatExt.Format.nChannels);
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEX::nSamplesPerSec  %u", waveFormatExtensibleIEC61937->FormatExt.Format.nSamplesPerSec);
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEX::nAvgBytesPerSec %u", waveFormatExtensibleIEC61937->FormatExt.Format.nAvgBytesPerSec);
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEX::nBlockAlign     %u", waveFormatExtensibleIEC61937->FormatExt.Format.nBlockAlign);
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEX::wBitsPerSample  %u", waveFormatExtensibleIEC61937->FormatExt.Format.wBitsPerSample);
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEX::cbSize          %u", waveFormatExtensibleIEC61937->FormatExt.Format.cbSize);
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEXTENSIBLE::Samples.wValidBitsPerSample %u", waveFormatExtensibleIEC61937->FormatExt.Samples.wValidBitsPerSample);
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEXTENSIBLE::dwChannelMask               %u", waveFormatExtensibleIEC61937->FormatExt.dwChannelMask);
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEXTENSIBLE::SubFormat                   %s", GetKsDataFormatSubTypeString(waveFormatExtensibleIEC61937->FormatExt.SubFormat));
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEXTENSIBLE_IEC61937::dwEncodedSamplesPerSec %u", waveFormatExtensibleIEC61937->dwEncodedSamplesPerSec);
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEXTENSIBLE_IEC61937::dwEncodedChannelCount  %u", waveFormatExtensibleIEC61937->dwEncodedChannelCount);
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEXTENSIBLE_IEC61937::dwAverageBytesPerSec   %u", waveFormatExtensibleIEC61937->dwAverageBytesPerSec);
-    }
-    else if (waveFormatExtensible)
+    if (waveFormatExtensible)
     {
         TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEX::wFormatTag      0x%x", waveFormatExtensible->Format.wFormatTag);
         TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEX::nChannels       %u", waveFormatExtensible->Format.nChannels);

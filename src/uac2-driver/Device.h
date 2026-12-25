@@ -245,7 +245,6 @@ typedef struct _AUDIO_STREAM_PROPERTY_SET
     AUDIO_PROPERTY      OutputProperty;
     FEEDBACK_PROPERTY   FeedbackProperty;
     INTERNAL_PARAMETERS InternalParameters;
-    UACSampleFormat     SampleFormatBackup;
     UACSampleFormat     DesiredSampleFormat;
     ULONG               ClassicFramesPerIrp;
     bool                IsDeviceAdaptive;    // True if the output Endpoint is Adaptive
@@ -297,8 +296,6 @@ typedef struct _DEVICE_CONTEXT
     WDFDEVICE                          Device;
     WDFUSBDEVICE                       UsbDevice;
     bool                               IsDeviceRemoteWakeable;
-    bool                               IsDeviceHighSpeed;
-    bool                               IsDeviceSuperSpeed;
     SELECTED_INTERFACE_AND_PIPE        InterruptInterfaceAndPipe;
     WdfUsbTargetDeviceSelectConfigType SelectConfigType;
     PWDF_USB_INTERFACE_SETTING_PAIR    Pairs;
@@ -376,7 +373,6 @@ typedef struct _DEVICE_CONTEXT
     ULONG Ka6DriverRate;   // sample rate the driver believes is set
     bool                               IsPrepareHardwareSucceeded;
     WDFSPINLOCK                        IsochronousRequestSpinLock; // Lock order: TransferObject::m_spinLock -> IsochronousRequestSpinLock. Never acquire in reverse.
-    bool                               SuperSpeedCompatible;
     ErrorStatistics *                  ErrorStatistics;
     LARGE_INTEGER                      ResetEnableTime;
     const UAC_LATENCY_OFFSET_LIST *    LatencyOffsetList;

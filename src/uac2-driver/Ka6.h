@@ -18,10 +18,7 @@ static constexpr LONG KA6_CLOCK_CHECK_POWER_UP = 2; // the device may have forgo
 NONPAGED_CODE_SEG
 bool Ka6IsDevice(_In_ PDEVICE_CONTEXT deviceContext);
 
-PAGED_CODE_SEG
-bool Ka6IsSupportedDevice(_In_ PDEVICE_CONTEXT deviceContext);
-
-// Loads the options and allocates what streaming needs. Does nothing for other devices.
+// Loads the options and allocates what streaming needs. Fails for other devices, so nothing after it has to ask.
 PAGED_CODE_SEG
 NTSTATUS Ka6PrepareHardware(_In_ PDEVICE_CONTEXT deviceContext);
 

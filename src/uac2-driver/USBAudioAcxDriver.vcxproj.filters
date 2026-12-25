@@ -47,9 +47,6 @@
     <ClInclude Include="USBAudio.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="AudioFormats.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
     <ClInclude Include="CircuitHelper.h">
       <Filter>Header Files</Filter>
     </ClInclude>

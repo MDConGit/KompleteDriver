@@ -102,11 +102,6 @@ NTSTATUS ConvertAudioDataFormat(
 );
 
 PAGED_CODE_SEG
-ULONG GetChannelsFromMask(
-    _In_ DWORD ChannelMask
-);
-
-PAGED_CODE_SEG
 NTSTATUS DuplicateAcxDataFormat(
     _In_ WDFDEVICE        Device,
     _In_ WDFOBJECT        ParentObject,
