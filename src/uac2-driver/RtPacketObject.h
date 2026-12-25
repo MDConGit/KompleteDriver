@@ -177,7 +177,20 @@ class RtPacketObject
         _In_ AudioIsochronousEngine * audioIsochronousEngine
     );
 
+    // Tells Windows which packets were finished since the last call. That can wake its mixer in our place, so call it when the
+    // audio of this round is written. The caller holds the stream engine lock.
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    void Ka6SendNotifications();
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    void Ka6SetWrittenPacket(_In_ ULONG deviceIndex, _In_ ULONG packet);
+
   private:
+    static constexpr ULONG KA6_MAX_NOTIFICATIONS = 8;
+    static constexpr ULONG KA6_FADE_FRAMES = 32;
+
     typedef struct _RT_PACKET_INFO
     {
         PVOID *   RtPackets{nullptr}; // This is retained regardless of Run/Stop.
@@ -190,7 +203,23 @@ class RtPacketObject
         ULONG     UsbChannel{0}; // stereo 2nd stream will be 2
         ULONG     Channels{0};   // Number of channels in Acx Audio
         bool      Pause{false};
+        ULONG     Notifications{0};
+        // Output only. Windows says which packets it has written. One that is not there when it is due holds old audio.
+        volatile LONG LastWritten{-1}; // -1: it has not said anything yet, so nothing can be missing
+        bool      Missing{false};      // the packet being read now
+        ULONG     Gain{KA6_FADE_FRAMES};
+        LONG      Held[2]{};
+        ULONGLONG NotifyPacket[KA6_MAX_NOTIFICATIONS]{};
+        ULONGLONG NotifyQpc[KA6_MAX_NOTIFICATIONS]{};
     } RT_PACKET_INFO;
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    bool Ka6IsMissing(_In_ const RT_PACKET_INFO * rtPacketInfo, _In_ LONG packet) const;
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    static void Ka6QueueNotification(_Inout_ RT_PACKET_INFO * rtPacketInfo, _In_ ULONGLONG packet, _In_ ULONGLONG qpcPosition);
 
     const PDEVICE_CONTEXT    m_deviceContext;
     AudioIsochronousEngine * m_audioIsochronousEngine{nullptr};

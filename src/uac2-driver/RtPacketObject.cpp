@@ -294,6 +294,10 @@ RtPacketObject::SetRtPackets(
     rtPacketInfo[deviceIndex].RtPackets = rtPackets;
     rtPacketInfo[deviceIndex].RtPacketsCount = rtPacketsCount;
     rtPacketInfo[deviceIndex].RtPacketSize = rtPacketSize;
+    rtPacketInfo[deviceIndex].Notifications = 0;
+    rtPacketInfo[deviceIndex].Missing = false;
+    rtPacketInfo[deviceIndex].Gain = KA6_FADE_FRAMES;
+    RtlZeroMemory(rtPacketInfo[deviceIndex].Held, sizeof(rtPacketInfo[deviceIndex].Held));
     rtPacketInfo[deviceIndex].UsbChannel = channel;
     rtPacketInfo[deviceIndex].Channels = numOfChannelsPerDevice;
 
@@ -344,8 +348,93 @@ void RtPacketObject::UnsetRtPackets(
             rtPacketInfo[deviceIndex].RtPackets = nullptr;
             rtPacketInfo[deviceIndex].RtPacketsCount = 0;
             rtPacketInfo[deviceIndex].RtPacketSize = 0;
+            rtPacketInfo[deviceIndex].Notifications = 0;
         }
         WdfWaitLockRelease(m_rtPacketLock);
+    }
+}
+
+_Use_decl_annotations_
+PAGED_CODE_SEG
+void RtPacketObject::Ka6SetWrittenPacket(ULONG deviceIndex, ULONG packet)
+{
+    PAGED_CODE();
+
+    if (deviceIndex < m_numOfOutputDevices)
+    {
+        InterlockedExchange(&m_outputRtPacketInfo[deviceIndex].LastWritten, static_cast<LONG>(packet));
+    }
+}
+
+_Use_decl_annotations_
+PAGED_CODE_SEG
+bool RtPacketObject::Ka6IsMissing(const RT_PACKET_INFO * rtPacketInfo, LONG packet) const
+{
+    PAGED_CODE();
+
+    const LONG written = rtPacketInfo->LastWritten;
+    if ((written < 0) || (packet - written <= 0))
+    {
+        return false;
+    }
+    InterlockedIncrement(&m_deviceContext->Ka6WindowsLate);
+    return true;
+}
+
+_Use_decl_annotations_
+PAGED_CODE_SEG
+void RtPacketObject::Ka6QueueNotification(RT_PACKET_INFO * rtPacketInfo, ULONGLONG packet, ULONGLONG qpcPosition)
+{
+    PAGED_CODE();
+
+    if (rtPacketInfo->Notifications == ARRAYSIZE(rtPacketInfo->NotifyPacket))
+    {
+        // Only after a long stall. The oldest one is of no use any more.
+        for (ULONG i = 1; i < rtPacketInfo->Notifications; ++i)
+        {
+            rtPacketInfo->NotifyPacket[i - 1] = rtPacketInfo->NotifyPacket[i];
+            rtPacketInfo->NotifyQpc[i - 1] = rtPacketInfo->NotifyQpc[i];
+        }
+        --rtPacketInfo->Notifications;
+    }
+    rtPacketInfo->NotifyPacket[rtPacketInfo->Notifications] = packet;
+    rtPacketInfo->NotifyQpc[rtPacketInfo->Notifications] = qpcPosition;
+    ++rtPacketInfo->Notifications;
+}
+
+_Use_decl_annotations_
+PAGED_CODE_SEG
+void RtPacketObject::Ka6SendNotifications()
+{
+    PAGED_CODE();
+
+    for (ULONG index = 0; index < m_numOfInputDevices + m_numOfOutputDevices; ++index)
+    {
+        const bool       isInput = index < m_numOfInputDevices;
+        const ULONG      deviceIndex = isInput ? index : (index - m_numOfInputDevices);
+        RT_PACKET_INFO * rtPacketInfo = isInput ? &m_inputRtPacketInfo[deviceIndex] : &m_outputRtPacketInfo[deviceIndex];
+        ULONGLONG        packets[KA6_MAX_NOTIFICATIONS]{};
+        ULONGLONG        qpcs[KA6_MAX_NOTIFICATIONS]{};
+
+        WdfWaitLockAcquire(m_rtPacketLock, nullptr);
+        const ULONG count = rtPacketInfo->Notifications;
+        for (ULONG i = 0; i < count; ++i)
+        {
+            packets[i] = rtPacketInfo->NotifyPacket[i];
+            qpcs[i] = rtPacketInfo->NotifyQpc[i];
+        }
+        rtPacketInfo->Notifications = 0;
+        WdfWaitLockRelease(m_rtPacketLock);
+
+        CStreamEngine * streamEngine = isInput ? static_cast<CStreamEngine *>(m_audioIsochronousEngine->GetCaptureStreamEngine(deviceIndex)) : static_cast<CStreamEngine *>(m_audioIsochronousEngine->GetRenderStreamEngine(deviceIndex));
+        if ((count == 0) || (streamEngine == nullptr) || (streamEngine->GetCurrentState() != AcxStreamStateRun) || (streamEngine->GetACXStream() == nullptr))
+        {
+            continue;
+        }
+        for (ULONG i = 0; i < count; ++i)
+        {
+            (void)AcxRtStreamNotifyPacketComplete(streamEngine->GetACXStream(), packets[i], qpcs[i]);
+        }
     }
 }
 
@@ -408,8 +497,24 @@ RtPacketObject::CopyFromRtPacketToOutputData(
     //
     ULONG frames = length / (usbBytesPerSample * usbChannels);
 
+    // A call never holds more than one packet boundary: a USB packet is 1/8 ms and Windows' packets are at least 1 ms.
+    const ULONG blockAlign = Layout.BytesPerSample * rtPacketInfo->Channels;
+    const ULONG positionInPacket = static_cast<ULONG>(rtPacketInfo->RtPacketPosition % rtPacketInfo->RtPacketSize);
+    const LONG  packetNow = static_cast<LONG>(rtPacketInfo->RtPacketCurrentPacket);
+    if (positionInPacket == 0)
+    {
+        rtPacketInfo->Missing = Ka6IsMissing(rtPacketInfo, packetNow);
+    }
+    const bool  missingNow = rtPacketInfo->Missing;
+    const bool  crosses = positionInPacket + frames * blockAlign > rtPacketInfo->RtPacketSize;
+    const bool  missingNext = crosses && Ka6IsMissing(rtPacketInfo, packetNow + 1);
+    const ULONG gainBefore = rtPacketInfo->Gain;
+
     for (ULONG acxCh = 0; acxCh < rtPacketInfo->Channels; acxCh++)
     {
+        bool  missing = missingNow;
+        ULONG gain = gainBefore;
+        LONG  held = (acxCh < ARRAYSIZE(rtPacketInfo->Held)) ? rtPacketInfo->Held[acxCh] : 0;
         bool  copySamples = ((acxCh + rtPacketInfo->UsbChannel) < m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.UsbChannels);
         ULONG rtPacketIndex = (rtPacketInfo->RtPacketPosition / rtPacketInfo->RtPacketSize) % rtPacketInfo->RtPacketsCount;
         ULONG srcIndexInRtPacket = rtPacketInfo->RtPacketPosition % rtPacketInfo->RtPacketSize + acxCh * Layout.BytesPerSample;
@@ -429,7 +534,17 @@ RtPacketObject::CopyFromRtPacketToOutputData(
             {
                 PUCHAR          outSample = (PUCHAR)(dstData + dstIndex);
                 volatile BYTE * wdmSample = (volatile BYTE *)(srcData + srcIndexInRtPacket);
-                LONGLONG        thisSample = (LONGLONG) * ((LONG *)outSample) + (LONGLONG) * ((LONG *)wdmSample);
+                if (missing)
+                {
+                    gain -= (gain != 0) ? 1 : 0;
+                }
+                else
+                {
+                    held = *((volatile LONG *)wdmSample);
+                    gain += (gain < KA6_FADE_FRAMES) ? 1 : 0;
+                }
+                const LONGLONG  windowsSample = (gain == KA6_FADE_FRAMES) ? held : (static_cast<LONGLONG>(held) * gain / KA6_FADE_FRAMES);
+                LONGLONG        thisSample = (LONGLONG) * ((LONG *)outSample) + windowsSample;
 
                 if (thisSample > 0x7fffffffLL)
                 {
@@ -467,6 +582,7 @@ RtPacketObject::CopyFromRtPacketToOutputData(
                 bytesCopiedUpToBoundary = totalProcessedBytesSoFar + bytesCopiedDstData;
                 bytesCopiedSrcDataUpToBoundary = bytesCopiedSrcData;
                 fedRtPacket = true;
+                missing = missingNext;
                 srcIndexInRtPacket = acxCh * Layout.BytesPerSample;
                 rtPacketIndex++;
                 rtPacketIndex %= rtPacketInfo->RtPacketsCount;
@@ -474,6 +590,16 @@ RtPacketObject::CopyFromRtPacketToOutputData(
                 TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - acxCh, rtPacketIndex, srcIndexInRtPacket, %u, %u, %u", acxCh, rtPacketIndex, srcIndexInRtPacket);
             }
         }
+        if (acxCh < ARRAYSIZE(rtPacketInfo->Held))
+        {
+            rtPacketInfo->Held[acxCh] = held;
+        }
+        rtPacketInfo->Gain = gain;
+    }
+
+    if (crosses)
+    {
+        rtPacketInfo->Missing = missingNext;
     }
 
     if (rtPacketInfo->LastPacketStartQpcPosition == 0)
@@ -495,12 +621,7 @@ RtPacketObject::CopyFromRtPacketToOutputData(
 
         TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - index, completedRtPacket, estimatedQPCPosition, qpcPosition, PeriodQPCPosition, bytesCopiedUpToBoundary, TransferredBytesInThisIrp, RtPacketEstimatedPosition, bytesCopiedSrcDataUpToBoundary, %d, %llu, %llu, %llu, %llu, %u, %u, %llu, %u", transferObject->GetIndex(), completedRtPacket, estimatedQPCPosition, transferObject->GetQPCPosition(), transferObject->GetPeriodQPCPosition(), bytesCopiedUpToBoundary, transferObject->GetTransferredBytesInThisIrp(), rtPacketInfo->RtPacketEstimatedPosition, bytesCopiedSrcDataUpToBoundary);
 
-        // Tell ACX we've completed the packet.
-        if ((m_audioIsochronousEngine->GetRenderStreamEngine(deviceIndex) != nullptr) && (m_audioIsochronousEngine->GetRenderStreamEngine(deviceIndex)->GetACXStream() != nullptr))
-        {
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "call AcxRtStreamNotifyPacketComplete(%p, %llu, %llu)", m_audioIsochronousEngine->GetRenderStreamEngine(deviceIndex) != nullptr ? m_audioIsochronousEngine->GetRenderStreamEngine(deviceIndex)->GetACXStream() : (void *)(1), completedRtPacket, estimatedQPCPosition);
-            (void)AcxRtStreamNotifyPacketComplete(m_audioIsochronousEngine->GetRenderStreamEngine(deviceIndex)->GetACXStream(), completedRtPacket, estimatedQPCPosition);
-        }
+        Ka6QueueNotification(rtPacketInfo, completedRtPacket, estimatedQPCPosition);
     }
     InterlockedAdd64((LONG64 *)&(rtPacketInfo->RtPacketPosition), bytesCopiedSrcData);
 
@@ -637,16 +758,7 @@ RtPacketObject::CopyToRtPacketFromInputData(
 
         TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - index, completedRtPacket, estimatedQPCPosition, qpcPosition, PeriodQPCPosition, bytesCopiedUpToBoundary, TransferredBytesInThisIrp, RtPacketEstimatedPosition, bytesCopiedDstDataUpToBoundary, %d, %llu, %llu, %llu, %llu, %u, %u, %llu, %u", transferObject->GetIndex(), completedRtPacket, estimatedQPCPosition, transferObject->GetQPCPosition(), transferObject->GetPeriodQPCPosition(), bytesCopiedUpToBoundary, transferObject->GetTransferredBytesInThisIrp(), rtPacketInfo->RtPacketEstimatedPosition, bytesCopiedDstDataUpToBoundary);
 
-        // Tell ACX we've completed the packet.
-        if ((m_audioIsochronousEngine->GetCaptureStreamEngine(deviceIndex) != nullptr) && (m_audioIsochronousEngine->GetCaptureStreamEngine(deviceIndex)->GetACXStream() != nullptr))
-        {
-            (void)AcxRtStreamNotifyPacketComplete(m_audioIsochronousEngine->GetCaptureStreamEngine(deviceIndex)->GetACXStream(), completedRtPacket, estimatedQPCPosition);
-            TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "call AcxRtStreamNotifyPacketComplete(%p, %llu, %llu)", m_audioIsochronousEngine->GetCaptureStreamEngine(deviceIndex) != nullptr ? m_audioIsochronousEngine->GetCaptureStreamEngine(deviceIndex)->GetACXStream() : (void *)(1), completedRtPacket, estimatedQPCPosition);
-        }
-        else
-        {
-            TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "can't call AcxRtStreamNotifyPacketComplete, %p, %p", m_audioIsochronousEngine->GetCaptureStreamEngine(deviceIndex), (m_audioIsochronousEngine->GetCaptureStreamEngine(deviceIndex) != nullptr) ? m_audioIsochronousEngine->GetCaptureStreamEngine(deviceIndex)->GetACXStream() : nullptr);
-        }
+        Ka6QueueNotification(rtPacketInfo, completedRtPacket, estimatedQPCPosition);
     }
     InterlockedAdd64((LONG64 *)&(rtPacketInfo->RtPacketPosition), bytesCopiedDstData);
 
@@ -735,6 +847,7 @@ RtPacketObject::ResetCurrentPacket(
     RETURN_NTSTATUS_IF_TRUE(deviceIndex >= numOfDevices, STATUS_INVALID_PARAMETER);
 
     InterlockedExchange((PLONG)&rtPacketInfo[deviceIndex].RtPacketCurrentPacket, 0);
+    InterlockedExchange(&rtPacketInfo[deviceIndex].LastWritten, -1);
     InterlockedExchange64((LONG64 *)&rtPacketInfo[deviceIndex].RtPacketPosition, 0);
 
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");

@@ -30,9 +30,14 @@ enum KA6_WINDOWS_BUFFERING
     KA6_WINDOWS_BUFFERING_SAFE = 0,  // about 28 ms
     KA6_WINDOWS_BUFFERING_MEDIUM = 1, // about 14 ms
     KA6_WINDOWS_BUFFERING_LOW = 2,   // about 7 ms
+    KA6_WINDOWS_BUFFERING_LEAD = 3,  // 1.5 ms, written into queued transfers like ASIO audio with a lead. Also reads input early
 };
 
-// How audio is sent while an ASIO app is open. Windows audio always uses the first way.
+// Eighths of a millisecond. More than ASIO needs: without an ASIO app only timers and finished transfers wake the audio thread, and
+// then it was measured to sleep for up to 0.93 ms.
+#define KA6_WINDOWS_LEAD 12
+
+// How audio is sent while an ASIO app is open. Windows audio uses the first way, or the second with KA6_WINDOWS_BUFFERING_LEAD.
 //  - Copied into a transfer just before that is queued: KA6_ASIO_SEND_SAFE and _LOW.
 //  - Written into transfers that are already queued, this many eighths of a millisecond before they play.
 //    Much less delay, but it needs a host controller that reads memory just in time. Virtual ones don't.
@@ -133,4 +138,9 @@ typedef struct KA6_STREAM_STATS_
     // How soon input is readable while its transfer is still running. Row: eighths of a ms since the last transfer finished
     // (the last row is anything later). Column: packets of the running transfer already in memory, 0 to 8.
     ULONG EarlyInput[KA6_EARLY_ROWS][KA6_EARLY_COLUMNS];
+    ULONG WindowsLate;      // blocks that Windows' mixer had not delivered when they were due. Faded out instead of playing old audio
+    LONG  LateLastMarginUs; // the latest late write: how late the bus clock says it was
+    LONG  LateLastAhead;    // and how many packets it was ahead of the input that had arrived by then. Above 0: it was not late
+    LONG  LateLastFrames;   // and by how many ms the output transfers start after the input transfers of the same number
+    ULONG LateConfirmed;    // late writes that the input agrees with
 } KA6_STREAM_STATS, *PKA6_STREAM_STATS;

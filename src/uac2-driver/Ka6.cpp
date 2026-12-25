@@ -53,7 +53,7 @@ static void Ka6LoadOptions(_In_ PDEVICE_CONTEXT deviceContext, _Out_ PKA6_OPTION
         {
             options->AsioSend = value;
         }
-        if (NT_SUCCESS(WdfRegistryQueryULong(key, &c_Ka6WindowsBufferingName, &value)) && (value <= KA6_WINDOWS_BUFFERING_LOW))
+        if (NT_SUCCESS(WdfRegistryQueryULong(key, &c_Ka6WindowsBufferingName, &value)) && (value <= KA6_WINDOWS_BUFFERING_LEAD))
         {
             options->WindowsBuffering = value;
         }
@@ -128,6 +128,9 @@ NTSTATUS Ka6PrepareHardware(PDEVICE_CONTEXT deviceContext)
 
     Ka6LoadOptions(deviceContext, &options);
     deviceContext->Ka6FillBeforeSend = true;
+    LARGE_INTEGER frequency{};
+    KeQueryPerformanceCounter(&frequency);
+    deviceContext->Ka6QpcPerMs = static_cast<ULONGLONG>(frequency.QuadPart) / 1000;
     deviceContext->Ka6AsioSend = options.AsioSend;
     deviceContext->Ka6EarlyOption = options.EarlyInput;
     deviceContext->Ka6FastOutputOption = options.FastOutput;
@@ -501,6 +504,11 @@ VOID Ka6EvtStreamStatsProcessRequest(
         stats.InputBehind = deviceContext->Ka6InputBehind;
         stats.EarlyRestarts = static_cast<ULONG>(deviceContext->Ka6EarlyRestarts);
         RtlCopyMemory(stats.EarlyInput, deviceContext->Ka6EarlyInput, sizeof(stats.EarlyInput));
+        stats.WindowsLate = static_cast<ULONG>(deviceContext->Ka6WindowsLate);
+        stats.LateLastMarginUs = deviceContext->Ka6LateLastMarginUs;
+        stats.LateLastAhead = deviceContext->Ka6LateLastAhead;
+        stats.LateLastFrames = deviceContext->Ka6LateLastFrames;
+        stats.LateConfirmed = deviceContext->Ka6LateConfirmed;
 
         RtlCopyMemory(params.Parameters.Property.Value, &stats, sizeof(stats));
         outDataCb = sizeof(stats);
@@ -537,6 +545,14 @@ bool Ka6GetSendSettings(PDEVICE_CONTEXT deviceContext, ULONG bufferPeriod, bool 
     {
         settings->Tuning = {1, 4, (bufferPeriod >= 512) ? 4000UL : 3000UL};
     }
+    else if (deviceContext->Ka6WindowsBuffering == KA6_WINDOWS_BUFFERING_LEAD)
+    {
+        settings->Tuning = {1, 6, 0};
+        settings->LeadEighths = KA6_WINDOWS_LEAD;
+        settings->EarlyInput = 2;
+        settings->FastOutput = 1;
+        settings->WindowsLead = 1;
+    }
     else if (deviceContext->Ka6WindowsBuffering == KA6_WINDOWS_BUFFERING_LOW)
     {
         settings->Tuning = {1, 4, 3000};
@@ -568,7 +584,7 @@ void Ka6ResetSendBuffer(PDEVICE_CONTEXT deviceContext)
 
 PAGED_CODE_SEG
 _Use_decl_annotations_
-void Ka6RecordWrite(PDEVICE_CONTEXT deviceContext, ULONG startFrame, ULONG packet, bool waitedForApp, ULONG wakeGapUs)
+void Ka6RecordWrite(PDEVICE_CONTEXT deviceContext, ULONG startFrame, ULONG packet, bool waitedForApp, ULONG wakeGapUs, LONG aheadPackets, LONG startsLaterMs)
 {
     PAGED_CODE();
 
@@ -613,6 +629,13 @@ void Ka6RecordWrite(PDEVICE_CONTEXT deviceContext, ULONG startFrame, ULONG packe
     if (marginUs < 0)
     {
         ++deviceContext->Ka6LateWrites;
+        if (aheadPackets + startsLaterMs * 8 <= 0)
+        {
+            ++deviceContext->Ka6LateConfirmed;
+        }
+        deviceContext->Ka6LateLastMarginUs = static_cast<LONG>(marginUs);
+        deviceContext->Ka6LateLastAhead = aheadPackets;
+        deviceContext->Ka6LateLastFrames = startsLaterMs;
         if (waitedForApp)
         {
             ++deviceContext->Ka6LateByApp;
@@ -716,7 +739,7 @@ VOID Ka6EvtOptionsProcessRequest(
     else if (params.Parameters.Property.Verb == AcxPropertyVerbSet)
     {
         RtlCopyMemory(&options, params.Parameters.Property.Value, sizeof(options));
-        if (Ka6IsAsioSend(options.AsioSend) && (options.WindowsBuffering <= KA6_WINDOWS_BUFFERING_LOW) && (options.EarlyInput <= 2) && (options.FastOutput <= 1))
+        if (Ka6IsAsioSend(options.AsioSend) && (options.WindowsBuffering <= KA6_WINDOWS_BUFFERING_LEAD) && (options.EarlyInput <= 2) && (options.FastOutput <= 1))
         {
             status = Ka6SaveOptions(deviceContext, options);
         }

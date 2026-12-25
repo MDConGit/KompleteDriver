@@ -240,6 +240,7 @@ typedef struct KA6_SEND_SETTINGS_
     ULONG           LeadEighths; // eighths of a millisecond. 0: audio is copied just before its transfer is queued
     ULONG           EarlyInput;  // see KA6_OPTIONS
     ULONG           FastOutput;  // see KA6_OPTIONS
+    ULONG           WindowsLead; // 1: no ASIO app is open and Windows audio uses the lead. Opening one then still restarts the stream
 } KA6_SEND_SETTINGS, *PKA6_SEND_SETTINGS;
 
 typedef struct _DEVICE_CONTEXT
@@ -310,6 +311,7 @@ typedef struct _DEVICE_CONTEXT
     ULONG         Ka6SendDelayUs;
     KA6_SEND_TUNING Ka6Tuning;     // requested by the test tool
     KA6_SEND_SETTINGS Ka6SendInUse;
+    ULONGLONG       Ka6QpcPerMs;         // performance counter ticks in a millisecond
     bool            Ka6FillBeforeSend;   // changed only while no stream runs
     ULONG           Ka6AsioSend;         // KA6_OPTIONS::AsioSend
     LONGLONG        Ka6FramePhaseUs;     // performance counter time at which bus frame 0 would have started
@@ -320,6 +322,11 @@ typedef struct _DEVICE_CONTEXT
     ULONG           Ka6LateByWake;
     ULONG           Ka6LateLastMs;
     ULONG           Ka6LateLastGapUs;
+    ULONG           Ka6LateConfirmed;
+    LONG            Ka6LateLastMarginUs;
+    LONG            Ka6LateLastAhead;
+    LONG            Ka6LateLastFrames;
+    volatile LONG   Ka6WindowsLate;
     LONGLONG        Ka6WriteStartUs;     // first write of this stream
     ULONG           Ka6EarlyOption;      // KA6_OPTIONS::EarlyInput
     ULONG           Ka6FastOutputOption; // KA6_OPTIONS::FastOutput

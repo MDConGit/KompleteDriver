@@ -2649,6 +2649,18 @@ StreamGetCurrentPacket_Exit:
 
 PAGED_CODE_SEG
 _Use_decl_annotations_
+void AudioIsochronousEngine::Ka6StreamSetWrittenPacket(ULONG deviceIndex, ULONG packet)
+{
+    PAGED_CODE();
+
+    if (m_rtPacketObject != nullptr)
+    {
+        m_rtPacketObject->Ka6SetWrittenPacket(deviceIndex, packet);
+    }
+}
+
+PAGED_CODE_SEG
+_Use_decl_annotations_
 NTSTATUS
 AudioIsochronousEngine::StreamResetCurrentPacket(
     bool  isInput,

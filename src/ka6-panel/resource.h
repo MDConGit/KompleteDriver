@@ -17,3 +17,5 @@
 #define IDC_USB              1017
 #define IDC_EARLY            1018
 #define IDC_FAST             1019
+#define IDC_WINDOWS_NOTE     1020
+#define IDC_LOWDELAY         1021

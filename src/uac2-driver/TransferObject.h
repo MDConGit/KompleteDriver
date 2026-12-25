@@ -182,7 +182,12 @@ class TransferObject
     // Makes the packets that have certainly arrived readable like those of a finished transfer, and returns their number.
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
-    ULONG Ka6TakeEarlyPackets(_In_ bool takeLast);
+    ULONG Ka6TakeEarlyPackets(_In_ bool takeLast, _In_ ULONGLONG startQpc);
+
+    // When this transfer's audio is received, or written if it is an output. Call with m_spinLock held.
+    __drv_maxIRQL(DISPATCH_LEVEL)
+    NONPAGED_CODE_SEG
+    ULONGLONG Ka6GetStartQpc() const;
 
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
@@ -315,6 +320,7 @@ class TransferObject
     bool                     m_ka6Marked{false};
     ULONG                    m_ka6Check[UAC_MAX_FRAMES_PER_MS]{0}; // checksums of the early packets, compared when the transfer finishes
     bool                     m_ka6HasCheck[UAC_MAX_FRAMES_PER_MS]{false};
+    ULONGLONG                m_ka6EarlyStartQpc{0};
     ULONG                    m_ka6EarlyCount{0}; // packets handed out before the transfer finished
     ULONG                    m_ka6EarlyLength[UAC_MAX_FRAMES_PER_MS]{0};
     ULONG                    m_numIsoPackets{0}; // Number of IsoPackets in the URB

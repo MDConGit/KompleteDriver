@@ -591,6 +591,8 @@ CRenderStreamEngine::SetRenderPacket(
 
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, " - currentPacket = %u", currentPacket);
 
+    m_audioIsochronousEngine->Ka6StreamSetWrittenPacket(m_deviceIndex, Packet);
+
     if (Packet <= currentPacket)
     {
         // ASSERT(FALSE);

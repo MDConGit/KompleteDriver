@@ -1789,13 +1789,14 @@ void StreamObject::MixingEngineThreadMain(
         if (earlyInput && (streamStatus == c_ioSteady))
         {
             TransferObject * running = m_inputTransferObject[(inCompletedPacket / inputPacketsPerIrp) % numIrp];
-            const ULONG early = (running != nullptr) ? running->Ka6TakeEarlyPackets(takeLastPacket) : 0;
+            const ULONGLONG runningStart = m_inputIsoRequestCompletionTime.LastQPCPosition; // a transfer starts when the one before it ends
+            const ULONG early = (running != nullptr) ? running->Ka6TakeEarlyPackets(takeLastPacket, runningStart) : 0;
             earlyPacket = inCompletedPacket + early;
             if (early == inputPacketsPerIrp)
             {
                 // This transfer is done but not reported yet, and the next one has already started.
                 TransferObject * next = m_inputTransferObject[(inCompletedPacket / inputPacketsPerIrp + 1) % numIrp];
-                earlyPacket += (next != nullptr) ? next->Ka6TakeEarlyPackets(takeLastPacket) : 0;
+                earlyPacket += (next != nullptr) ? next->Ka6TakeEarlyPackets(takeLastPacket, runningStart + deviceContext->Ka6QpcPerMs) : 0;
             }
         }
         // TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - in completed packet, out completed packet %llu, %lld", inCompletedPacket, outCompletedPacket);
@@ -1950,7 +1951,18 @@ void StreamObject::MixingEngineThreadMain(
 
             while (outBuffersCount < (m_audioIsochronousEngine->GetAudioStreamPropertySet().InternalParameters.MaxIrpNumber - 1) * outputPacketsPerIrp)
             {
-                if (!safetyOffsetApplied)
+                if (deviceContext->Ka6SendInUse.WindowsLead != 0)
+                {
+                    // Aim for the lead from the real position each time. Counting blocks would keep any lag from the start or a stall for good.
+                    const ULONG lead = inputLag + m_audioIsochronousEngine->GetUsbLatency().InputOffsetFrame + m_audioIsochronousEngine->GetUsbLatency().OutputOffsetFrame +
+                                       Ka6UnevenPackets(m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SampleRate, deviceContext->Ka6SendInUse.LeadEighths);
+                    if (m_outputProcessedPacket >= m_inputProcessedPacket + static_cast<LONGLONG>(lead))
+                    {
+                        outLoopExitReason = PacketLoopReason::ExitLoopAtInSync;
+                        break;
+                    }
+                }
+                else if (!safetyOffsetApplied)
                 {
                     ULONGLONG outAdjustedBuffersCount = (outBuffersTotalCount << (outputInterval - 1));
 
@@ -2199,7 +2211,17 @@ void StreamObject::MixingEngineThreadMain(
             Ka6FinishOutput(m_deviceContext, outBufferStart, transferSize, bytesPerBlock, m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.BytesPerSample);
             if ((bufIndex == 0) && (streamStatus == c_ioSteady))
             {
-                Ka6RecordWrite(m_deviceContext, m_outputBuffers[0].TransferObject->GetStartFrameInThisIrp(), m_outputBuffers[0].Packet, waitedForApp, pcDiffUs);
+                // A second opinion on being late: how much input has arrived by now, on the same bus.
+                LONGLONG         inNow = 0;
+                LONGLONG         outNow = 0;
+                GetCompletedPacket(inNow, outNow);
+                TransferObject * inTransfer = m_inputTransferObject[(inNow / inputPacketsPerIrp) % numIrp];
+                const ULONG      arrived = (inTransfer != nullptr) ? inTransfer->Ka6CountArrivedPackets() : MAXULONG;
+                const LONGLONG   written = m_outputProcessedPacket - outBuffersCount;
+                const LONG       startsLaterMs = (inTransfer != nullptr) ? static_cast<LONG>(m_outputBuffers[0].TransferObject->GetStartFrameInThisIrp() - inTransfer->GetStartFrameInThisIrp()) -
+                                                                              static_cast<LONG>(written / outputPacketsPerIrp - inNow / inputPacketsPerIrp) : 0;
+                Ka6RecordWrite(m_deviceContext, m_outputBuffers[0].TransferObject->GetStartFrameInThisIrp(), m_outputBuffers[0].Packet, waitedForApp, pcDiffUs,
+                               static_cast<LONG>(written - inNow - ((arrived == MAXULONG) ? 0 : arrived)), startsLaterMs);
             }
         }
         waitedForApp = (outLoopExitReason == PacketLoopReason::ExitLoopNoMoreAsioBuffers);
@@ -2219,6 +2241,12 @@ void StreamObject::MixingEngineThreadMain(
         if (earlyInput)
         {
             Ka6MarkReadInput(inCompletedPacket, inputPacketsPerIrp, inRemainder.Buffer != nullptr);
+        }
+        if (m_audioIsochronousEngine->GetRtPacketObject() != nullptr)
+        {
+            m_audioIsochronousEngine->AcquireStreamEngineWaitLock();
+            m_audioIsochronousEngine->GetRtPacketObject()->Ka6SendNotifications();
+            m_audioIsochronousEngine->ReleaseStreamEngineWaitLock();
         }
         if (inBuffersCount != 0 || outBuffersCount != 0)
         {

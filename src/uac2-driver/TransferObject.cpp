@@ -1310,7 +1310,7 @@ ULONG TransferObject::Ka6GetCheck(ULONG packet, ULONG length) const
 
 _Use_decl_annotations_
 NONPAGED_CODE_SEG
-ULONG TransferObject::Ka6TakeEarlyPackets(bool takeLast)
+ULONG TransferObject::Ka6TakeEarlyPackets(bool takeLast, ULONGLONG startQpc)
 {
     // Data arrives in order, so once a packet has come in, the one before it is complete.
     const ULONG arrived = Ka6CountArrivedPackets();
@@ -1334,6 +1334,7 @@ ULONG TransferObject::Ka6TakeEarlyPackets(bool takeLast)
         return 0; // finished meanwhile
     }
     const ULONG bytesPerBlock = m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.BytesPerBlock;
+    m_ka6EarlyStartQpc = startQpc;
     for (ULONG packet = m_ka6EarlyCount; packet < usable; ++packet)
     {
         ULONG length = tail + sizeof(ULONG);
@@ -1357,6 +1358,26 @@ ULONG TransferObject::Ka6TakeEarlyPackets(bool takeLast)
     }
     WdfSpinLockRelease(m_spinLock);
     return usable;
+}
+
+_Use_decl_annotations_
+NONPAGED_CODE_SEG
+ULONGLONG TransferObject::Ka6GetStartQpc() const
+{
+    const KA6_SEND_SETTINGS & send = m_deviceContext->Ka6SendInUse;
+    const ULONGLONG           perMs = m_deviceContext->Ka6QpcPerMs;
+
+    // With a lead, transfers last 1 ms and m_qpcPosition is when this one last finished.
+    if ((m_direction == IsoDirection::In) && (send.LeadEighths != 0) && (send.EarlyInput != 0))
+    {
+        return m_ka6Marked ? m_ka6EarlyStartQpc : (m_qpcPosition - perMs);
+    }
+    if ((m_direction == IsoDirection::Out) && (send.LeadEighths != 0))
+    {
+        // It plays after all the others that were queued then, and is written this much before that.
+        return m_qpcPosition + perMs * (send.Tuning.Transfers - 1) - perMs * send.LeadEighths / 8;
+    }
+    return m_qpcPosition;
 }
 
 _Use_decl_annotations_
@@ -1627,7 +1648,7 @@ TransferObject::CalculateEstimatedQPCPosition(
 {
     WdfSpinLockAcquire(m_spinLock);
     ULONG     transferredBytesInThisIrp = m_transferredBytesInThisIrp;
-    ULONGLONG qpcPosition = m_qpcPosition;
+    ULONGLONG qpcPosition = Ka6GetStartQpc();
     ULONGLONG periodQPCPosition = m_periodQPCPosition;
     ULONGLONG estimatedQPCPosition = qpcPosition;
 

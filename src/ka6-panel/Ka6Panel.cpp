@@ -14,6 +14,7 @@
 #else
 #include "Ka6Client.h"
 #endif
+#include "LowDelay.h"
 #include "resource.h"
 
 #pragma comment(lib, "user32.lib")
@@ -99,7 +100,7 @@ bool IsChecked(int id) { return IsDlgButtonChecked(g_Panel.Window, id) == BST_CH
 
 void EnableAll(bool enable)
 {
-    for (int id : {IDC_RATE, IDC_BUFFER, IDC_USB, IDC_EARLY, IDC_FAST, IDC_CLOCK, IDC_MONITOR, IDC_MONITOR_12, IDC_MONITOR_34, IDC_WINDOWS, IDC_RESET})
+    for (int id : {IDC_RATE, IDC_BUFFER, IDC_USB, IDC_EARLY, IDC_FAST, IDC_CLOCK, IDC_MONITOR, IDC_MONITOR_12, IDC_MONITOR_34, IDC_WINDOWS, IDC_LOWDELAY, IDC_RESET})
     {
         EnableWindow(GetDlgItem(g_Panel.Window, id), enable);
     }
@@ -248,6 +249,8 @@ void Refresh()
     }
 
     SelectItem(IDC_WINDOWS, options.WindowsBuffering);
+    CheckDlgButton(panel.Window, IDC_LOWDELAY, IsLowDelayOn() ? BST_CHECKED : BST_UNCHECKED);
+    SetText(IDC_WINDOWS_NOTE, info.AsioInUse ? L"Not used now: an ASIO app is open, so its settings apply." : L"");
 
     buffer *= BufferFactor(audio.SampleRate);
     const double rate = audio.SampleRate ? audio.SampleRate : 48000;
@@ -355,6 +358,13 @@ void OnCommand(int id, int code)
     {
         SaveOptions();
     }
+    else if ((id == IDC_LOWDELAY) && clicked)
+    {
+        if (!SetLowDelay(IsChecked(IDC_LOWDELAY)))
+        {
+            ShowError(L"The setting could not be saved.", GetLastError());
+        }
+    }
     else if ((id == IDC_RESET) && clicked)
     {
         g_Panel.StatsBase = g_Panel.Stats;
@@ -396,9 +406,10 @@ INT_PTR CALLBACK PanelProc(HWND window, UINT message, WPARAM wParam, LPARAM lPar
         AddItem(IDC_FAST, L"Output: fast", 1);
         AddItem(IDC_CLOCK, L"Internal", KA6_CLOCK_INTERNAL);
         AddItem(IDC_CLOCK, L"S/PDIF input", KA6_CLOCK_SPDIF);
-        AddItem(IDC_WINDOWS, L"Safest, about 28 ms", KA6_WINDOWS_BUFFERING_SAFE);
-        AddItem(IDC_WINDOWS, L"Medium, about 14 ms", KA6_WINDOWS_BUFFERING_MEDIUM);
-        AddItem(IDC_WINDOWS, L"Lowest, about 7 ms", KA6_WINDOWS_BUFFERING_LOW);
+        AddItem(IDC_WINDOWS, L"Safest: sent 28 ms ahead", KA6_WINDOWS_BUFFERING_SAFE);
+        AddItem(IDC_WINDOWS, L"Medium: sent 14 ms ahead", KA6_WINDOWS_BUFFERING_MEDIUM);
+        AddItem(IDC_WINDOWS, L"Low: sent 7 ms ahead", KA6_WINDOWS_BUFFERING_LOW);
+        AddItem(IDC_WINDOWS, L"Lowest: sent 1.5 ms ahead", KA6_WINDOWS_BUFFERING_LEAD);
         Refresh();
         SetTimer(window, c_Timer, c_TimerMs, nullptr);
         return TRUE;
@@ -435,8 +446,12 @@ INT_PTR CALLBACK PanelProc(HWND window, UINT message, WPARAM wParam, LPARAM lPar
 }
 } // namespace
 
-int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int)
+int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR commandLine, _In_ int)
 {
+    if (wcsstr(commandLine, L"/lowdelay") != nullptr)
+    {
+        return RunLowDelay();
+    }
     // One window is enough: bring an open one to the front.
     HANDLE single = CreateMutexW(nullptr, FALSE, L"Local\\Ka6Panel");
     if (GetLastError() == ERROR_ALREADY_EXISTS)
@@ -448,6 +463,7 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In
         }
         return 0;
     }
+    StartLowDelay();
     INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES};
     InitCommonControlsEx(&controls);
     DialogBoxParamW(instance, MAKEINTRESOURCEW(IDD_PANEL), nullptr, PanelProc, 0);
