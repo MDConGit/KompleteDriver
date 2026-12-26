@@ -7,6 +7,7 @@
 #include <dbt.h>
 #include <shellapi.h>
 #include <initguid.h>
+#include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 #include <initializer_list>
@@ -40,6 +41,7 @@ constexpr UINT_PTR c_TestTimer = 2;
 constexpr ULONGLONG c_ReleaseMs = 10000; // how long to stay off a device that Windows wants to remove
 constexpr ULONG    c_Rates[] = {44100, 48000, 88200, 96000};
 constexpr ULONG    c_Buffers[] = {8, 16, 32, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 2048};
+constexpr ULONG    c_ShortestUnwatched = 8; // shortest USB buffer without KA6_EARLY_INPUT_WATCH, in eighths of a ms
 
 struct Panel
 {
@@ -52,6 +54,7 @@ struct Panel
     bool             ShowClockLost{};
     ULONG            ClockFallbacks{};
     ULONG            BufferFactor{};
+    ULONG            ShortestUsb{};
     HDEVNOTIFY       Notification{};
     ULONGLONG        ReleasedAt{};
 };
@@ -104,6 +107,14 @@ ULONG SelectedItem(int id)
 {
     HWND combo = GetDlgItem(g_Panel.Window, id);
     return static_cast<ULONG>(ComboBox_GetItemData(combo, ComboBox_GetCurSel(combo)));
+}
+
+void ReadItem(int id, ULONG & value)
+{
+    if (ComboBox_GetCurSel(GetDlgItem(g_Panel.Window, id)) >= 0)
+    {
+        value = SelectedItem(id);
+    }
 }
 
 void SetCheck(int id, bool checked) { CheckDlgButton(g_Panel.Window, id, checked ? BST_CHECKED : BST_UNCHECKED); }
@@ -173,6 +184,27 @@ void FillBufferSizes(ULONG factor)
         wchar_t text[32];
         _snwprintf_s(text, _TRUNCATE, L"%lu samples", size * factor);
         AddItem(IDC_BUFFER, text, size);
+    }
+}
+
+// Less than 1 ms only works while the driver watches for each packet, so the short ones are left out otherwise.
+void FillUsbBuffers(const KA6_OPTIONS & options)
+{
+    HWND        combo = GetDlgItem(g_Panel.Window, IDC_USB);
+    const ULONG shortest = (options.EarlyInput == KA6_EARLY_INPUT_WATCH) ? KA6_ASIO_LEAD_MIN : c_ShortestUnwatched;
+    if ((g_Panel.ShortestUsb == shortest) || ComboBox_GetDroppedState(combo))
+    {
+        return;
+    }
+    g_Panel.ShortestUsb = shortest;
+    ComboBox_ResetContent(combo);
+    AddItem(IDC_USB, L"Safest, 7 ms", KA6_ASIO_SEND_SAFE);
+    AddItem(IDC_USB, L"Safe, 4.5 ms", KA6_ASIO_SEND_LOW);
+    for (ULONG lead = KA6_ASIO_LEAD_MAX; lead >= shortest; --lead)
+    {
+        wchar_t text[32];
+        _snwprintf_s(text, _TRUNCATE, L"%.3g ms", lead / 8.0);
+        AddItem(IDC_USB, text, lead);
     }
 }
 
@@ -255,6 +287,7 @@ void Refresh()
     FillBufferSizes(BufferFactor(audio.SampleRate));
     SelectItem(IDC_BUFFER, buffer);
     CheckRadio(info.ClockSource == KA6_CLOCK_SPDIF);
+    FillUsbBuffers(options);
     SelectItem(IDC_USB, options.AsioSend);
     SelectItem(IDC_EARLY, options.EarlyInput);
     EnableWindow(GetDlgItem(panel.Window, IDC_EARLY), options.AsioSend >= KA6_ASIO_LEAD_MIN);
@@ -323,6 +356,10 @@ void Refresh()
     {
         ShowMessage(MessageKind::Problem, L"The device doesn't answer to direct monitoring. Unplug it and plug it back in.");
     }
+    else if (info.AsioInUse && (options.EarlyInput == KA6_EARLY_INPUT_WATCH) && (options.AsioSend >= KA6_ASIO_LEAD_MIN))
+    {
+        ShowMessage(MessageKind::Fine, L"Connected. An ASIO program is using the Komplete Audio 6. Realtime input takes about one CPU core.");
+    }
     else
     {
         ShowMessage(MessageKind::Fine, info.AsioInUse ? L"Connected. An ASIO program is using the Komplete Audio 6." : L"Connected.");
@@ -387,7 +424,20 @@ void SendMonitor(int changed)
 
 void SaveOptions()
 {
-    const KA6_OPTIONS options{SelectedItem(IDC_USB), SelectedItem(IDC_WINDOWS), SelectedItem(IDC_EARLY), SelectedItem(IDC_FAST)};
+    KA6_OPTIONS options{};
+    if (!g_Panel.Client.Get(KSPROPERTY_KA6_OPTIONS, options)) // a list can show nothing if another program set a value it does not have
+    {
+        ShowError(L"The setting could not be saved.", GetLastError());
+        return;
+    }
+    ReadItem(IDC_USB, options.AsioSend);
+    ReadItem(IDC_WINDOWS, options.WindowsBuffering);
+    ReadItem(IDC_EARLY, options.EarlyInput);
+    ReadItem(IDC_FAST, options.FastOutput);
+    if ((options.EarlyInput != KA6_EARLY_INPUT_WATCH) && (options.AsioSend >= KA6_ASIO_LEAD_MIN))
+    {
+        options.AsioSend = std::max(options.AsioSend, c_ShortestUnwatched);
+    }
     if (!g_Panel.Client.Set(KSPROPERTY_KA6_OPTIONS, options))
     {
         ShowError(L"The setting could not be saved.", GetLastError());
@@ -487,18 +537,11 @@ INT_PTR CALLBACK PanelProc(HWND window, UINT message, WPARAM wParam, LPARAM lPar
             AddItem(IDC_RATE, text, rate);
         }
         FillBufferSizes(1);
-        AddItem(IDC_USB, L"Safest, 7 ms", KA6_ASIO_SEND_SAFE);
-        AddItem(IDC_USB, L"Safe, 4.5 ms", KA6_ASIO_SEND_LOW);
-        for (ULONG lead = KA6_ASIO_LEAD_MAX; lead >= KA6_ASIO_LEAD_MIN; --lead)
-        {
-            wchar_t text[32];
-            _snwprintf_s(text, _TRUNCATE, L"%.3g ms", lead / 8.0);
-            AddItem(IDC_USB, text, lead);
-        }
+        FillUsbBuffers({});
         AddItem(IDC_EARLY, L"Normal", 0);
         AddItem(IDC_EARLY, L"Early", 1);
         AddItem(IDC_EARLY, L"Earliest", 2);
-        AddItem(IDC_EARLY, L"Watching (1 core)", KA6_EARLY_INPUT_WATCH);
+        AddItem(IDC_EARLY, L"Realtime", KA6_EARLY_INPUT_WATCH);
         AddItem(IDC_FAST, L"Normal", 0);
         AddItem(IDC_FAST, L"Fast", 1);
         AddItem(IDC_WINDOWS, L"Safest: sent 28 ms ahead", KA6_WINDOWS_BUFFERING_SAFE);

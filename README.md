@@ -24,7 +24,8 @@ Early, and tested on one PC with one KA6. The Mk2 has not been tried.
 - **Windows will not load it normally.** The driver has no Microsoft signature, so it only loads with driver signature enforcement switched off. There are no ready-made downloads.
 - Games with anti-cheat may refuse to run while enforcement is off.
 - It is a kernel driver, so a bug can crash Windows. Save your work before trying it.
-- The lowest settings leave very little spare time. If you hear clicks, raise the send delay in the control panel.
+- The lowest settings leave very little spare time. If you hear clicks, raise the USB buffer in the control panel.
+- The input path "Realtime" allows a USB buffer below 1 ms. It takes about one CPU core while an ASIO program is open.
 - MIDI and S/PDIF are written but have not been tested with real signals.
 
 ## Parts
