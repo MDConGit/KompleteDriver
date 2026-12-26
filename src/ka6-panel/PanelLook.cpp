@@ -75,7 +75,7 @@ void Text(HWND window, HDC dc, const RECT & r, const wchar_t * text, Gdiplus::St
     shown[length] = 0;
     Gdiplus::Graphics graphics(dc);
     graphics.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
-    const Gdiplus::Font       font(s_Family, 13.0f * GetDpiForWindow(window) / 96, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+    const Gdiplus::Font       font(s_Family, 12.3f * GetDpiForWindow(window) / 96, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
     const Gdiplus::SolidBrush brush(Gdiplus::Color(GetRValue(colour), GetGValue(colour), GetBValue(colour)));
     Gdiplus::StringFormat     format(Gdiplus::StringFormat::GenericTypographic());
     format.SetFormatFlags(format.GetFormatFlags() | Gdiplus::StringFormatFlagsNoWrap | Gdiplus::StringFormatFlagsNoClip);
