@@ -1,7 +1,6 @@
 // Licensed under the MIT License
 // The binary interface between an ASIO host and an ASIO driver, written for this project.
 // No Steinberg SDK files are used or needed. Hosts depend on every value, field order and function order here.
-// ASIO is a trademark of Steinberg Media Technologies GmbH.
 
 #pragma once
 

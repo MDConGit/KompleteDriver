@@ -4,7 +4,6 @@
 // This is part of the Microsoft Low-Latency Audio driver project.
 // Further information: https://aka.ms/asio
 // ============================================================================
-// ASIO is a trademark and software of Steinberg Media Technologies GmbH
 
 /*++
 
