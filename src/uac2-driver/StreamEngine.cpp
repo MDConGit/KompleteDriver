@@ -418,12 +418,10 @@ CStreamEngine::GetHWLatency(
 {
     PAGED_CODE();
 
-    // The delay between the driver and the sockets, in units of 100 ns.
-    const ULONG sampleRate = m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SampleRate;
-    const ULONG samples = m_input ? m_audioIsochronousEngine->GetUsbLatency().InputLatency : m_audioIsochronousEngine->GetUsbLatency().OutputLatency;
-
+    // Do not report the real delay here. Windows then refuses small blocks for the outputs: with the true 1.65 ms the smallest it
+    // took was 2.2 ms instead of 1 ms, and every program fell back to 10 ms.
     *FifoSize = 128;
-    *Delay = (sampleRate != 0) ? static_cast<ULONG>(static_cast<ULONGLONG>(samples) * 10000000ULL / sampleRate) : 0;
+    *Delay = 0;
 
     return STATUS_SUCCESS;
 }
