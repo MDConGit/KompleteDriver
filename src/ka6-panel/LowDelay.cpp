@@ -3,7 +3,6 @@
 // that asks for the smallest one. The stream is never started, so it plays and records nothing, and a program that starts later gets the
 // small blocks from its first sound. Changing the size while a program plays can click.
 
-#define NOMINMAX
 #include <windows.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>

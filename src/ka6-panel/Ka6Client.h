@@ -9,6 +9,7 @@
 #include <ks.h>
 #include <ksmedia.h>
 #include <setupapi.h>
+#include <devpkey.h>
 #include <string>
 #include <vector>
 #include "UAC_User.h"
@@ -31,6 +32,9 @@ class Ka6Client
         }
     }
 
+    // Of the driver that Windows has installed for the device.
+    const std::wstring & DriverVersion() const { return m_version; }
+
     // Finds the device by its USB ID. NI's own driver does not answer the info request, so it is never opened by mistake.
     bool Open()
     {
@@ -52,7 +56,8 @@ class Ka6Client
             std::vector<BYTE> buffer(size);
             auto *            detail = reinterpret_cast<SP_DEVICE_INTERFACE_DETAIL_DATA_W *>(buffer.data());
             detail->cbSize = sizeof(*detail);
-            if (!SetupDiGetDeviceInterfaceDetailW(devices, &item, detail, size, nullptr, nullptr))
+            SP_DEVINFO_DATA device{sizeof(device)};
+            if (!SetupDiGetDeviceInterfaceDetailW(devices, &item, detail, size, nullptr, &device))
             {
                 continue;
             }
@@ -71,6 +76,10 @@ class Ka6Client
             {
                 Close();
             }
+            wchar_t     version[40] = L"-";
+            DEVPROPTYPE type = 0;
+            SetupDiGetDevicePropertyW(devices, &device, &DEVPKEY_Device_DriverVersion, &type, reinterpret_cast<BYTE *>(version), sizeof(version) - sizeof(wchar_t), nullptr, 0);
+            m_version = version;
         }
         SetupDiDestroyDeviceInfoList(devices);
         return IsOpen();
@@ -93,5 +102,6 @@ class Ka6Client
         return DeviceIoControl(m_handle, IOCTL_KS_PROPERTY, &property, sizeof(property), value, size, &returned, nullptr) != FALSE;
     }
 
-    HANDLE m_handle{INVALID_HANDLE_VALUE};
+    HANDLE       m_handle{INVALID_HANDLE_VALUE};
+    std::wstring m_version;
 };

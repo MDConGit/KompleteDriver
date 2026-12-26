@@ -5,6 +5,7 @@
 #include <windowsx.h>
 #include <commctrl.h>
 #include <dbt.h>
+#include <shellapi.h>
 #include <initguid.h>
 #include <cstdarg>
 #include <cstdio>
@@ -17,9 +18,11 @@
 #include "LowDelay.h"
 #include "resource.h"
 #include "PanelLook.h"
+#include "PerformanceTest.h"
 
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
+#pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "setupapi.lib")
 #pragma comment(lib, "advapi32.lib")
@@ -27,12 +30,13 @@
 namespace
 {
 #ifdef KA6_PANEL_DEMO
-constexpr wchar_t  c_Mutex[] = L"Local\\Ka6PanelDemo"; // may run next to the real one
+constexpr const wchar_t * c_Mutex = nullptr; // any number may run
 #else
 constexpr wchar_t  c_Mutex[] = L"Local\\Ka6Panel";
 #endif
 constexpr UINT_PTR c_Timer = 1;
 constexpr UINT     c_TimerMs = 1000;
+constexpr UINT_PTR c_TestTimer = 2;
 constexpr ULONGLONG c_ReleaseMs = 10000; // how long to stay off a device that Windows wants to remove
 constexpr ULONG    c_Rates[] = {44100, 48000, 88200, 96000};
 constexpr ULONG    c_Buffers[] = {8, 16, 32, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 2048};
@@ -43,6 +47,7 @@ struct Panel
     Ka6Client        Client;
     KA6_STREAM_STATS StatsBase{};     // counters when they were last reset
     KA6_STREAM_STATS Stats{};
+    KA6_DEVICE_INFO  MidiBase{};      // MIDI counters when they were last reset
     bool             MonitorFailed{}; // stop asking a device that has stopped answering
     bool             ShowClockLost{};
     ULONG            ClockFallbacks{};
@@ -196,11 +201,11 @@ void Disconnected()
     g_Panel.Client.Close();
     EnableAll(false);
     ShowMessage(MessageKind::Problem, L"No Komplete Audio 6 found that uses this driver. Please check that it is plugged in.");
-    for (int id : {IDC_CLOCK_NOTE, IDC_MONITOR_NOTE, IDC_MIDI, IDC_WINDOWS_NOTE})
+    for (int id : {IDC_CLOCK_NOTE, IDC_MONITOR_NOTE, IDC_WINDOWS_NOTE})
     {
         SetText(id, L"");
     }
-    for (int id : {IDC_STATE, IDC_DELAY_IN, IDC_DELAY_OUT, IDC_DELAY_BOTH, IDC_FIRMWARE, IDC_ERRORS, IDC_LOST, IDC_GAPS, IDC_LATE})
+    for (int id : {IDC_STATE, IDC_DELAY_IN, IDC_DELAY_OUT, IDC_DELAY_BOTH, IDC_DEVICE_RATE, IDC_ERRORS, IDC_LOST, IDC_GAPS, IDC_LATE, IDC_WINDOWS_LATE, IDC_MIDI_IN, IDC_MIDI_OUT, IDC_MIDI_ERRORS, IDC_DRIVER, IDC_FIRMWARE})
     {
         SetText(id, L"-");
     }
@@ -224,8 +229,10 @@ void Refresh()
         panel.ShowClockLost = false;
         panel.ClockFallbacks = info.ClockFallbacks;
         panel.StatsBase = {};
+        panel.MidiBase = {};
         EnableAll(true);
-        SetText(IDC_MONITOR_NOTE, L"Holding the device's monitor button changes them too");
+        SetText(IDC_DRIVER, L"%ls", panel.Client.DriverVersion().c_str());
+        SetText(IDC_MONITOR_NOTE, L"Holding the button on the device changes these");
     }
 
     KA6_DEVICE_INFO    info{};
@@ -298,13 +305,17 @@ void Refresh()
     SetText(IDC_LOST, L"%lu", (now.DamagedPackets + now.EmptyPackets) - (base.DamagedPackets + base.EmptyPackets));
     SetText(IDC_GAPS, L"%lu", (now.FifoUnderrun + now.LateWrites + now.EarlyWrong) - (base.FifoUnderrun + base.LateWrites + base.EarlyWrong));
     SetText(IDC_LATE, L"%lu", (now.DropoutInDpc + now.DropoutElapsed + now.DropoutSafety + now.DropoutClient) - (base.DropoutInDpc + base.DropoutElapsed + base.DropoutSafety + base.DropoutClient));
-    if (info.MidiReady)
+    SetText(IDC_WINDOWS_LATE, L"%lu", now.WindowsLate - base.WindowsLate);
+    SetText(IDC_MIDI_IN, info.MidiReady ? L"%lu" : L"off", info.MidiInPackets - panel.MidiBase.MidiInPackets);
+    SetText(IDC_MIDI_OUT, info.MidiReady ? L"%lu" : L"off", info.MidiOutPackets - panel.MidiBase.MidiOutPackets);
+    SetText(IDC_MIDI_ERRORS, info.MidiReady ? L"%lu" : L"off", info.MidiErrors - panel.MidiBase.MidiErrors);
+    if (now.DeviceRate != 0)
     {
-        SetText(IDC_MIDI, L"MIDI: %lu in, %lu out, %lu errors", info.MidiInPackets, info.MidiOutPackets, info.MidiErrors);
+        SetText(IDC_DEVICE_RATE, L"%lu Hz", now.DeviceRate);
     }
     else
     {
-        SetText(IDC_MIDI, L"MIDI isn't running.");
+        SetText(IDC_DEVICE_RATE, L"-");
     }
     RefreshMonitor();
     if (panel.MonitorFailed)
@@ -315,6 +326,41 @@ void Refresh()
     {
         ShowMessage(MessageKind::Fine, info.AsioInUse ? L"Connected. An ASIO program is using the Komplete Audio 6." : L"Connected.");
     }
+}
+
+void ShowTest()
+{
+    const TestResults test = GetTestResults();
+    if (test.Count != 0)
+    {
+        SetText(IDC_TEST_NOW, L"%lu \x00b5s", test.NowUs);
+        SetText(IDC_TEST_WORST, L"%lu \x00b5s", test.WorstUs);
+    }
+    else
+    {
+        SetText(IDC_TEST_NOW, L"-");
+        SetText(IDC_TEST_WORST, L"-");
+    }
+    SetText(IDC_TEST_START, test.Running ? L"S&top" : L"S&tart");
+    InvalidateRect(GetDlgItem(g_Panel.Window, IDC_TEST_GRAPH), nullptr, FALSE);
+}
+
+void StartOrStopTest()
+{
+    if (GetTestResults().Running)
+    {
+        StopTest();
+        KillTimer(g_Panel.Window, c_TestTimer);
+    }
+    else if (StartTest())
+    {
+        SetTimer(g_Panel.Window, c_TestTimer, c_TestResultMs, nullptr);
+    }
+    else
+    {
+        ShowError(L"The test could not be started.", GetLastError());
+    }
+    ShowTest();
 }
 
 void SendMonitor(int changed)
@@ -414,6 +460,7 @@ void OnCommand(int id, int code)
     else if ((id == IDC_RESET) && clicked)
     {
         g_Panel.StatsBase = g_Panel.Stats;
+        client.Get(KSPROPERTY_KA6_DEVICE_INFO, g_Panel.MidiBase);
     }
     else
     {
@@ -456,6 +503,7 @@ INT_PTR CALLBACK PanelProc(HWND window, UINT message, WPARAM wParam, LPARAM lPar
         AddItem(IDC_WINDOWS, L"Low: sent 7 ms ahead", KA6_WINDOWS_BUFFERING_LOW);
         AddItem(IDC_WINDOWS, L"Lowest: sent 1.5 ms ahead", KA6_WINDOWS_BUFFERING_LEAD);
         SendMessageW(window, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1))));
+        ShowTest();
         Refresh();
         SetTimer(window, c_Timer, c_TimerMs, nullptr);
         return TRUE;
@@ -466,13 +514,17 @@ INT_PTR CALLBACK PanelProc(HWND window, UINT message, WPARAM wParam, LPARAM lPar
     case WM_CTLCOLORSTATIC:
         return reinterpret_cast<INT_PTR>(ControlColour(reinterpret_cast<HDC>(wParam), reinterpret_cast<HWND>(lParam)));
     case WM_DRAWITEM:
-        DrawTab(*reinterpret_cast<const DRAWITEMSTRUCT *>(lParam));
+        ((wParam == IDC_TEST_GRAPH) ? DrawGraph : DrawTab)(*reinterpret_cast<const DRAWITEMSTRUCT *>(lParam));
         return TRUE;
     case WM_DPICHANGED:
         InvalidateRect(window, nullptr, TRUE);
         return FALSE;
     case WM_TIMER:
-        if (!IsIconic(window))
+        if (wParam == c_TestTimer)
+        {
+            ShowTest();
+        }
+        else if (!IsIconic(window))
         {
             Refresh();
         }
@@ -492,11 +544,20 @@ INT_PTR CALLBACK PanelProc(HWND window, UINT message, WPARAM wParam, LPARAM lPar
     case WM_COMMAND:
         if (LOWORD(wParam) == IDCANCEL)
         {
+            StopTest();
             EndDialog(window, 0);
         }
         else if ((LOWORD(wParam) >= IDC_TAB_AUDIO) && (LOWORD(wParam) <= IDC_TAB_DIAGNOSTICS))
         {
             ShowPage(window, LOWORD(wParam));
+        }
+        else if ((LOWORD(wParam) == IDC_TEST_START) && (HIWORD(wParam) == BN_CLICKED))
+        {
+            StartOrStopTest();
+        }
+        else if ((LOWORD(wParam) == IDC_PROJECT) && (HIWORD(wParam) == BN_CLICKED))
+        {
+            ShellExecuteW(window, nullptr, L"https://github.com/MDConGit/KompleteDriver", nullptr, nullptr, SW_SHOWNORMAL);
         }
         else
         {
@@ -530,6 +591,12 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR comm
         return 0;
     }
     StartLowDelay();
+    // The window's font comes with the program.
+    if (HRSRC font = FindResourceW(instance, MAKEINTRESOURCEW(IDR_FONT), RT_RCDATA))
+    {
+        DWORD count = 0;
+        AddFontMemResourceEx(LockResource(LoadResource(instance, font)), SizeofResource(instance, font), nullptr, &count);
+    }
     INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES};
     InitCommonControlsEx(&controls);
     DialogBoxParamW(instance, MAKEINTRESOURCEW(IDD_PANEL), nullptr, PanelProc, 0);

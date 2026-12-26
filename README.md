@@ -52,4 +52,6 @@ The results are in `src/vsfiles/out` and `tools/out`. Nothing is signed or insta
 
 Based on Microsoft's [low-latency audio driver](https://aka.ms/asio), written by Yamaha Corporation and Microsoft Corporation. Released under the MIT License, see [LICENSE](LICENSE). Keep that file and the copyright lines in the source.
 
+The control panel uses the font Fira Sans, under the SIL Open Font License, see [OFL.txt](src/ka6-panel/font/OFL.txt).
+
 ASIO is a trademark and software of Steinberg Media Technologies GmbH. Komplete Audio is a product of Native Instruments.

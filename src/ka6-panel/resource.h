@@ -1,5 +1,6 @@
 #pragma once
 #define IDD_PANEL            101
+#define IDR_FONT             102
 #define IDC_STATUS           1001
 #define IDC_RATE             1002
 #define IDC_BUFFER           1003
@@ -10,10 +11,8 @@
 #define IDC_MONITOR_34       1008
 #define IDC_MONITOR_NOTE     1009
 #define IDC_WINDOWS          1010
-#define IDC_LATENCY          1012
 #define IDC_ERRORS           1013
 #define IDC_RESET            1014
-#define IDC_MIDI             1015
 #define IDC_USB              1017
 #define IDC_EARLY            1018
 #define IDC_FAST             1019
@@ -29,6 +28,17 @@
 #define IDC_LOST             1029
 #define IDC_GAPS             1030
 #define IDC_LATE             1031
+#define IDC_WINDOWS_LATE     1032
+#define IDC_MIDI_IN          1033
+#define IDC_MIDI_OUT         1034
+#define IDC_MIDI_ERRORS      1035
+#define IDC_TEST_NOW         1036
+#define IDC_TEST_WORST       1037
+#define IDC_TEST_START       1038
+#define IDC_TEST_GRAPH       1039
+#define IDC_DRIVER           1040
+#define IDC_PROJECT          1041
+#define IDC_DEVICE_RATE      1042
 #define IDC_TAB_AUDIO        1101 // the tabs, in the order of their pages
 #define IDC_TAB_WINDOWS      1102
 #define IDC_TAB_DIAGNOSTICS  1103

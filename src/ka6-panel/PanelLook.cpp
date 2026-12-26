@@ -1,9 +1,10 @@
 // Licensed under the MIT License
 // How the control panel looks. Positions are in dialog units, so they grow with the text size of the display.
 
-#include <initializer_list>
 #include "PanelLook.h"
+#include "PerformanceTest.h"
 #include "resource.h"
+#include <algorithm>
 
 namespace
 {
@@ -27,8 +28,10 @@ constexpr Box  c_Boxes[] = {
     {IDC_TAB_AUDIO, {82, 160, 263, 223}, L"Digital sync source"},
     {IDC_TAB_AUDIO, {272, 160, 453, 223}, L"Direct monitoring"},
     {IDC_TAB_WINDOWS, {82, 44, 453, 136}, L"Windows audio"},
-    {IDC_TAB_DIAGNOSTICS, {82, 44, 263, 156}, L"Since the last reset"},
-    {IDC_TAB_DIAGNOSTICS, {272, 44, 453, 84}, L"MIDI"},
+    {IDC_TAB_DIAGNOSTICS, {82, 44, 263, 154}, L"Drop-out detection"},
+    {IDC_TAB_DIAGNOSTICS, {272, 44, 453, 154}, L"Connection monitor"},
+    {IDC_TAB_DIAGNOSTICS, {82, 160, 263, 223}, L"System performance test"},
+    {IDC_TAB_DIAGNOSTICS, {272, 160, 453, 223}, L"Information"},
 };
 
 RECT Place(HWND window, RECT units)
@@ -44,15 +47,6 @@ void Fill(HDC dc, const RECT & r, COLORREF fill, COLORREF line)
     SetDCBrushColor(dc, fill);
     SetDCPenColor(dc, line);
     RoundRect(dc, r.left, r.top, r.right, r.bottom, 4, 4);
-}
-
-// The dialog's own font in bold.
-HFONT BoldFont(HWND window)
-{
-    LOGFONTW font{};
-    GetObjectW(reinterpret_cast<HFONT>(SendMessageW(window, WM_GETFONT, 0, 0)), sizeof(font), &font);
-    font.lfWeight = FW_SEMIBOLD;
-    return CreateFontIndirectW(&font);
 }
 
 void Text(HDC dc, RECT r, const wchar_t * text, UINT align)
@@ -82,8 +76,18 @@ int TabOf(int id)
     case IDC_LOST:
     case IDC_GAPS:
     case IDC_LATE:
+    case IDC_WINDOWS_LATE:
+    case IDC_MIDI_IN:
+    case IDC_MIDI_OUT:
+    case IDC_MIDI_ERRORS:
+    case IDC_TEST_NOW:
+    case IDC_TEST_WORST:
+    case IDC_DRIVER:
+    case IDC_FIRMWARE:
     case IDC_RESET:
-    case IDC_MIDI:
+    case IDC_TEST_START:
+    case IDC_TEST_GRAPH:
+    case IDC_PROJECT:
     case IDC_LABEL_DIAGNOSTICS:
         return IDC_TAB_DIAGNOSTICS;
     default:
@@ -124,16 +128,13 @@ void PaintPanel(HWND window, HDC screen)
     SelectObject(dc, bitmap);
     SetDCBrushColor(dc, c_Back);
     FillRect(dc, &all, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
-    HFONT bold = BoldFont(window);
-    SelectObject(dc, bold);
+    SelectObject(dc, reinterpret_cast<HFONT>(SendMessageW(window, WM_GETFONT, 0, 0)));
 
     RECT header = Place(window, c_HeaderPlace);
     Fill(dc, header, c_Header, c_Line);
     Text(dc, header, L"KOMPLETE AUDIO 6 \x2013 CONTROL PANEL", DT_CENTER);
     header.right -= (header.bottom - header.top) / 3;
-    SelectObject(dc, reinterpret_cast<HFONT>(SendMessageW(window, WM_GETFONT, 0, 0)));
     Text(dc, header, L"KompleteDriver", DT_RIGHT);
-    SelectObject(dc, bold);
 
     Fill(dc, Place(window, c_PagePlace), c_Page, c_Line);
     for (const Box & box : c_Boxes)
@@ -148,7 +149,7 @@ void PaintPanel(HWND window, HDC screen)
         }
     }
 
-    for (int id : {IDC_STATE, IDC_DELAY_IN, IDC_DELAY_OUT, IDC_DELAY_BOTH, IDC_FIRMWARE, IDC_ERRORS, IDC_LOST, IDC_GAPS, IDC_LATE})
+    for (int id : {IDC_STATE, IDC_DELAY_IN, IDC_DELAY_OUT, IDC_DELAY_BOTH, IDC_DEVICE_RATE, IDC_ERRORS, IDC_LOST, IDC_GAPS, IDC_LATE, IDC_WINDOWS_LATE, IDC_MIDI_IN, IDC_MIDI_OUT, IDC_MIDI_ERRORS, IDC_TEST_NOW, IDC_TEST_WORST, IDC_DRIVER, IDC_FIRMWARE})
     {
         if (TabOf(id) == s_Tab)
         {
@@ -167,7 +168,6 @@ void PaintPanel(HWND window, HDC screen)
     Text(dc, message, problem ? L"!" : L"\x2713", DT_CENTER);
     BitBlt(screen, 0, 0, all.right, all.bottom, dc, 0, 0, SRCCOPY);
     RestoreDC(dc, saved);
-    DeleteObject(bold);
     DeleteObject(bitmap);
     DeleteDC(dc);
 }
@@ -176,7 +176,6 @@ void DrawTab(const DRAWITEMSTRUCT & item)
 {
     const bool selected = (static_cast<int>(item.CtlID) == s_Tab);
     const int  saved = SaveDC(item.hDC);
-    HFONT      bold = BoldFont(item.hwndItem);
     wchar_t    text[40];
     GetWindowTextW(item.hwndItem, text, ARRAYSIZE(text));
     RECT r = item.rcItem;
@@ -195,7 +194,7 @@ void DrawTab(const DRAWITEMSTRUCT & item)
     r.right += selected ? 6 : -4; // the open tab runs into its page
     Fill(item.hDC, r, selected ? c_Page : c_Back, c_Line);
     r.left += (r.bottom - r.top) / 3;
-    SelectObject(item.hDC, selected ? bold : reinterpret_cast<HFONT>(SendMessageW(item.hwndItem, WM_GETFONT, 0, 0)));
+    SelectObject(item.hDC, reinterpret_cast<HFONT>(SendMessageW(item.hwndItem, WM_GETFONT, 0, 0)));
     Text(item.hDC, r, text, DT_LEFT);
     if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT))
     {
@@ -204,7 +203,42 @@ void DrawTab(const DRAWITEMSTRUCT & item)
         DrawFocusRect(item.hDC, &focus);
     }
     RestoreDC(item.hDC, saved);
-    DeleteObject(bold);
+}
+
+// One bar for each result, green, amber or red. The lines are at 1 and 2 ms, the top is 3 ms.
+void DrawGraph(const DRAWITEMSTRUCT & item)
+{
+    constexpr ULONG   top = 3000;
+    const TestResults test = GetTestResults();
+    const RECT        r = item.rcItem;
+    const int         height = r.bottom - r.top, width = r.right - r.left;
+    HDC               dc = CreateCompatibleDC(item.hDC);
+    HBITMAP           bitmap = CreateCompatibleBitmap(item.hDC, width, height);
+    const int         saved = SaveDC(dc);
+    SelectObject(dc, bitmap);
+    const HBRUSH brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+    const RECT   all{0, 0, width, height};
+    SetDCBrushColor(dc, c_Page);
+    FillRect(dc, &all, brush);
+    Fill(dc, all, c_Page, c_Bar);
+    for (int i = 0; i < test.Count; ++i)
+    {
+        const ULONG us = std::min(test.History[i], top);
+        const RECT  bar{1 + i * (width - 2) / c_TestHistory, height - 1 - static_cast<int>(us * (height - 2) / top), 1 + (i + 1) * (width - 2) / c_TestHistory, height - 1};
+        SetDCBrushColor(dc, (test.History[i] < 1000) ? RGB(92, 170, 104) : (test.History[i] < 2000) ? RGB(232, 170, 60) : c_ProblemLine);
+        FillRect(dc, &bar, brush);
+    }
+    for (int i = 1; i < 3; ++i)
+    {
+        const int  y = height - 1 - i * (height - 2) / 3;
+        const RECT line{1, y, width - 1, y + 1};
+        SetDCBrushColor(dc, c_Bar);
+        FillRect(dc, &line, brush);
+    }
+    BitBlt(item.hDC, r.left, r.top, width, height, dc, 0, 0, SRCCOPY);
+    RestoreDC(dc, saved);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
 }
 
 HBRUSH ControlColour(HDC dc, HWND control)
