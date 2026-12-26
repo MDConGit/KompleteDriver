@@ -591,10 +591,6 @@ class AudioIsochronousEngine
 
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
-    const SELECTED_INTERFACE_AND_PIPE & GetFeedbackInterfaceAndPipe();
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
     const UAC_USB_LATENCY & GetUsbLatency();
 
     __drv_maxIRQL(DISPATCH_LEVEL)
@@ -690,13 +686,6 @@ class AudioIsochronousEngine
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
     NTSTATUS ProcessTransferOut(
-        _In_ StreamObject *   streamObject,
-        _In_ TransferObject * transferObject
-    );
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    NTSTATUS ProcessTransferFeedback(
         _In_ StreamObject *   streamObject,
         _In_ TransferObject * transferObject
     );
@@ -837,7 +826,6 @@ class AudioIsochronousEngine
     AUDIO_STREAM_PROPERTY_SET      m_audioStreamPropertySet{};
     SELECTED_INTERFACE_AND_PIPE    m_inputInterfaceAndPipe{};
     SELECTED_INTERFACE_AND_PIPE    m_outputInterfaceAndPipe{};
-    SELECTED_INTERFACE_AND_PIPE    m_feedbackInterfaceAndPipe{};
     NTSTATUS                       m_lastActivationStatus{STATUS_UNSUCCESSFUL};
     UAC_USB_LATENCY                m_usbLatency{};
     CStreamEngine **               m_renderStreamEngine{nullptr};

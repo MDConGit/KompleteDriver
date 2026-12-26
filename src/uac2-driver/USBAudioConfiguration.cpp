@@ -118,11 +118,6 @@ NTSTATUS USBAudioStreamInterfaceGroup::ActivateAudioInterface(
     Ka6FillStreamProperty(Layout.Input, sampleRate, audioStreamPropertySet.InputProperty);
     Ka6FillStreamProperty(Layout.Output, sampleRate, audioStreamPropertySet.OutputProperty);
 
-    audioStreamPropertySet.FeedbackProperty.FeedbackInterfaceNumber = Layout.Output.InterfaceNumber;
-    audioStreamPropertySet.FeedbackProperty.FeedbackAlternateSetting = Layout.AlternateSetting;
-    audioStreamPropertySet.FeedbackProperty.FeedbackEndpointNumber = Layout.FeedbackEndpoint;
-    audioStreamPropertySet.FeedbackProperty.FeedbackInterval = Layout.FeedbackInterval;
-
     audioStreamPropertySet.AudioProperty.SampleRate = sampleRate;
     audioStreamPropertySet.AudioProperty.CurrentSampleFormat = UACSampleFormat::UAC_SAMPLE_FORMAT_PCM;
     audioStreamPropertySet.AudioProperty.SampleType = UACSampleType::UACSTInt32LSB; // The 24 bits are at the top
@@ -212,13 +207,11 @@ bool USBAudioStreamInterfaceGroup::CanSetSampleFrequency()
 _Use_decl_annotations_
 PAGED_CODE_SEG
 ULONG
-USBAudioStreamInterfaceGroup::GetMaxPacketSize(
-    IsoDirection direction
-)
+USBAudioStreamInterfaceGroup::GetMaxPacketSize()
 {
     PAGED_CODE();
 
-    return (direction == IsoDirection::Feedback) ? Layout.FeedbackPacketSize : Layout.MaxPacketSize;
+    return Layout.MaxPacketSize;
 }
 
 _Use_decl_annotations_

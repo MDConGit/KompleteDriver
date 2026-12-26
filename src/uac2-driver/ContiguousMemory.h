@@ -91,8 +91,7 @@ class ContiguousMemory
     PAGED_CODE_SEG
     ULONG
     GetMaxPacketSize(
-        _In_ USBAudioStreamInterfaceGroup * usbAudioStreamInterfaceGroup,
-        _In_ IsoDirection                   direction
+        _In_ USBAudioStreamInterfaceGroup * usbAudioStreamInterfaceGroup
     );
 
     ULONG       m_contiguousMemorySize[toInt(IsoDirection::NumOfIsoDirection)]{0};

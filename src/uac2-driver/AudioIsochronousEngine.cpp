@@ -613,9 +613,7 @@ AudioIsochronousEngine::SelectAlternateInterface(
 )
 {
     NTSTATUS                      status = STATUS_SUCCESS;
-    SELECTED_INTERFACE_AND_PIPE & selectedInterfaceAndPipe = (direction == IsoDirection::In) ? m_inputInterfaceAndPipe : (direction == IsoDirection::Out) ? m_outputInterfaceAndPipe
-                                                                                                                                                          : m_feedbackInterfaceAndPipe;
-    ASSERT(direction != IsoDirection::Feedback);
+    SELECTED_INTERFACE_AND_PIPE & selectedInterfaceAndPipe = (direction == IsoDirection::In) ? m_inputInterfaceAndPipe : m_outputInterfaceAndPipe;
 
     _IRQL_limited_to_(PASSIVE_LEVEL);
 
@@ -705,10 +703,6 @@ AudioIsochronousEngine::SelectAlternateInterface(
             case IsoDirection::Out:
                 selectedInterfaceAndPipe.MaximumTransferSize = m_audioStreamPropertySet.OutputProperty.IsoPacketSize * UAC_MAX_CLASSIC_FRAMES_PER_IRP * m_deviceContext->FramesPerMs;
                 break;
-            case IsoDirection::Feedback:
-                selectedInterfaceAndPipe.MaximumTransferSize = m_audioStreamPropertySet.OutputProperty.IsoPacketSize * UAC_MAX_CLASSIC_FRAMES_PER_IRP * m_deviceContext->FramesPerMs;
-                ASSERT(false);
-                break;
             default:
                 ASSERT(false);
                 break;
@@ -753,22 +747,6 @@ AudioIsochronousEngine::SetPipeInformation()
                         m_outputInterfaceAndPipe.PipeInfo = pipeInfo;
                         PPIPE_CONTEXT pipeContext = GetPipeContext(pipe);
                         pipeContext->SelectedInterfaceAndPipe = &(m_outputInterfaceAndPipe);
-                    }
-                    else if (pipeInfo.EndpointAddress == m_audioStreamPropertySet.FeedbackProperty.FeedbackEndpointNumber)
-                    {
-                        m_feedbackInterfaceAndPipe.InterfaceDescriptor = m_outputInterfaceAndPipe.InterfaceDescriptor;
-                        m_feedbackInterfaceAndPipe.UsbInterface = m_outputInterfaceAndPipe.UsbInterface;
-                        m_feedbackInterfaceAndPipe.SelectedAlternateSetting = m_outputInterfaceAndPipe.SelectedAlternateSetting;
-                        m_feedbackInterfaceAndPipe.NumberConfiguredPipes = m_outputInterfaceAndPipe.NumberConfiguredPipes;
-                        // The feedback buffer is allocated from the feedback endpoint's packet size (see ContiguousMemory::Allocate),
-                        // so its transfer size must not be taken over from the output pipe. With high-bandwidth output endpoints
-                        // (wMaxPacketSize > 1024) the output size exceeds the feedback buffer and the MDL built over it would
-                        // describe memory beyond the allocation.
-                        m_feedbackInterfaceAndPipe.MaximumTransferSize = pipeInfo.MaximumPacketSize * UAC_MAX_CLASSIC_FRAMES_PER_IRP * m_deviceContext->FramesPerMs;
-                        m_feedbackInterfaceAndPipe.Pipe = pipe;
-                        m_feedbackInterfaceAndPipe.PipeInfo = pipeInfo;
-                        PPIPE_CONTEXT pipeContext = GetPipeContext(pipe);
-                        pipeContext->SelectedInterfaceAndPipe = &(m_feedbackInterfaceAndPipe);
                     }
                 }
             }
@@ -888,7 +866,6 @@ NTSTATUS AudioIsochronousEngine::StartIsoStream()
     SELECTED_INTERFACE_AND_PIPE * interfaceAndPipe[] = {
         &m_inputInterfaceAndPipe,
         &m_outputInterfaceAndPipe,
-        &m_feedbackInterfaceAndPipe,
     };
 
     for (ULONG index = 0; index < ARRAYSIZE(interfaceAndPipe); index++)
@@ -974,12 +951,6 @@ NTSTATUS AudioIsochronousEngine::StartIsoStream()
 
     for (ULONG i = 0; i < m_audioStreamPropertySet.InternalParameters.MaxIrpNumber; i++)
     {
-        // The input shows the speed of the KA6 exactly, so its speed reports are only needed without input. Each would cost an interrupt.
-        if ((m_feedbackInterfaceAndPipe.Pipe != nullptr) && (m_inputInterfaceAndPipe.Pipe == nullptr))
-        {
-            status = StartTransfer(m_streamObject, i, IsoDirection::Feedback);
-            RETURN_NTSTATUS_IF_FAILED(status);
-        }
         if (m_inputInterfaceAndPipe.Pipe != nullptr)
         {
             status = StartTransfer(m_streamObject, i, IsoDirection::In);
@@ -1035,12 +1006,6 @@ NTSTATUS AudioIsochronousEngine::StartTransfer(
         isoPacketSize = m_outputInterfaceAndPipe.PipeInfo.MaximumPacketSize;
         numIsoPackets = m_audioStreamPropertySet.ClassicFramesPerIrp * m_deviceContext->FramesPerMs;
         numIsoPackets >>= (m_outputInterfaceAndPipe.PipeInfo.Interval - 1);
-        break;
-    case IsoDirection::Feedback:
-        maxXferSize = m_feedbackInterfaceAndPipe.MaximumTransferSize;
-        isoPacketSize = m_feedbackInterfaceAndPipe.PipeInfo.MaximumPacketSize;
-        numIsoPackets = m_audioStreamPropertySet.ClassicFramesPerIrp * m_deviceContext->FramesPerMs;
-        numIsoPackets >>= (m_audioStreamPropertySet.FeedbackProperty.FeedbackInterval - 1);
         break;
     default:
         ASSERT(false);
@@ -1105,7 +1070,7 @@ NTSTATUS AudioIsochronousEngine::InitializeIsoUrb(
 )
 {
     const IsoDirection                  direction = transferObject->GetDirection();
-    const SELECTED_INTERFACE_AND_PIPE & interfaceAndPipe = (direction == IsoDirection::In) ? m_inputInterfaceAndPipe : (direction == IsoDirection::Out) ? m_outputInterfaceAndPipe : m_feedbackInterfaceAndPipe;
+    const SELECTED_INTERFACE_AND_PIPE & interfaceAndPipe = (direction == IsoDirection::In) ? m_inputInterfaceAndPipe : m_outputInterfaceAndPipe;
 
     const ULONG startFrame = streamObject->GetStartFrame(direction, numPackets);
     return transferObject->SetUrbIsochronousParameters(startFrame, interfaceAndPipe.Pipe, streamObject->IsIoSteady());
@@ -1160,7 +1125,7 @@ NTSTATUS AudioIsochronousEngine::ProcessTransferIn(
 
     transferObject->UpdatePositionsIn(transferredSamplesInThisIrp);
 
-    transferObject->CompensateNonFeedbackOutput(transferredSamplesInThisIrp);
+    transferObject->CompensatePresentOutput(transferredSamplesInThisIrp);
 
     return status;
 }
@@ -1202,45 +1167,6 @@ NTSTATUS AudioIsochronousEngine::ProcessTransferOut(
     return status;
 }
 
-NONPAGED_CODE_SEG
-_Use_decl_annotations_
-NTSTATUS AudioIsochronousEngine::ProcessTransferFeedback(
-    StreamObject *   streamObject,
-    TransferObject * transferObject
-)
-{
-    NTSTATUS status = STATUS_SUCCESS;
-
-    USBD_STATUS usbdStatus = transferObject->GetUSBDStatus();
-    if (!USBD_SUCCESS(usbdStatus))
-    {
-        TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "feedback frame %u : urb failed with status %08x", transferObject->GetStartFrame(), usbdStatus);
-    }
-
-    ULONG transferredBytesInThisIrp = 0;
-    ULONG feedbackSum = 0;
-    ULONG validFeedback = 0;
-
-    status = transferObject->UpdateTransferredBytesInThisIrp(transferredBytesInThisIrp, nullptr);
-
-    if (!NT_SUCCESS(status))
-    {
-        TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "Feedback irp at index %d failed (%!STATUS!), but will be reused.", transferObject->GetIndex(), status);
-        status = STATUS_SUCCESS;
-    }
-
-    if (NT_SUCCESS(status))
-    {
-        feedbackSum = transferObject->GetFeedbackSum(validFeedback);
-
-        ULONG lastFeedbackSize = streamObject->UpdatePositionsFeedback(transferObject, feedbackSum, validFeedback);
-
-        transferObject->CompensateNonFeedbackOutput(lastFeedbackSize);
-    }
-
-    return status;
-}
-
 PAGED_CODE_SEG
 _Use_decl_annotations_
 NTSTATUS
@@ -1259,7 +1185,6 @@ AudioIsochronousEngine::StopIsoStream()
         status = m_streamObject->CancelRequestAll();
 
         AbortPipes(IsoDirection::In);
-        AbortPipes(IsoDirection::Feedback);
         AbortPipes(IsoDirection::Out);
 
         const bool     isIdle = (m_streamObject->WaitForPendingRequests() != STATUS_IO_TIMEOUT);
@@ -1401,9 +1326,6 @@ bool AudioIsochronousEngine::IsoRequestCompletionRoutine(
             case IsoDirection::Out:
                 status = ProcessTransferOut(streamObject, transferObject);
                 break;
-            case IsoDirection::Feedback:
-                status = ProcessTransferFeedback(streamObject, transferObject);
-                break;
             default:
                 break;
             }
@@ -1416,10 +1338,7 @@ bool AudioIsochronousEngine::IsoRequestCompletionRoutine(
             {
                 streamObject->SetOutputStreaming(transferObject->GetIndex());
             }
-            if (transferObject->GetDirection() != IsoDirection::Feedback)
-            {
-                streamObject->Ka6WakeWhenBothDone();
-            }
+            streamObject->Ka6WakeWhenBothDone();
 
             // The processing above reads the URB, so the request is made ready to be sent again only now.
             transferObject->Ka6ReuseRequest();
@@ -1507,8 +1426,7 @@ Return Value:
     // initialize variables
     //
 
-    SELECTED_INTERFACE_AND_PIPE & selectedInterfaceAndPipe = (direction == IsoDirection::In) ? m_inputInterfaceAndPipe : (direction == IsoDirection::Out) ? m_outputInterfaceAndPipe
-                                                                                                                                                          : m_feedbackInterfaceAndPipe;
+    SELECTED_INTERFACE_AND_PIPE & selectedInterfaceAndPipe = (direction == IsoDirection::In) ? m_inputInterfaceAndPipe : m_outputInterfaceAndPipe;
 
     count = selectedInterfaceAndPipe.NumberConfiguredPipes;
 
@@ -3772,14 +3690,6 @@ const SELECTED_INTERFACE_AND_PIPE &
 AudioIsochronousEngine::GetOutputInterfaceAndPipe()
 {
     return m_outputInterfaceAndPipe;
-}
-
-_Use_decl_annotations_
-NONPAGED_CODE_SEG
-const SELECTED_INTERFACE_AND_PIPE &
-AudioIsochronousEngine::GetFeedbackInterfaceAndPipe()
-{
-    return m_feedbackInterfaceAndPipe;
 }
 
 _Use_decl_annotations_

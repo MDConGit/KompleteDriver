@@ -183,19 +183,13 @@ class TransferObject
 
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
-    ULONG GetFeedbackSum(
-        _Out_ ULONG & validFeedback
-    );
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
     void UpdatePositionsIn(
         _In_ ULONG transferredSamplesInThisIrp
     );
 
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
-    void CompensateNonFeedbackOutput(
+    void CompensatePresentOutput(
         _In_ ULONG transferredSamplesInThisIrp
     );
 
@@ -207,13 +201,13 @@ class TransferObject
 
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
-    void SetFeedbackSamples(
-        _In_ ULONG feedbackSamples
+    void SetInputSamples(
+        _In_ ULONG inputSamples
     );
 
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
-    ULONG GetFeedbackSamples();
+    ULONG GetInputSamples();
 
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
@@ -308,7 +302,7 @@ class TransferObject
     ULONG                    m_numIsoPackets{0}; // Number of IsoPackets in the URB
     ULONG                    m_isoPacketSize{0}; // Interval per Offset of IsoPacket within the URB, for input
     ULONG                    m_maxXferSize{0};   // Buffer size used for transfer in the URB
-    ULONG                    m_feedbackSamples{0};
+    ULONG                    m_inputSamples{0};
     ULONG                    m_presendSamples{0};
     ULONG                    m_totalBytesProcessed{0};
     ULONG                    m_transferredBytesInThisIrp{0};

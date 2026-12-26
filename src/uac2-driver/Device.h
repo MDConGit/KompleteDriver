@@ -63,7 +63,6 @@ enum class IsoDirection
 {
     In,
     Out,
-    Feedback,
     NumOfIsoDirection
 };
 
@@ -130,14 +129,6 @@ typedef struct AUDIO_PROPERTY_
     ULONG          IsoPacketSize;
     ULONG          CalcMaxSampleRate;
 } AUDIO_PROPERTY;
-
-typedef struct FEEDBACK_PROPERTY_
-{
-    UCHAR FeedbackInterfaceNumber;
-    UCHAR FeedbackAlternateSetting;
-    UCHAR FeedbackEndpointNumber;
-    UCHAR FeedbackInterval;
-} FEEDBACK_PROPERTY;
 
 typedef struct _INTERNAL_PARAMETERS
 {
@@ -212,7 +203,6 @@ typedef struct _AUDIO_STREAM_PROPERTY_SET
     UAC_AUDIO_PROPERTY  AudioProperty;
     AUDIO_PROPERTY      InputProperty;
     AUDIO_PROPERTY      OutputProperty;
-    FEEDBACK_PROPERTY   FeedbackProperty;
     INTERNAL_PARAMETERS InternalParameters;
     ULONG               ClassicFramesPerIrp;
 } AUDIO_STREAM_PROPERTY_SET, *PAUDIO_STREAM_PROPERTY_SET;
@@ -284,13 +274,6 @@ typedef struct _DEVICE_CONTEXT
     ULONGLONG                          LastVendorRequestTime; // interrupt time, which changing the clock does not move
     ULONG Ka6MonitorOutput12; // KA6 monitor routing, kept while direct monitoring is off
     ULONG Ka6MonitorOutput34;
-    LONG  Ka6FeedbackPackets; // speed reports expected from the device, and how many never arrived
-    LONG  Ka6FeedbackMissing;
-    LONG  Ka6FeedbackBad;     // reports that can't be a sample rate, ignored
-    ULONG Ka6FeedbackBadLast;
-    ULONG Ka6FeedbackLast; // latest speed report, samples per microframe in 16.16 format
-    ULONG Ka6FeedbackMin;
-    ULONG Ka6FeedbackMax;
     ULONG Ka6DeviceRate; // Hz, counted from the input over a second
     ULONG Ka6DeviceRateMin;
     ULONG Ka6DeviceRateMax;
@@ -343,7 +326,9 @@ typedef struct _DEVICE_CONTEXT
     volatile LONG   Ka6MixerStalls;
     volatile LONG   Ka6DriftNow;
     volatile LONG   Ka6DriftFixed;
-    volatile LONG   Ka6LostPackets;
+    volatile LONG   Ka6DamagedPackets;
+    volatile LONG   Ka6EmptyPackets;
+    ULONG           Ka6DamagedStatus;
     ULONG           Ka6EarlyInput[KA6_EARLY_ROWS][KA6_EARLY_COLUMNS]; // test aid, see KA6_STREAM_STATS
     ULONG           Ka6WindowsBuffering; // KA6_WINDOWS_BUFFERING
     WDFWAITLOCK     Ka6ControlLock;      // monitor and clock requests. Lock order: Ka6ControlLock -> stream wait lock

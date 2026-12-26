@@ -280,14 +280,6 @@ class StreamObject
 
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
-    ULONG UpdatePositionsFeedback(
-        _In_ TransferObject * transferObject,
-        _In_ ULONG            feedbackSum,
-        _In_ ULONG            validFeedback
-    );
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
     void SetOutputStable();
 
     __drv_maxIRQL(DISPATCH_LEVEL)
@@ -303,14 +295,6 @@ class StreamObject
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
     bool IsIoSteady();
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    void SetFeedbackStable();
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    bool IsFeedbackStable();
 
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
@@ -331,7 +315,7 @@ class StreamObject
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
     void AddCompensateSamples(
-        _In_ LONG nonFeedbackSamples
+        _In_ LONG samples
     );
 
     __drv_maxIRQL(DISPATCH_LEVEL)
@@ -591,7 +575,6 @@ class StreamObject
 
     TransferObject *     m_inputTransferObject[UAC_MAX_IRP_NUMBER]{};
     TransferObject *     m_outputTransferObject[UAC_MAX_IRP_NUMBER]{};
-    TransferObject *     m_transferObjectFeedback[UAC_MAX_IRP_NUMBER]{};
     MixingEngineThread * m_mixingEngineThread{nullptr};
 
     //
@@ -607,7 +590,6 @@ class StreamObject
     volatile LONG  m_ka6FailuresInRow{0};
     volatile LONG  m_ka6IsFailed{FALSE};
     static constexpr LONG c_Ka6MaximumFailures = 64;
-    bool           m_feedbackStable{false};
 
     LONG m_recoverActive{0};
     LONG m_requirePortReset{0};
@@ -627,13 +609,6 @@ class StreamObject
     LONG     m_outputIsoFrameDelay{0};
     LONG     m_outputRemainder{0};
     ULONG    m_ka6FirstPackets{0}; // counted at the start only, see Ka6FastStartSamples
-
-    LONGLONG m_feedbackPosition{0LL};
-    ULONG    m_feedbackRemainder{0};
-    ULONG    m_lastFeedbackSize{0};
-    ULONG    m_feedbackNextIsoFrame{0};
-    ULONG    m_feedbackIsoFrameDelay{0};
-
 
     WDFSPINLOCK m_positionSpinLock{nullptr};
 
@@ -678,7 +653,6 @@ class StreamObject
 
     ISO_REQUEST_COMPLETION_TIME m_inputIsoRequestCompletionTime;
     ISO_REQUEST_COMPLETION_TIME m_outputIsoRequestCompletionTime;
-    ISO_REQUEST_COMPLETION_TIME m_feedbackIsoRequestCompletionTime;
 
     ULONGLONG m_startPCUs{0ULL};
     ULONGLONG m_elapsedPCUs{0ULL};

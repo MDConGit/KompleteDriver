@@ -473,8 +473,6 @@ VOID Ka6EvtStreamStatsProcessRequest(
     {
         KA6_STREAM_STATS stats{};
 
-        stats.FeedbackPackets = static_cast<ULONG>(deviceContext->Ka6FeedbackPackets);
-        stats.FeedbackMissing = static_cast<ULONG>(deviceContext->Ka6FeedbackMissing);
         stats.UrbFailed = deviceContext->ErrorStatistics->GetErrorCount(ErrorStatus::UrbFailed);
         stats.DropoutInDpc = deviceContext->ErrorStatistics->GetErrorCount(ErrorStatus::DropoutDetectedInDPC);
         stats.DropoutElapsed = deviceContext->ErrorStatistics->GetErrorCount(ErrorStatus::DropoutDetectedElapsedTime);
@@ -493,8 +491,6 @@ VOID Ka6EvtStreamStatsProcessRequest(
         stats.FifoMinUs = deviceContext->Ka6FifoMinUs;
         stats.FifoLastDryMs = deviceContext->Ka6FifoLastDryMs;
         stats.StreamMs = static_cast<ULONG>(deviceContext->Ka6FifoSentUs / 1000);
-        stats.FeedbackBad = static_cast<ULONG>(deviceContext->Ka6FeedbackBad);
-        stats.FeedbackBadLast = deviceContext->Ka6FeedbackBadLast;
         stats.SendDelayUs = deviceContext->Ka6FillBeforeSend ? deviceContext->Ka6SendDelayUs : (deviceContext->Ka6SendInUse.LeadEighths * 125);
         stats.WriteMarginUs = deviceContext->Ka6WriteMarginUs;
         stats.LateWrites = deviceContext->Ka6LateWrites;
@@ -519,7 +515,9 @@ VOID Ka6EvtStreamStatsProcessRequest(
         stats.MixerStalls = static_cast<ULONG>(deviceContext->Ka6MixerStalls);
         stats.DriftNow = deviceContext->Ka6DriftNow;
         stats.DriftFixed = deviceContext->Ka6DriftFixed;
-        stats.LostPackets = static_cast<ULONG>(deviceContext->Ka6LostPackets);
+        stats.DamagedPackets = static_cast<ULONG>(deviceContext->Ka6DamagedPackets);
+        stats.EmptyPackets = static_cast<ULONG>(deviceContext->Ka6EmptyPackets);
+        stats.DamagedStatus = deviceContext->Ka6DamagedStatus;
 
         RtlCopyMemory(params.Parameters.Property.Value, &stats, sizeof(stats));
         outDataCb = sizeof(stats);

@@ -1177,7 +1177,6 @@ GetDirectionString(
     const char * directionNames[] = {
         "In",
         "Out",
-        "Feedback",
     };
 
     ASSERT(toULONG(direction) < toULONG(IsoDirection::NumOfIsoDirection));

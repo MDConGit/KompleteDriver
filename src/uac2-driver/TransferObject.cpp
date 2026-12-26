@@ -245,7 +245,7 @@ TransferObject::Reset()
 {
     PAGED_CODE();
 
-    m_feedbackSamples = 0;
+    m_inputSamples = 0;
     m_presendSamples = 0;
 
     return STATUS_SUCCESS;
@@ -397,12 +397,6 @@ TransferObject::SetUrbIsochronousParameters(
     }
     else
     {
-        if (m_direction == IsoDirection::Feedback)
-        {
-            // Anything found here after the transfer was put there by the transfer.
-            RtlZeroMemory(m_dataBuffer, static_cast<SIZE_T>(m_numIsoPackets) * m_isoPacketSize);
-        }
-
         m_urb->UrbIsochronousTransfer.TransferFlags = USBD_TRANSFER_DIRECTION_IN | (asap ? USBD_START_ISO_TRANSFER_ASAP : 0);
         m_urb->UrbIsochronousTransfer.TransferBufferLength = m_numIsoPackets * m_isoPacketSize;
 
@@ -411,7 +405,7 @@ TransferObject::SetUrbIsochronousParameters(
             USBD_ISO_PACKET_DESCRIPTOR & isoPacket = m_urb->UrbIsochronousTransfer.IsoPacket[i];
 
             isoPacket.Offset = i * m_isoPacketSize;
-            isoPacket.Length = (m_direction == IsoDirection::In) ? m_isoPacketSize : 0;
+            isoPacket.Length = m_isoPacketSize;
             isoPacket.Status = 0;
             m_isoPacketBuffer[i] = &(m_dataBuffer[isoPacket.Offset]);
             // m_isoPacketLength still describes the last transfer, which the mixing thread may be reading.
@@ -501,13 +495,9 @@ TransferObject::SendIsochronousRequest(
     {
         pipe = m_audioIsochronousEngine->GetInputInterfaceAndPipe().Pipe;
     }
-    else if (direction == IsoDirection::Out)
-    {
-        pipe = m_audioIsochronousEngine->GetOutputInterfaceAndPipe().Pipe;
-    }
     else
     {
-        pipe = m_audioIsochronousEngine->GetFeedbackInterfaceAndPipe().Pipe;
+        pipe = m_audioIsochronousEngine->GetOutputInterfaceAndPipe().Pipe;
     }
 
     requestContext = GetIsochronousRequestContext(m_request);
@@ -806,21 +796,6 @@ TransferObject::UpdateTransferredBytesInThisIrp(ULONG & transferredBytesInThisIr
             transferredBytesInThisIrp = m_urb->UrbIsochronousTransfer.TransferBufferLength;
         }
         break;
-        case IsoDirection::Feedback: {
-            for (ULONG i = 0; i < m_urb->UrbIsochronousTransfer.NumberOfPackets; ++i)
-            {
-                USBD_STATUS usbdStatus = m_urb->UrbIsochronousTransfer.IsoPacket[i].Status;
-                if (!USBD_SUCCESS(usbdStatus))
-                {
-                    status = STATUS_UNSUCCESSFUL;
-                }
-                else
-                {
-                    transferredBytesInThisIrp += m_urb->UrbIsochronousTransfer.IsoPacket[i].Length;
-                }
-            }
-        }
-        break;
         default:
             break;
         }
@@ -874,9 +849,18 @@ void TransferObject::Ka6FillLostPackets()
                         data[sample * channels + channel] = static_cast<LONG>(from + (to - from) * (sample + 1) / (samples + 1));
                     }
                 }
+                // Damaged: something went wrong on the way. Empty: the device had nothing to send, or was asked at the wrong time.
+                if (USBD_SUCCESS(packets[i].Status))
+                {
+                    InterlockedIncrement(&m_deviceContext->Ka6EmptyPackets);
+                }
+                else
+                {
+                    InterlockedIncrement(&m_deviceContext->Ka6DamagedPackets);
+                    m_deviceContext->Ka6DamagedStatus = static_cast<ULONG>(packets[i].Status);
+                }
                 packets[i].Length = samples * bytesPerBlock;
                 packets[i].Status = USBD_STATUS_SUCCESS;
-                InterlockedIncrement(&m_deviceContext->Ka6LostPackets);
             }
             before = data + (packets[i].Length / bytesPerBlock - 1) * channels;
         }
@@ -1060,78 +1044,6 @@ ULONGLONG TransferObject::Ka6GetStartQpc() const
 
 _Use_decl_annotations_
 NONPAGED_CODE_SEG
-ULONG TransferObject::GetFeedbackSum(ULONG & validFeedback)
-{
-    ULONG feedbackSum = 0;
-    validFeedback = 0;
-
-    ASSERT(m_direction == IsoDirection::Feedback);
-    ASSERT(m_urb != nullptr);
-    ASSERT(m_urb->UrbIsochronousTransfer.NumberOfPackets == m_numIsoPackets);
-
-    for (ULONG i = 0; i < m_urb->UrbIsochronousTransfer.NumberOfPackets; ++i)
-    {
-        PUCHAR inBuffer = (PUCHAR)(m_dataBuffer) + m_urb->UrbIsochronousTransfer.IsoPacket[i].Offset;
-        ULONG  feedbackValue = 0;
-
-        // A packet that failed or came back empty leaves old data in the buffer, so it must not be counted.
-        const bool received = USBD_SUCCESS(m_urb->UrbIsochronousTransfer.IsoPacket[i].Status) && (m_urb->UrbIsochronousTransfer.IsoPacket[i].Length >= 3);
-        InterlockedIncrement(&m_deviceContext->Ka6FeedbackPackets);
-        if (!received)
-        {
-            InterlockedIncrement(&m_deviceContext->Ka6FeedbackMissing);
-        }
-        if (!received)
-        {
-            continue;
-        }
-
-        if (m_urb->UrbIsochronousTransfer.IsoPacket[i].Length == 3)
-        {
-            // If the length is 3 bytes, the value is treated as a 24-bit fixed-point number in 10.14 format.
-            feedbackValue = ((ULONG)inBuffer[0]) | (((ULONG)inBuffer[1]) << 8) | (((ULONG)inBuffer[2]) << 16);
-        }
-        else
-        {
-            // If the length is any other value, the value is treated as a 32-bit fixed-point number in 16.16 format.
-            feedbackValue = *(PULONG)inBuffer;
-        }
-        if ((m_urb->UrbIsochronousTransfer.IsoPacket[i].Length != 3) && (feedbackValue != 0))
-        {
-            // A clock can't be off by more than an eighth. Believing such a report would upset the size of many packets to come.
-            const ULONG nominal = static_cast<ULONG>((static_cast<ULONGLONG>(m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SampleRate) << 16) / (m_deviceContext->FramesPerMs * 1000));
-            if ((feedbackValue < nominal - nominal / 8) || (feedbackValue > nominal + nominal / 8))
-            {
-                InterlockedIncrement(&m_deviceContext->Ka6FeedbackBad);
-                m_deviceContext->Ka6FeedbackBadLast = feedbackValue;
-                continue;
-            }
-        }
-        if (feedbackValue != 0)
-        {
-            m_deviceContext->Ka6FeedbackLast = feedbackValue;
-            m_deviceContext->Ka6FeedbackMin = (m_deviceContext->Ka6FeedbackMin == 0) ? feedbackValue : min(m_deviceContext->Ka6FeedbackMin, feedbackValue);
-            m_deviceContext->Ka6FeedbackMax = max(m_deviceContext->Ka6FeedbackMax, feedbackValue);
-            m_deviceContext->Ka6DriverRate = m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SampleRate;
-            m_streamObject->SetFeedbackStable();
-        }
-        if (m_streamObject->IsFeedbackStable())
-        {
-            feedbackSum += feedbackValue;
-            ++validFeedback;
-        }
-    }
-
-    // The sum has to cover the whole transfer, so let the received packets stand in for the missing ones.
-    if ((validFeedback != 0) && (validFeedback < m_urb->UrbIsochronousTransfer.NumberOfPackets))
-    {
-        feedbackSum = static_cast<ULONG>((static_cast<ULONGLONG>(feedbackSum) * m_urb->UrbIsochronousTransfer.NumberOfPackets) / validFeedback);
-    }
-    return feedbackSum;
-}
-
-_Use_decl_annotations_
-NONPAGED_CODE_SEG
 void TransferObject::UpdatePositionsIn(ULONG transferredSamplesInThisIrp)
 {
     ASSERT(m_direction == IsoDirection::In);
@@ -1142,12 +1054,12 @@ void TransferObject::UpdatePositionsIn(ULONG transferredSamplesInThisIrp)
         m_streamObject->UpdatePositionsIn(m_urb->UrbIsochronousTransfer.IsoPacket[i].Length);
     }
     m_streamObject->Ka6CountInput(transferredSamplesInThisIrp);
-    m_feedbackSamples = transferredSamplesInThisIrp;
+    m_inputSamples = transferredSamplesInThisIrp;
 }
 
 _Use_decl_annotations_
 NONPAGED_CODE_SEG
-void TransferObject::CompensateNonFeedbackOutput(
+void TransferObject::CompensatePresentOutput(
     ULONG transferredSamplesInThisIrp
 )
 {
@@ -1174,18 +1086,18 @@ void TransferObject::SetPresendSamples(
 
 _Use_decl_annotations_
 NONPAGED_CODE_SEG
-void TransferObject::SetFeedbackSamples(
-    ULONG feedbackSamples
+void TransferObject::SetInputSamples(
+    ULONG inputSamples
 )
 {
-    m_feedbackSamples = feedbackSamples;
+    m_inputSamples = inputSamples;
 }
 
 _Use_decl_annotations_
 NONPAGED_CODE_SEG
-ULONG TransferObject::GetFeedbackSamples()
+ULONG TransferObject::GetInputSamples()
 {
-    return m_feedbackSamples;
+    return m_inputSamples;
 }
 
 _Use_decl_annotations_

@@ -104,8 +104,6 @@ typedef struct KA6_SEND_TUNING_
 // Totals since the device started. Reading them sends nothing to the device.
 typedef struct KA6_STREAM_STATS_
 {
-    ULONG FeedbackPackets;  // speed reports expected
-    ULONG FeedbackMissing;  // speed reports that failed or came back empty
     ULONG UrbFailed;        // failed audio transfers
     ULONG DropoutInDpc;     // completion handler ran too late
     ULONG DropoutElapsed;   // too long between completions
@@ -113,7 +111,7 @@ typedef struct KA6_STREAM_STATS_
     ULONG DropoutClient;    // audio processing took too long
     ULONG IllegalBusTime;   // bus clock read back wrong
     ULONG DriverRate;       // Hz, rate the driver believes is set
-    ULONG DeviceRate;       // Hz, from the latest speed report
+    ULONG DeviceRate;       // Hz, counted from the input over the last second
     ULONG DeviceRateMin;
     ULONG DeviceRateMax;
     ULONG FifoUnderrun;     // with FillBeforeSend: transfers sent without enough audio ready
@@ -122,8 +120,6 @@ typedef struct KA6_STREAM_STATS_
     ULONG FifoMinUs;        // least audio left in reserve in this stream
     ULONG FifoLastDryMs;    // when it last ran dry, counted from the start of that stream
     ULONG StreamMs;         // length of the current or last stream
-    ULONG FeedbackBad;      // speed reports that made no sense and were ignored
-    ULONG FeedbackBadLast;  // the latest of them, raw
     ULONG SendDelayUs;      // from mixing to the USB bus: reserve plus queued transfers, or the lead
     LONG  WriteMarginUs;    // writing into queued transfers: least time left before a block was due, this stream. MAXLONG: none yet
     ULONG LateWrites;       // blocks written after they were due
@@ -150,5 +146,8 @@ typedef struct KA6_STREAM_STATS_
     ULONG MixerStalls;      // times the mixing thread was held up for longer than the queued transfers last
     LONG  DriftNow;         // thousandths of a sample that the output has gained on the input since the stream settled, latest average
     LONG  DriftFixed;       // samples left out (above 0) or added (below 0) so far to take such a drift back
-    ULONG LostPackets;      // input packets that failed or came back empty while the stream was running. Filled in, so nothing after them moves
+    // Input packets that got lost while the stream was running. They are filled in, so nothing after them moves.
+    ULONG DamagedPackets;   // arrived with an error
+    ULONG EmptyPackets;     // arrived without an error, but with nothing in them
+    ULONG DamagedStatus;    // USBD_STATUS of the latest damaged one
 } KA6_STREAM_STATS, *PKA6_STREAM_STATS;

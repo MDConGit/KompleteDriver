@@ -266,7 +266,8 @@ void Refresh()
 
     const KA6_STREAM_STATS & now = panel.Stats;
     const KA6_STREAM_STATS & base = panel.StatsBase;
-    SetText(IDC_ERRORS, L"USB errors %lu, gaps in playback %lu, late %lu", now.UrbFailed - base.UrbFailed, (now.FifoUnderrun + now.LateWrites + now.EarlyWrong) - (base.FifoUnderrun + base.LateWrites + base.EarlyWrong),
+    SetText(IDC_ERRORS, L"Errors %lu, lost packets %lu, gaps %lu, late %lu", now.UrbFailed - base.UrbFailed,
+            (now.DamagedPackets + now.EmptyPackets) - (base.DamagedPackets + base.EmptyPackets), (now.FifoUnderrun + now.LateWrites + now.EarlyWrong) - (base.FifoUnderrun + base.LateWrites + base.EarlyWrong),
             (now.DropoutInDpc + now.DropoutElapsed + now.DropoutSafety + now.DropoutClient) - (base.DropoutInDpc + base.DropoutElapsed + base.DropoutSafety + base.DropoutClient));
     if (info.MidiReady)
     {

@@ -108,7 +108,7 @@ ContiguousMemory::Allocate(
 
     for (ULONG direction = 0; direction < toULONG(IsoDirection::NumOfIsoDirection); ++direction)
     {
-        ULONG maxPacketSize = GetMaxPacketSize(usbAudioStreamInterfaceGroup, static_cast<IsoDirection>(direction));
+        ULONG maxPacketSize = GetMaxPacketSize(usbAudioStreamInterfaceGroup);
         if (maxPacketSize == 0)
         {
             return STATUS_UNSUCCESSFUL;
@@ -242,8 +242,7 @@ _Use_decl_annotations_
 PAGED_CODE_SEG
 ULONG
 ContiguousMemory::GetMaxPacketSize(
-    USBAudioStreamInterfaceGroup * usbAudioStreamInterfaceGroup,
-    IsoDirection                   direction
+    USBAudioStreamInterfaceGroup * usbAudioStreamInterfaceGroup
 )
 {
     PAGED_CODE();
@@ -253,7 +252,7 @@ ContiguousMemory::GetMaxPacketSize(
         return 0;
     }
 
-    ULONG maxPacketSize = usbAudioStreamInterfaceGroup->GetMaxPacketSize(direction);
+    ULONG maxPacketSize = usbAudioStreamInterfaceGroup->GetMaxPacketSize();
 
     if (maxPacketSize < UAC_DEFAULT_MAX_PACKET_SIZE)
     {

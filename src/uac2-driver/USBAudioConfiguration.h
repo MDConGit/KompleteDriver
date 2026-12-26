@@ -68,9 +68,7 @@ class USBAudioStreamInterfaceGroup
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     ULONG
-    GetMaxPacketSize(
-        _In_ IsoDirection direction
-    );
+    GetMaxPacketSize();
 
     // The next rate up that the KA6 has, or its highest.
     __drv_maxIRQL(PASSIVE_LEVEL)

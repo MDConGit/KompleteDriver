@@ -131,12 +131,6 @@ StreamObject::~StreamObject()
             m_outputTransferObject[index]->Release();
             m_outputTransferObject[index] = nullptr;
         }
-
-        if (m_transferObjectFeedback[index] != nullptr)
-        {
-            m_transferObjectFeedback[index]->Release();
-            m_transferObjectFeedback[index] = nullptr;
-        }
     }
 
     if (m_packetSpinLock != nullptr)
@@ -251,7 +245,7 @@ void StreamObject::SetStartIsoFrame(
 )
 {
     WdfSpinLockAcquire(m_positionSpinLock);
-    m_inputNextIsoFrame = m_outputNextIsoFrame = m_feedbackNextIsoFrame = currentFrame;
+    m_inputNextIsoFrame = m_outputNextIsoFrame = currentFrame;
 
     if (outputFrameDelay >= 0)
     {
@@ -272,9 +266,7 @@ void StreamObject::SetIsoFrameDelay(
 )
 {
     WdfSpinLockAcquire(m_positionSpinLock);
-    m_inputIsoFrameDelay =
-        m_outputIsoFrameDelay =
-            m_feedbackIsoFrameDelay = firstPacketLatency;
+    m_inputIsoFrameDelay = m_outputIsoFrameDelay = firstPacketLatency;
 
     WdfSpinLockRelease(m_positionSpinLock);
 }
@@ -301,11 +293,8 @@ void StreamObject::SetTransferObject(
     case IsoDirection::Out:
         transferObjectArray = &(m_outputTransferObject[index]);
         break;
-    case IsoDirection::Feedback:
-        transferObjectArray = &(m_transferObjectFeedback[index]);
-        break;
     default:
-        ASSERT((direction == IsoDirection::In) || (direction == IsoDirection::Out) || (direction == IsoDirection::Feedback));
+        ASSERT((direction == IsoDirection::In) || (direction == IsoDirection::Out));
         break;
     }
 
@@ -397,11 +386,8 @@ StreamObject::GetTransferObject(
     case IsoDirection::Out:
         transferObject = m_outputTransferObject[index];
         break;
-    case IsoDirection::Feedback:
-        transferObject = m_transferObjectFeedback[index];
-        break;
     default:
-        ASSERT((direction == IsoDirection::In) || (direction == IsoDirection::Out) || (direction == IsoDirection::Feedback));
+        ASSERT((direction == IsoDirection::In) || (direction == IsoDirection::Out));
         break;
     }
 
@@ -434,12 +420,6 @@ StreamObject::GetStartFrame(
         m_outputIsoFrameDelay = 0;
     }
     break;
-    case IsoDirection::Feedback: {
-        startFrame = m_feedbackNextIsoFrame + m_feedbackIsoFrameDelay;
-        m_feedbackNextIsoFrame = startFrame + ((numPackets << (m_audioIsochronousEngine->GetAudioStreamPropertySet().FeedbackProperty.FeedbackInterval - 1)) / m_deviceContext->FramesPerMs);
-        m_feedbackIsoFrameDelay = 0;
-    }
-    break;
     default:
         ASSERT((direction == IsoDirection::In) || (direction == IsoDirection::Out));
         break;
@@ -468,10 +448,6 @@ StreamObject::CancelRequestAll()
         {
             m_outputTransferObject[index]->CancelRequest();
         }
-        if (m_transferObjectFeedback[index] != nullptr)
-        {
-            m_transferObjectFeedback[index]->CancelRequest();
-        }
     }
 
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
@@ -488,8 +464,6 @@ void StreamObject::ResetIsoRequestCompletionTime()
     m_inputIsoRequestCompletionTime.LastPeriodUs = 0ULL;
     m_outputIsoRequestCompletionTime.LastTimeUs = 0ULL;
     m_outputIsoRequestCompletionTime.LastPeriodUs = 0ULL;
-    m_feedbackIsoRequestCompletionTime.LastTimeUs = 0ULL;
-    m_feedbackIsoRequestCompletionTime.LastPeriodUs = 0ULL;
 }
 
 // The first time a Complete Request is made, 0 is returned as the interval time.
@@ -503,8 +477,7 @@ void StreamObject::CompleteRequest(
     ULONGLONG &        periodQPCPosition
 )
 {
-    ISO_REQUEST_COMPLETION_TIME & isoRequestCompletionTime = (direction == IsoDirection::In) ? m_inputIsoRequestCompletionTime : (direction == IsoDirection::Out) ? m_outputIsoRequestCompletionTime
-                                                                                                                                                                  : m_feedbackIsoRequestCompletionTime;
+    ISO_REQUEST_COMPLETION_TIME & isoRequestCompletionTime = (direction == IsoDirection::In) ? m_inputIsoRequestCompletionTime : m_outputIsoRequestCompletionTime;
     ULONGLONG                     lastTimeUs = isoRequestCompletionTime.LastTimeUs;
     ULONGLONG                     timeDiffUs = (LONGLONG)currentTimeUs - lastTimeUs;
     ULONG                         thresholdUs = CalculateDropoutThresholdTime();
@@ -603,20 +576,12 @@ StreamObject::CalculateTransferSizeAndSetURB(
 
     requiredSamples = 0;
 
-    if (m_transferObjectFeedback[irpIndex] != nullptr)
+    if (m_inputTransferObject[irpIndex] != nullptr)
     {
-        requiredSamples = m_transferObjectFeedback[irpIndex]->GetFeedbackSamples();
+        requiredSamples = m_inputTransferObject[irpIndex]->GetInputSamples();
         if (requiredSamples != 0)
         {
-            m_transferObjectFeedback[irpIndex]->SetFeedbackSamples(0);
-        }
-    }
-    else if (m_inputTransferObject[irpIndex] != nullptr)
-    {
-        requiredSamples = m_inputTransferObject[irpIndex]->GetFeedbackSamples();
-        if (requiredSamples != 0)
-        {
-            m_inputTransferObject[irpIndex]->SetFeedbackSamples(0);
+            m_inputTransferObject[irpIndex]->SetInputSamples(0);
         }
         // While the stream starts, a transfer can be partly empty. The output must not copy that.
         const LONGLONG nominal = static_cast<LONGLONG>(m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SampleRate) * m_audioIsochronousEngine->GetAudioStreamPropertySet().ClassicFramesPerIrp / 1000;
@@ -626,7 +591,7 @@ StreamObject::CalculateTransferSizeAndSetURB(
         }
     }
 
-    if (((m_streamStatus & toInt(c_ioStable)) != (ULONG)toInt(c_ioStable) && !m_feedbackStable) || (requiredSamples < numPackets))
+    if (((m_streamStatus & toInt(c_ioStable)) != (ULONG)toInt(c_ioStable)) || (requiredSamples < numPackets))
     {
         transferSamples = 0;
 
@@ -684,17 +649,13 @@ StreamObject::CalculateTransferSizeAndSetURB(
             transferSize += packetSize;
             InterlockedIncrement(asyncPacketsCount);
         }
-        if ((m_streamStatus & toInt(c_ioStable)) == (ULONG)toInt(c_ioStable) || m_feedbackStable)
+        if ((m_streamStatus & toInt(c_ioStable)) == (ULONG)toInt(c_ioStable))
         {
             // In cases where the OUT DPC comes back before the IN DPC,
             // the number of samples is calculated based on the theoretical value and sent.
             transferSamples = transferSize / m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.BytesPerBlock;
 
-            if (m_feedbackStable && (m_transferObjectFeedback[index] != nullptr))
-            {
-                m_transferObjectFeedback[index]->SetPresendSamples(transferSamples);
-            }
-            else if ((m_streamStatus & toInt(c_ioStable)) == (ULONG)toInt(c_ioStable) && (m_inputTransferObject[index] != nullptr))
+            if (m_inputTransferObject[index] != nullptr)
             {
                 m_inputTransferObject[index]->SetPresendSamples(transferSamples);
             }
@@ -1313,33 +1274,6 @@ void StreamObject::UpdatePositionsIn(ULONG length)
 
 _Use_decl_annotations_
 NONPAGED_CODE_SEG
-ULONG StreamObject::UpdatePositionsFeedback(
-    TransferObject * transferObject,
-    ULONG            feedbackSum,
-    ULONG            validFeedback
-)
-{
-    feedbackSum <<= (m_audioIsochronousEngine->GetAudioStreamPropertySet().FeedbackProperty.FeedbackInterval - 1);
-    feedbackSum += m_feedbackRemainder;
-    m_feedbackRemainder = 0;
-
-    if (validFeedback != 0)
-    {
-        // For high-speed endpoints, the value is treated as a fixed-point number in 16.16 format.
-        m_lastFeedbackSize = feedbackSum / 0x10000;
-        m_feedbackRemainder = feedbackSum % 0x10000;
-
-        {
-            m_feedbackPosition += m_lastFeedbackSize;
-            transferObject->SetFeedbackSamples(m_lastFeedbackSize);
-        }
-    }
-
-    return m_lastFeedbackSize;
-}
-
-_Use_decl_annotations_
-NONPAGED_CODE_SEG
 void StreamObject::SetOutputStable()
 {
     if (!(m_streamStatus & toInt(StreamStatuses::OutputStable)))
@@ -1390,20 +1324,6 @@ bool StreamObject::IsIoSteady()
 
 _Use_decl_annotations_
 NONPAGED_CODE_SEG
-void StreamObject::SetFeedbackStable()
-{
-    m_feedbackStable = true;
-}
-
-_Use_decl_annotations_
-NONPAGED_CODE_SEG
-bool StreamObject::IsFeedbackStable()
-{
-    return m_feedbackStable;
-}
-
-_Use_decl_annotations_
-NONPAGED_CODE_SEG
 bool StreamObject::Ka6IsSteady() const
 {
     return (m_streamStatus & toInt(c_ioSteady)) == static_cast<ULONG>(toInt(c_ioSteady));
@@ -1422,9 +1342,9 @@ void StreamObject::Ka6CountInput(ULONG samples)
     WdfSpinLockRelease(m_positionSpinLock);
 }
 
-// The size of the output packets follows the speed reports of the KA6, which are rounded, so over minutes the output can take more or fewer
-// samples than the input brings. An ASIO program hands over exactly as many as it gets, so each sample too many makes the output later for
-// good, until it is written too late. Compare the real numbers, and take such a drift back one sample at a time.
+// The output has to take exactly as many samples as the input brings. An ASIO program hands over as many as it gets, so each sample too
+// many makes the output later for good, until it is written too late. This is a safety net: compare the real numbers, and take a drift back
+// one sample at a time.
 _Use_decl_annotations_
 NONPAGED_CODE_SEG
 void StreamObject::Ka6CheckDrift(ULONG samples)
@@ -1470,10 +1390,10 @@ void StreamObject::Ka6CheckDrift(ULONG samples)
 _Use_decl_annotations_
 NONPAGED_CODE_SEG
 void StreamObject::AddCompensateSamples(
-    LONG nonFeedbackSamples
+    LONG samples
 )
 {
-    m_compensateSamples += nonFeedbackSamples;
+    m_compensateSamples += samples;
 }
 
 _Use_decl_annotations_
