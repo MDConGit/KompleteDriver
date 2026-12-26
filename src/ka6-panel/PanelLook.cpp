@@ -350,6 +350,23 @@ void DrawListItem(const DRAWITEMSTRUCT & item)
     Text(item.hwndItem, dc, item.rcItem, ListText(item.hwndItem, item.itemID, text), Gdiplus::StringAlignmentCenter);
 }
 
+// Asks where the mouse is, because an open list keeps the box from noticing it.
+bool IsUnderMouse(HWND list)
+{
+    POINT mouse;
+    if (!GetCursorPos(&mouse) || (WindowFromPoint(mouse) != list))
+    {
+        return false;
+    }
+    if (s_HotList != list)
+    {
+        s_HotList = list;
+        TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, list, 0};
+        TrackMouseEvent(&track);
+    }
+    return true;
+}
+
 // A flat box with the chosen line in the middle and a small arrow.
 void PaintList(HWND list)
 {
@@ -359,11 +376,12 @@ void PaintList(HWND list)
     GetClientRect(list, &all);
     const bool enabled = IsWindowEnabled(list) != FALSE;
     const bool open = SendMessageW(list, CB_GETDROPPEDSTATE, 0, 0) != 0;
-    const bool active = enabled && (open || (s_HotList == list) || (GetFocus() == list));
+    const bool hot = enabled && (IsUnderMouse(list) || open);
+    const bool active = enabled && (hot || (GetFocus() == list));
     {
         const Canvas dc(screen, all);
         Paint(dc, all, c_Page);
-        Fill(dc, all, !enabled ? c_Back : (open || (s_HotList == list)) ? c_Hot : c_Page, active ? c_Line : c_ListLine);
+        Fill(dc, all, !enabled ? c_Back : hot ? c_Hot : c_Page, active ? c_Line : c_ListLine);
 
         wchar_t   text[100];
         const int chosen = static_cast<int>(SendMessageW(list, CB_GETCURSEL, 0, 0));
@@ -399,9 +417,6 @@ LRESULT CALLBACK ListProc(HWND list, UINT message, WPARAM wParam, LPARAM lParam,
     case WM_MOUSEMOVE:
         if (s_HotList != list)
         {
-            s_HotList = list;
-            TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, list, 0};
-            TrackMouseEvent(&track);
             InvalidateRect(list, nullptr, FALSE);
         }
         if ((wParam & MK_LBUTTON) || SendMessageW(list, CB_GETDROPPEDSTATE, 0, 0))
