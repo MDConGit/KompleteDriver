@@ -28,7 +28,7 @@ Early, and tested on one PC with one KA6. The Mk2 has not been tried.
 - Games with anti-cheat may refuse to run while enforcement is off.
 - It is a kernel driver, so a bug can crash Windows. Save your work before trying it.
 - The lowest settings leave very little spare time. If you hear clicks, raise the USB buffer in the control panel.
-- The input path "Realtime" allows a USB buffer below 1 ms. It takes about one CPU core while an ASIO program is open. It is new, and unplugging the device while it runs has not been tested yet.
+- The input path "Realtime" allows a USB buffer below 1 ms. It takes about one CPU core while an ASIO program is open. It is new. Unplugging during playback has only been tested in software, not by pulling the cable.
 - MIDI and S/PDIF are written but have not been tested with real signals.
 
 ## Parts
