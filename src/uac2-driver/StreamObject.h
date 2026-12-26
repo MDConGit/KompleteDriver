@@ -53,6 +53,7 @@ struct MIXING_STATE
     ULONG InputLag; // how far the input position is behind the bus
     bool  EarlyInput;
     bool  TakeLastPacket;
+    bool  Watch; // stay awake for the next packet
 
     BUFFER_PROPERTY InRemainder;
     BUFFER_PROPERTY OutRemainder;
@@ -65,6 +66,9 @@ struct MIXING_STATE
     ULONG           EarlyStatsAge;
     bool            SafetyOffsetApplied;
     bool            OutputReadyInThisPeriod;
+    LONGLONG        WatchPacket;  // the input packet being watched for,
+    ULONGLONG       WatchStartUs; // since when,
+    bool            WatchDone;    // and whether it was seen
     bool            WaitedForApp; // the last wake-up had no output from the application left to send
 
     StreamStatuses     Status;
@@ -461,6 +465,10 @@ class StreamObject
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     LONGLONG FindEarlyInput(_Inout_ MIXING_STATE & mix);
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    bool WatchForInput(_Inout_ MIXING_STATE & mix);
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG

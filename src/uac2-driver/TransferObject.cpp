@@ -769,6 +769,27 @@ TransferObject::UpdateTransferredBytesInThisIrp(ULONG & transferredBytesInThisIr
     return status;
 }
 
+// How many samples a packet should hold.
+static ULONG Ka6NominalSamples(ULONG packet, ULONGLONG rate)
+{
+    return static_cast<ULONG>((packet + 1) * rate / 8000 - packet * rate / 8000);
+}
+
+// Fills a packet with a straight line from the last samples before it to the first ones after it. Either can be missing.
+static void Ka6DrawLine(_Out_writes_(samples * channels) LONG * data, ULONG samples, ULONG channels, _In_reads_opt_(channels) const LONG * before, _In_reads_opt_(channels) const LONG * after)
+{
+    for (ULONG channel = 0; channel < channels; ++channel)
+    {
+        const LONGLONG to = (after != nullptr) ? after[channel] : 0;
+        const LONGLONG from = (before != nullptr) ? before[channel] : to;
+        for (ULONG sample = 0; sample < samples; ++sample)
+        {
+            // 24 bits, like the KA6 sends. The lowest 8 stay 0, so it can't look like c_Ka6Mark.
+            data[sample * channels + channel] = static_cast<LONG>(from + (to - from) * (sample + 1) / (samples + 1)) & ~0xFF;
+        }
+    }
+}
+
 // An input packet can get lost on the bus. Left out, the ASIO program would get that many samples too few, and as it hands over as many as
 // it gets, its output would be later for good. So put a straight line between the samples before and after it in its place.
 _Use_decl_annotations_
@@ -795,21 +816,13 @@ void TransferObject::Ka6FillLostPackets()
             LONG * const data = reinterpret_cast<LONG *>(m_dataBuffer + i * m_isoPacketSize);
             if (!isGood(i))
             {
-                const ULONG  samples = static_cast<ULONG>((i + 1) * rate / 8000 - i * rate / 8000);
+                const ULONG  samples = Ka6NominalSamples(i, rate);
                 const LONG * after = ((i + 1 < count) && isGood(i + 1)) ? reinterpret_cast<const LONG *>(m_dataBuffer + (i + 1) * m_isoPacketSize) : before;
                 if ((samples == 0) || (samples * bytesPerBlock > m_isoPacketSize))
                 {
                     continue;
                 }
-                for (ULONG channel = 0; channel < channels; ++channel)
-                {
-                    const LONGLONG to = (after != nullptr) ? after[channel] : 0;
-                    const LONGLONG from = (before != nullptr) ? before[channel] : to;
-                    for (ULONG sample = 0; sample < samples; ++sample)
-                    {
-                        data[sample * channels + channel] = static_cast<LONG>(from + (to - from) * (sample + 1) / (samples + 1));
-                    }
-                }
+                Ka6DrawLine(data, samples, channels, before, after);
                 // Damaged: something went wrong on the way. Empty: the device had nothing to send, or was asked at the wrong time.
                 if (USBD_SUCCESS(packets[i].Status))
                 {
@@ -899,6 +912,74 @@ void TransferObject::Ka6MarkBuffer()
 
 _Use_decl_annotations_
 NONPAGED_CODE_SEG
+bool TransferObject::Ka6HasArrived(ULONG packet, ULONG tail) const
+{
+    const UCHAR * data = m_dataBuffer + packet * m_isoPacketSize;
+    return (*reinterpret_cast<const volatile ULONG *>(data) != c_Ka6Mark) && (*reinterpret_cast<const volatile ULONG *>(data + tail) != c_Ka6Mark);
+}
+
+_Use_decl_annotations_
+NONPAGED_CODE_SEG
+bool TransferObject::Ka6IsInputWaiting(ULONG packet)
+{
+    WdfSpinLockAcquire(m_spinLock);
+    const ULONG tail = Ka6GetMarkOffset();
+    const bool  isWaiting = m_ka6Marked && (m_dataBuffer != nullptr) && (tail != 0) && (packet < m_numIsoPackets) &&
+                           (Ka6HasArrived(packet, tail) || ((packet + 1 < m_numIsoPackets) && Ka6HasArrived(packet + 1, tail)));
+    WdfSpinLockRelease(m_spinLock);
+    return isWaiting;
+}
+
+_Use_decl_annotations_
+NONPAGED_CODE_SEG
+ULONG TransferObject::Ka6MeasurePacket(ULONG packet, ULONG tail) const
+{
+    const ULONG bytesPerBlock = m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.BytesPerBlock;
+    ULONG       length = tail + sizeof(ULONG);
+    for (ULONG extra = 0; (extra < 3) && (length + bytesPerBlock <= m_isoPacketSize) &&
+                          (*reinterpret_cast<const volatile ULONG *>(m_dataBuffer + packet * m_isoPacketSize + length) != c_Ka6Mark);
+         ++extra)
+    {
+        length += bytesPerBlock;
+    }
+    return length;
+}
+
+// Packets arrive in order, so one that is still missing when the next has come is lost. Fill it now, in the same way as
+// Ka6FillLostPackets does when the transfer has finished, so nothing changes then.
+_Use_decl_annotations_
+NONPAGED_CODE_SEG
+bool TransferObject::Ka6FillIfLost(ULONG packet)
+{
+    const auto & properties = m_audioIsochronousEngine->GetAudioStreamPropertySet();
+    const ULONG  bytesPerBlock = properties.InputProperty.BytesPerBlock;
+    const ULONG  samples = Ka6NominalSamples(packet, properties.AudioProperty.SampleRate);
+    bool         isFilled = false;
+
+    WdfSpinLockAcquire(m_spinLock);
+    const ULONG tail = Ka6GetMarkOffset();
+    if (m_ka6Marked && (m_dataBuffer != nullptr) && (tail != 0) && (packet + 1 < m_numIsoPackets) && (properties.InputProperty.BytesPerSample == sizeof(LONG)) &&
+        (samples * bytesPerBlock >= tail + sizeof(ULONG)) && (samples * bytesPerBlock <= m_isoPacketSize) && Ka6HasArrived(packet + 1, tail))
+    {
+        KeStallExecutionProcessor(2); // the end of the next one can still be on its way
+        if (!Ka6HasArrived(packet, tail))
+        {
+            const LONG * after = reinterpret_cast<const LONG *>(m_dataBuffer + (packet + 1) * m_isoPacketSize);
+            const LONG * before = nullptr;
+            if (packet != 0)
+            {
+                before = reinterpret_cast<const LONG *>(m_dataBuffer + (packet - 1) * m_isoPacketSize + Ka6MeasurePacket(packet - 1, tail) - bytesPerBlock);
+            }
+            Ka6DrawLine(reinterpret_cast<LONG *>(m_dataBuffer + packet * m_isoPacketSize), samples, bytesPerBlock / sizeof(LONG), before, after);
+            isFilled = true;
+        }
+    }
+    WdfSpinLockRelease(m_spinLock);
+    return isFilled;
+}
+
+_Use_decl_annotations_
+NONPAGED_CODE_SEG
 ULONG TransferObject::Ka6CountArrivedPackets()
 {
     ULONG arrived = MAXULONG;
@@ -908,9 +989,7 @@ ULONG TransferObject::Ka6CountArrivedPackets()
     if (m_ka6Marked && (m_dataBuffer != nullptr) && (tail != 0))
     {
         arrived = 0;
-        while ((arrived < m_numIsoPackets) &&
-               (*reinterpret_cast<volatile ULONG *>(m_dataBuffer + arrived * m_isoPacketSize) != c_Ka6Mark) &&
-               (*reinterpret_cast<volatile ULONG *>(m_dataBuffer + arrived * m_isoPacketSize + tail) != c_Ka6Mark))
+        while ((arrived < m_numIsoPackets) && Ka6HasArrived(arrived, tail))
         {
             ++arrived;
         }
@@ -936,7 +1015,11 @@ NONPAGED_CODE_SEG
 ULONG TransferObject::Ka6TakeEarlyPackets(bool takeLast, ULONGLONG startQpc)
 {
     // Data arrives in order, so once a packet has come in, the one before it is complete.
-    const ULONG arrived = Ka6CountArrivedPackets();
+    ULONG arrived = Ka6CountArrivedPackets();
+    while ((arrived < m_numIsoPackets) && Ka6FillIfLost(arrived))
+    {
+        arrived = Ka6CountArrivedPackets();
+    }
     const ULONG keep = takeLast ? 0 : 1;
     if ((arrived == MAXULONG) || (arrived <= keep))
     {
@@ -956,17 +1039,10 @@ ULONG TransferObject::Ka6TakeEarlyPackets(bool takeLast, ULONGLONG startQpc)
         WdfSpinLockRelease(m_spinLock);
         return 0; // finished meanwhile
     }
-    const ULONG bytesPerBlock = m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.BytesPerBlock;
     m_ka6EarlyStartQpc = startQpc;
     for (ULONG packet = m_ka6EarlyCount; packet < usable; ++packet)
     {
-        ULONG length = tail + sizeof(ULONG);
-        for (ULONG extra = 0; (extra < 3) && (length + bytesPerBlock <= m_isoPacketSize) &&
-                              (*reinterpret_cast<volatile ULONG *>(m_dataBuffer + packet * m_isoPacketSize + length) != c_Ka6Mark);
-             ++extra)
-        {
-            length += bytesPerBlock;
-        }
+        const ULONG length = Ka6MeasurePacket(packet, tail);
         m_ka6EarlyLength[packet] = length;
         m_isoPacketLength[packet] = length;
         m_totalProcessedBytesSoFar[packet] = (packet == 0) ? 0 : (m_totalProcessedBytesSoFar[packet - 1] + m_isoPacketLength[packet - 1]);

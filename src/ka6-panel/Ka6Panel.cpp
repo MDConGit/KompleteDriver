@@ -498,6 +498,7 @@ INT_PTR CALLBACK PanelProc(HWND window, UINT message, WPARAM wParam, LPARAM lPar
         AddItem(IDC_EARLY, L"Normal", 0);
         AddItem(IDC_EARLY, L"Early", 1);
         AddItem(IDC_EARLY, L"Earliest", 2);
+        AddItem(IDC_EARLY, L"Watching (1 core)", KA6_EARLY_INPUT_WATCH);
         AddItem(IDC_FAST, L"Normal", 0);
         AddItem(IDC_FAST, L"Fast", 1);
         AddItem(IDC_WINDOWS, L"Safest: sent 28 ms ahead", KA6_WINDOWS_BUFFERING_SAFE);

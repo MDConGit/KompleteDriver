@@ -153,6 +153,25 @@ class TransferObject
     NONPAGED_CODE_SEG
     ULONG Ka6CountArrivedPackets();
 
+    // True when Ka6TakeEarlyPackets has something to do for this packet: it has arrived, or it is lost.
+    __drv_maxIRQL(DISPATCH_LEVEL)
+    NONPAGED_CODE_SEG
+    bool Ka6IsInputWaiting(_In_ ULONG packet);
+
+    // Fills a packet that was left out. Returns true if it was.
+    __drv_maxIRQL(DISPATCH_LEVEL)
+    NONPAGED_CODE_SEG
+    bool Ka6FillIfLost(_In_ ULONG packet);
+
+    // These two look at the marks. Call with m_spinLock held, for a marked transfer and a tail from Ka6GetMarkOffset.
+    __drv_maxIRQL(DISPATCH_LEVEL)
+    NONPAGED_CODE_SEG
+    bool Ka6HasArrived(_In_ ULONG packet, _In_ ULONG tail) const;
+
+    __drv_maxIRQL(DISPATCH_LEVEL)
+    NONPAGED_CODE_SEG
+    ULONG Ka6MeasurePacket(_In_ ULONG packet, _In_ ULONG tail) const;
+
     // Makes the packets that have certainly arrived readable like those of a finished transfer, and returns their number.
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG

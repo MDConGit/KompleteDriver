@@ -84,7 +84,7 @@ PAGED_CODE_SEG
 void Ka6GetSendSettings(_In_ PDEVICE_CONTEXT deviceContext, _In_ ULONG bufferPeriod, _In_ bool isAsio, _Out_ PKA6_SEND_SETTINGS settings);
 
 // Packets between the input position and the bus while input is read early: one still arriving, one kept back until it is certain.
-// Setting 2 does not keep one back.
+// Settings 2 and 3 do not keep one back.
 // The KA6 plays silence until 598 bytes are waiting, and a packet takes 4 bytes plus 24 per sample. At 88.2 and 96 kHz two
 // normal packets just miss that, so it waits for a third and stays that much behind. 13 and 12 samples are enough.
 // It seems to miss the first packet at times, so any two in a row here are enough. The last three take back what is sent after the
@@ -116,7 +116,7 @@ constexpr ULONG Ka6FastStartGain(ULONG sampleRate)
 
 constexpr ULONG Ka6EarlyGap(ULONG earlyInput)
 {
-    return (earlyInput == 2) ? 1 : 2;
+    return (earlyInput >= 2) ? 1 : 2;
 }
 
 // Extra packets kept ready at 44.1 kHz. A packet holds 5 or 6 samples there, so a reserve counted in samples

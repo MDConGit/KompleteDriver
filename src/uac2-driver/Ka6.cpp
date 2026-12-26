@@ -56,7 +56,7 @@ static void Ka6LoadOptions(_In_ PDEVICE_CONTEXT deviceContext, _Out_ PKA6_OPTION
         {
             options->WindowsBuffering = value;
         }
-        if (NT_SUCCESS(WdfRegistryQueryULong(key, &c_Ka6EarlyInputName, &value)) && (value <= 2))
+        if (NT_SUCCESS(WdfRegistryQueryULong(key, &c_Ka6EarlyInputName, &value)) && (value <= KA6_EARLY_INPUT_WATCH))
         {
             options->EarlyInput = value;
         }
@@ -745,7 +745,7 @@ VOID Ka6EvtOptionsProcessRequest(
     else if (params.Parameters.Property.Verb == AcxPropertyVerbSet)
     {
         RtlCopyMemory(&options, params.Parameters.Property.Value, sizeof(options));
-        if (Ka6IsAsioSend(options.AsioSend) && (options.WindowsBuffering <= KA6_WINDOWS_BUFFERING_LEAD) && (options.EarlyInput <= 2) && (options.FastOutput <= 1))
+        if (Ka6IsAsioSend(options.AsioSend) && (options.WindowsBuffering <= KA6_WINDOWS_BUFFERING_LEAD) && (options.EarlyInput <= KA6_EARLY_INPUT_WATCH) && (options.FastOutput <= 1))
         {
             status = Ka6SaveOptions(deviceContext, options);
         }

@@ -14,6 +14,7 @@
 #include "WorkerThread.h"
 
 class StreamObject;
+class TransferObject;
 
 enum class MixingEngineWaitEventsNumber
 {
@@ -59,6 +60,21 @@ class MixingEngineThread : public WorkerThread
     PAGED_CODE_SEG
     NTSTATUS Wait();
 
+    // Finds the fast cores. Returns false if there are too few to keep one busy with watching.
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    bool Ka6PrepareWatch();
+
+    // Watches for an input packet without sleeping. Returns false if something else needs attention or the time is up; then call Wait.
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    bool Ka6Watch(_In_ TransferObject * transfer, _In_ ULONG packet, _In_ ULONG limitUs);
+
+    // Lets the thread run on any core again.
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    void Ka6EndWatch();
+
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     StreamObject * GetStreamObject() const noexcept;
@@ -86,6 +102,14 @@ class MixingEngineThread : public WorkerThread
     PAGED_CODE_SEG
     void Ka6SetTimer(_In_ LONGLONG dueUs);
 
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    void Ka6ChangeCore();
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    bool Ka6IsSignaled() const;
+
     StreamObject * m_streamObject{nullptr};
     const ULONG    m_newTimerResolution;
     ULONG          m_currentTimerResolution{0};
@@ -99,6 +123,11 @@ class MixingEngineThread : public WorkerThread
     };
     ULONG m_waitEventsCount{0};
     ULONG m_classicFramesPerIrp{1};
+
+    KAFFINITY      m_ka6FastCores{0};
+    GROUP_AFFINITY m_ka6OldAffinity{};
+    ULONGLONG      m_ka6ChangeCoreUs{0}; // when to move to another core. 0: not watching
+    bool           m_ka6HasShortPause{false};
 };
 
 #endif

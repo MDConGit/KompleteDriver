@@ -1346,6 +1346,39 @@ LONGLONG StreamObject::FindEarlyInput(MIXING_STATE & mix)
     return earlyPacket;
 }
 
+// Windows can only wake the thread every 0.5 ms, but a packet comes every 0.125 ms. This stays awake for the next one while an ASIO
+// program is running. Returns true as soon as it is there, and false if the thread has to wait in the normal way.
+_Use_decl_annotations_
+PAGED_CODE_SEG
+bool StreamObject::WatchForInput(MIXING_STATE & mix)
+{
+    constexpr ULONGLONG c_limitUs = 2000; // the packets have stopped
+
+    PAGED_CODE();
+
+    if (!mix.Watch)
+    {
+        return false;
+    }
+
+    const ULONGLONG nowUs = USBAudioAcxDriverStreamGetCurrentTimeUs(m_deviceContext, nullptr);
+    if (m_inputEstimatedPacket != mix.WatchPacket)
+    {
+        mix.WatchPacket = m_inputEstimatedPacket;
+        mix.WatchStartUs = nowUs;
+        mix.WatchDone = false;
+    }
+    const ULONGLONG  watchedUs = nowUs - mix.WatchStartUs;
+    TransferObject * transfer = m_inputTransferObject[(mix.WatchPacket / mix.InputPacketsPerIrp) % mix.NumIrp];
+    if (!mix.HandleAsio || mix.WatchDone || (watchedUs >= c_limitUs) || (transfer == nullptr))
+    {
+        m_mixingEngineThread->Ka6EndWatch();
+        return false;
+    }
+    mix.WatchDone = m_mixingEngineThread->Ka6Watch(transfer, static_cast<ULONG>(mix.WatchPacket % mix.InputPacketsPerIrp), static_cast<ULONG>(c_limitUs - watchedUs));
+    return mix.WatchDone;
+}
+
 // How far the application has got, and whether it took too long.
 _Use_decl_annotations_
 PAGED_CODE_SEG
@@ -1807,7 +1840,8 @@ void StreamObject::MixingEngineThreadMain()
     mix.OutputPacketsPerIrp = mix.InputPacketsPerIrp;
     mix.NumIrp = properties.MaxIrpNumber;
     mix.EarlyInput = (m_deviceContext->Ka6SendInUse.EarlyInput != 0) && (mix.InputPacketsPerIrp == 8) && (mix.NumIrp >= 5);
-    mix.TakeLastPacket = (m_deviceContext->Ka6SendInUse.EarlyInput == 2);
+    mix.TakeLastPacket = (m_deviceContext->Ka6SendInUse.EarlyInput >= 2);
+    mix.Watch = mix.EarlyInput && (m_deviceContext->Ka6SendInUse.EarlyInput == KA6_EARLY_INPUT_WATCH) && m_mixingEngineThread->Ka6PrepareWatch();
     mix.InputLag = mix.EarlyInput ? Ka6EarlyGap(m_deviceContext->Ka6SendInUse.EarlyInput) : mix.OutputPacketsPerIrp;
 
     for (;;)
@@ -1826,7 +1860,7 @@ void StreamObject::MixingEngineThreadMain()
         }
         m_audioIsochronousEngine->ReleaseAsioWaitLock();
 
-        const NTSTATUS wakeupReason = Wait();
+        const NTSTATUS wakeupReason = WatchForInput(mix) ? STATUS_WAIT_0 + toInt(MixingEngineWaitEventsNumber::WakeUpEvent) : Wait();
 
         if (outputReadyEvent != nullptr)
         {
@@ -1861,4 +1895,5 @@ void StreamObject::MixingEngineThreadMain()
             m_audioIsochronousEngine->ReleaseStreamEngineWaitLock();
         }
     }
+    m_mixingEngineThread->Ka6EndWatch();
 }

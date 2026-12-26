@@ -49,12 +49,14 @@ enum KA6_ASIO_SEND
 #define KA6_ASIO_LEAD_MIN     2
 #define KA6_ASIO_LEAD_DEFAULT 16
 #define KA6_ASIO_LEAD_MAX     16
+#define KA6_EARLY_INPUT_WATCH 3
 
 typedef struct KA6_OPTIONS_
 {
     ULONG AsioSend;         // KA6_ASIO_SEND, or a lead of KA6_ASIO_LEAD_MIN to KA6_ASIO_LEAD_MAX. Applied at once
     ULONG WindowsBuffering; // KA6_WINDOWS_BUFFERING, applied at once
-    ULONG EarlyInput;       // 1: with a lead, read input while its transfer is still running. 2: also without waiting for the next packet. Applied at once
+    ULONG EarlyInput;       // 1: with a lead, read input while its transfer is still running. 2: also without waiting for the next packet.
+                            // KA6_EARLY_INPUT_WATCH: also stay awake for each packet while an ASIO program is open, which takes most of a core. Applied at once
     ULONG FastOutput;       // 1: with a lead at 88.2 or 96 kHz, make the KA6 start playing one packet sooner. Applied at once
 } KA6_OPTIONS, *PKA6_OPTIONS;
 

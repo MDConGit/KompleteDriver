@@ -441,7 +441,7 @@ int wmain(int argc, wchar_t ** argv)
         if (!err) err = KsCall(h, KSPROPSETID_Ka6, KSPROPERTY_KA6_OPTIONS, KSPROPERTY_TYPE_SET, &op, sizeof(op), nullptr);
         Check(!err, "set Windows buffering", err); return g_failures;
     }
-    if (argc > 2 && !wcscmp(argv[1], L"earlyin")) // earlyin 0|1
+    if (argc > 2 && !wcscmp(argv[1], L"earlyin")) // earlyin 0 to 3, see KA6_OPTIONS
     {
         HANDLE h = OpenControl(); KA6_OPTIONS op{};
         DWORD err = (h == INVALID_HANDLE_VALUE) ? GetLastError() : KsCall(h, KSPROPSETID_Ka6, KSPROPERTY_KA6_OPTIONS, KSPROPERTY_TYPE_GET, &op, sizeof(op), nullptr);
