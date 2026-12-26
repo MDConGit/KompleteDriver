@@ -1,6 +1,5 @@
 #pragma once
 #define IDD_PANEL            101
-#define IDR_FONT             102
 #define IDC_STATUS           1001
 #define IDC_RATE             1002
 #define IDC_BUFFER           1003

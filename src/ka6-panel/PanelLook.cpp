@@ -19,12 +19,12 @@ constexpr COLORREF c_Header = RGB(200, 210, 215), c_Ink = RGB(38, 60, 74);
 constexpr COLORREF c_Off = RGB(160, 168, 173), c_Hot = RGB(226, 236, 242);
 constexpr COLORREF c_Fine = RGB(226, 240, 228), c_FineLine = RGB(96, 150, 104), c_Problem = RGB(255, 190, 190), c_ProblemLine = RGB(205, 40, 40);
 
+constexpr wchar_t c_Titles[] = L"Segoe UI Semibold"; // a font of its own: bold Segoe UI is much heavier
+
 int         s_Tab = IDC_TAB_AUDIO;
 MessageKind s_Message = MessageKind::Fine;
 
-ULONG_PTR                       s_Gdiplus{};
-Gdiplus::PrivateFontCollection * s_Fonts{};
-Gdiplus::FontFamily *            s_Family{};
+ULONG_PTR   s_Gdiplus{};
 
 struct Box
 {
@@ -61,7 +61,7 @@ void Fill(HDC dc, const RECT & r, COLORREF fill, COLORREF line)
 }
 
 // An & marks the key of a control and is left out.
-void Text(HWND window, HDC dc, const RECT & r, const wchar_t * text, Gdiplus::StringAlignment align, COLORREF colour = c_Ink)
+void Text(HWND window, HDC dc, const RECT & r, const wchar_t * text, Gdiplus::StringAlignment align, COLORREF colour = c_Ink, const wchar_t * face = L"Segoe UI")
 {
     wchar_t shown[300];
     int     length = 0;
@@ -74,8 +74,8 @@ void Text(HWND window, HDC dc, const RECT & r, const wchar_t * text, Gdiplus::St
     }
     shown[length] = 0;
     Gdiplus::Graphics graphics(dc);
-    graphics.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
-    const Gdiplus::Font       font(s_Family, 12.3f * GetDpiForWindow(window) / 96, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+    graphics.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
+    const Gdiplus::Font       font(face, 12.0f * GetDpiForWindow(window) / 96, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
     const Gdiplus::SolidBrush brush(Gdiplus::Color(GetRValue(colour), GetGValue(colour), GetBValue(colour)));
     Gdiplus::StringFormat     format(Gdiplus::StringFormat::GenericTypographic());
     format.SetFormatFlags(format.GetFormatFlags() | Gdiplus::StringFormatFlagsNoWrap | Gdiplus::StringFormatFlagsNoClip);
@@ -173,7 +173,7 @@ void PaintPanel(HWND window, HDC screen)
 
     RECT header = Place(window, c_HeaderPlace);
     Fill(dc, header, c_Header, c_Line);
-    Text(window, dc, header, L"KOMPLETE AUDIO 6 \x2013 CONTROL PANEL", Gdiplus::StringAlignmentCenter);
+    Text(window, dc, header, L"KOMPLETE AUDIO 6 \x2013 CONTROL PANEL", Gdiplus::StringAlignmentCenter, c_Ink, c_Titles);
     header.right -= (header.bottom - header.top) / 3;
     Text(window, dc, header, L"KompleteDriver", Gdiplus::StringAlignmentFar);
 
@@ -186,7 +186,7 @@ void PaintPanel(HWND window, HDC screen)
             const RECT title = Place(window, {box.Place.left + 5, box.Place.top + 4, box.Place.right - 5, box.Place.top + 15});
             SetDCBrushColor(dc, c_Bar);
             FillRect(dc, &title, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
-            Text(window, dc, title, box.Title, Gdiplus::StringAlignmentCenter);
+            Text(window, dc, title, box.Title, Gdiplus::StringAlignmentCenter, c_Ink, c_Titles);
         }
     }
 
@@ -378,32 +378,13 @@ LRESULT DrawButton(const NMCUSTOMDRAW & draw)
     return CDRF_SKIPDEFAULT;
 }
 
-bool StartLook(HINSTANCE instance)
+bool StartLook()
 {
     Gdiplus::GdiplusStartupInput input;
-    if (Gdiplus::GdiplusStartup(&s_Gdiplus, &input, nullptr) != Gdiplus::Ok)
-    {
-        return false;
-    }
-    s_Fonts = new Gdiplus::PrivateFontCollection;
-    int found = 0;
-    if (HRSRC font = FindResourceW(instance, MAKEINTRESOURCEW(IDR_FONT), RT_RCDATA))
-    {
-        s_Fonts->AddMemoryFont(LockResource(LoadResource(instance, font)), static_cast<INT>(SizeofResource(instance, font)));
-    }
-    s_Family = new Gdiplus::FontFamily;
-    s_Fonts->GetFamilies(1, s_Family, &found);
-    if (found == 0)
-    {
-        delete s_Family;
-        s_Family = new Gdiplus::FontFamily(L"Segoe UI");
-    }
-    return true;
+    return Gdiplus::GdiplusStartup(&s_Gdiplus, &input, nullptr) == Gdiplus::Ok;
 }
 
 void StopLook()
 {
-    delete s_Family;
-    delete s_Fonts;
     Gdiplus::GdiplusShutdown(s_Gdiplus);
 }

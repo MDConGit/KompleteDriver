@@ -597,7 +597,7 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR comm
         return 0;
     }
     StartLowDelay();
-    if (!StartLook(instance))
+    if (!StartLook())
     {
         return 1;
     }

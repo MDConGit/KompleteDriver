@@ -8,7 +8,7 @@
 
 enum class MessageKind { Fine, Problem };
 
-bool    StartLook(HINSTANCE instance); // loads the font, before the window opens
+bool    StartLook(); // before the window opens
 void    StopLook();
 void    ShowPage(HWND window, int tab);
 void    SetMessageKind(HWND window, MessageKind kind);
