@@ -16,7 +16,7 @@ namespace
 {
 constexpr COLORREF c_Back = RGB(241, 243, 244), c_Page = RGB(255, 255, 255), c_Line = RGB(112, 122, 128), c_Bar = RGB(219, 222, 224);
 constexpr COLORREF c_Header = RGB(200, 210, 215), c_Ink = RGB(38, 60, 74);
-constexpr COLORREF c_Off = RGB(160, 168, 173), c_Hot = RGB(226, 236, 242);
+constexpr COLORREF c_Off = RGB(160, 168, 173), c_Hot = RGB(226, 236, 242), c_ListLine = RGB(170, 178, 183);
 constexpr COLORREF c_Fine = RGB(226, 240, 228), c_FineLine = RGB(96, 150, 104), c_Problem = RGB(255, 190, 190), c_ProblemLine = RGB(205, 40, 40);
 
 constexpr wchar_t c_Titles[] = L"Segoe UI Semibold"; // a font of its own: bold Segoe UI is much heavier
@@ -25,6 +25,7 @@ int         s_Tab = IDC_TAB_AUDIO;
 MessageKind s_Message = MessageKind::Fine;
 
 ULONG_PTR   s_Gdiplus{};
+HWND        s_HotList{}; // under the mouse
 
 struct Box
 {
@@ -136,7 +137,20 @@ int TabOf(int id)
         return IDC_TAB_AUDIO;
     }
 }
+LRESULT CALLBACK ListProc(HWND list, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR);
 } // namespace
+
+void SetUpLists(HWND window)
+{
+    const int height = Place(window, {0, 0, 0, 12}).bottom; // like the boxes with values
+    for (int id : {IDC_RATE, IDC_BUFFER, IDC_USB, IDC_EARLY, IDC_FAST, IDC_WINDOWS})
+    {
+        const HWND list = GetDlgItem(window, id);
+        SetWindowSubclass(list, ListProc, 1, 0); // once is enough, and again does no harm
+        SendMessageW(list, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), height - 6); // Windows adds its border
+        SendMessageW(list, CB_SETITEMHEIGHT, 0, height);
+    }
+}
 
 void ShowPage(HWND window, int tab)
 {
@@ -271,6 +285,16 @@ void DrawGraph(const DRAWITEMSTRUCT & item)
     DeleteDC(dc);
 }
 
+const wchar_t * ListText(HWND list, UINT line, wchar_t (&text)[100])
+{
+    text[0] = 0;
+    if (SendMessageW(list, CB_GETLBTEXTLEN, line, 0) < ARRAYSIZE(text))
+    {
+        SendMessageW(list, CB_GETLBTEXT, line, reinterpret_cast<LPARAM>(text));
+    }
+    return text;
+}
+
 void DrawLabel(const DRAWITEMSTRUCT & item)
 {
     const int id = static_cast<int>(item.CtlID);
@@ -289,26 +313,96 @@ void DrawLabel(const DRAWITEMSTRUCT & item)
     Text(item.hwndItem, item.hDC, item.rcItem, text, Gdiplus::StringAlignmentNear);
 }
 
+// Only the lines of an open list. The closed box is drawn by PaintList.
 void DrawListItem(const DRAWITEMSTRUCT & item)
 {
-    const bool inField = (item.itemState & ODS_COMBOBOXEDIT) != 0;
-    const bool disabled = (item.itemState & ODS_DISABLED) != 0;
-    Paint(item.hDC, item.rcItem, ((item.itemState & ODS_SELECTED) && !inField) ? c_Hot : c_Page);
-    if (item.itemID != static_cast<UINT>(-1))
+    if ((item.itemState & ODS_COMBOBOXEDIT) || (item.itemID == static_cast<UINT>(-1)))
     {
-        wchar_t text[100] = L"";
-        if (SendMessageW(item.hwndItem, CB_GETLBTEXTLEN, item.itemID, 0) < ARRAYSIZE(text))
+        InvalidateRect(item.hwndItem, nullptr, FALSE);
+        return;
+    }
+    wchar_t text[100];
+    Paint(item.hDC, item.rcItem, (item.itemState & ODS_SELECTED) ? c_Hot : c_Page);
+    Text(item.hwndItem, item.hDC, item.rcItem, ListText(item.hwndItem, item.itemID, text), Gdiplus::StringAlignmentCenter);
+}
+
+// A flat box with the chosen line in the middle and a small arrow.
+void PaintList(HWND list)
+{
+    PAINTSTRUCT paint;
+    HDC         screen = BeginPaint(list, &paint);
+    RECT        all;
+    GetClientRect(list, &all);
+    HDC        dc = CreateCompatibleDC(screen);
+    HBITMAP    bitmap = CreateCompatibleBitmap(screen, all.right, all.bottom);
+    const int  saved = SaveDC(dc);
+    const bool enabled = IsWindowEnabled(list) != FALSE;
+    const bool open = SendMessageW(list, CB_GETDROPPEDSTATE, 0, 0) != 0;
+    const bool active = enabled && (open || (s_HotList == list) || (GetFocus() == list));
+    SelectObject(dc, bitmap);
+    Paint(dc, all, c_Page);
+    Fill(dc, all, !enabled ? c_Back : (open || (s_HotList == list)) ? c_Hot : c_Page, active ? c_Line : c_ListLine);
+
+    wchar_t   text[100];
+    const int chosen = static_cast<int>(SendMessageW(list, CB_GETCURSEL, 0, 0));
+    const int size = MulDiv(4, GetDpiForWindow(list), 96), x = all.right - 3 * size, y = (all.bottom - size) / 2;
+    RECT      place = all;
+    place.right = x - size;
+    place.left = all.right - place.right; // so that the text is in the middle of the box
+    if (chosen >= 0)
+    {
+        Text(list, dc, place, ListText(list, chosen, text), Gdiplus::StringAlignmentCenter, enabled ? c_Ink : c_Off);
+    }
+    {
+        Gdiplus::Graphics graphics(dc);
+        graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        const COLORREF            colour = enabled ? c_Ink : c_Off;
+        const Gdiplus::SolidBrush brush(Gdiplus::Color(GetRValue(colour), GetGValue(colour), GetBValue(colour)));
+        const Gdiplus::Point      arrow[] = {{x - size, y}, {x + size, y}, {x, y + size}};
+        graphics.FillPolygon(&brush, arrow, 3);
+    }
+    BitBlt(screen, 0, 0, all.right, all.bottom, dc, 0, 0, SRCCOPY);
+    RestoreDC(dc, saved);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    EndPaint(list, &paint);
+}
+
+LRESULT CALLBACK ListProc(HWND list, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR)
+{
+    switch (message)
+    {
+    case WM_PAINT:
+        PaintList(list);
+        return 0;
+    case WM_ERASEBKGND:
+        return TRUE;
+    case WM_MOUSEMOVE:
+        if (s_HotList != list)
         {
-            SendMessageW(item.hwndItem, CB_GETLBTEXT, item.itemID, reinterpret_cast<LPARAM>(text));
+            s_HotList = list;
+            TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, list, 0};
+            TrackMouseEvent(&track);
+            InvalidateRect(list, nullptr, FALSE);
         }
-        RECT r = item.rcItem;
-        r.left += 4;
-        Text(item.hwndItem, item.hDC, r, text, Gdiplus::StringAlignmentNear, disabled ? c_Off : c_Ink);
-    }
-    if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT))
+        break;
+    case WM_MOUSELEAVE:
+        s_HotList = nullptr;
+        InvalidateRect(list, nullptr, FALSE);
+        break;
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS:
+    case WM_ENABLE:
+    case CB_SETCURSEL:
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONUP:
     {
-        DrawFocusRect(item.hDC, &item.rcItem);
+        const LRESULT result = DefSubclassProc(list, message, wParam, lParam);
+        InvalidateRect(list, nullptr, FALSE); // over anything that Windows drew by itself
+        return result;
     }
+    }
+    return DefSubclassProc(list, message, wParam, lParam);
 }
 } // namespace
 

@@ -478,6 +478,7 @@ INT_PTR CALLBACK PanelProc(HWND window, UINT message, WPARAM wParam, LPARAM lPar
     {
     case WM_INITDIALOG:
         g_Panel.Window = window;
+        SetUpLists(window);
         ShowPage(window, IDC_TAB_AUDIO);
         for (ULONG rate : c_Rates)
         {
@@ -521,6 +522,9 @@ INT_PTR CALLBACK PanelProc(HWND window, UINT message, WPARAM wParam, LPARAM lPar
             SetWindowLongPtrW(window, DWLP_MSGRESULT, DrawButton(*reinterpret_cast<const NMCUSTOMDRAW *>(lParam)));
             return TRUE;
         }
+        return FALSE;
+    case WM_SIZE:
+        SetUpLists(window);
         return FALSE;
     case WM_DPICHANGED:
         InvalidateRect(window, nullptr, TRUE);
