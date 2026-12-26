@@ -32,8 +32,6 @@ The driver is not signed by Microsoft, so Windows only loads it with driver sign
 | `src/ka6-package` | The INF file and the install scripts |
 | `src/shared` | Definitions that several parts use |
 
-`build` and `.github` are left over from Microsoft's project and are not used.
-
 ## Building
 
 You need Visual Studio 2022 with C++ and the Windows Driver Kit (10.0.26100). Restore the NuGet packages, which are only the Windows Implementation Library, then build `Release` `x64` of:
