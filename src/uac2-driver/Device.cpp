@@ -2650,11 +2650,11 @@ Return Value:
 
     if ((audioIsochronousEngine != nullptr) && (streamObject != nullptr) && (transferObject != nullptr))
     {
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry, %p", requestContext);
+        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry, %p", requestContext);
 
         audioIsochronousEngine->IsoRequestCompletionRoutine(completionParams, streamObject, transferObject);
 
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
+        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
     }
 
     if ((releaseWorkItem != nullptr) && (audioIsochronousEngine != nullptr) && (streamObject != nullptr) && (transferObject != nullptr))

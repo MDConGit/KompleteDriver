@@ -418,7 +418,7 @@ CStreamEngine::GetPresentationPosition(
     NTSTATUS status = STATUS_SUCCESS;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, "%!FUNC! Entry");
 
     if (m_currentState == AcxStreamStateRun)
     {
@@ -430,7 +430,7 @@ CStreamEngine::GetPresentationPosition(
         *QPCPosition = KeQueryPerformanceCounter(nullptr).QuadPart;
     }
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
     return status;
 }
 
@@ -463,7 +463,7 @@ CStreamEngine::GetCurrentPacket(
     NTSTATUS status = STATUS_SUCCESS;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, "%!FUNC! Entry");
 
     // currentPacket  = (ULONG)InterlockedCompareExchange((LONG *)&m_CurrentPacket, -1, -1);
 
@@ -472,7 +472,7 @@ CStreamEngine::GetCurrentPacket(
 
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, " - *CurrentPacket = %d", *CurrentPacket);
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, "%!FUNC! Exit");
 
     return status;
 }
@@ -590,7 +590,7 @@ CRenderStreamEngine::SetRenderPacket(
     ULONG    currentPacket;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry, Packet = %u, Flags = 0x%x, EosPacketLength = %u", Packet, Flags, EosPacketLength);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, "%!FUNC! Entry, Packet = %u, Flags = 0x%x, EosPacketLength = %u", Packet, Flags, EosPacketLength);
 
     status = m_audioIsochronousEngine->StreamGetCurrentPacket(m_input, m_deviceIndex, &currentPacket);
     if (!NT_SUCCESS(status))
@@ -614,7 +614,7 @@ CRenderStreamEngine::SetRenderPacket(
     }
 
 SetRenderPacket_Exit:
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
 
     return status;
 }
@@ -738,7 +738,7 @@ CCaptureStreamEngine::GetCapturePacket(
     // LONGLONG qpcPacketStart;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, "%!FUNC! Entry");
 
     status = m_audioIsochronousEngine->StreamGetCapturePacket(m_deviceIndex, LastCapturePacket, QPCPacketStart); // TBD. How to handle ModeData
 
@@ -749,7 +749,7 @@ CCaptureStreamEngine::GetCapturePacket(
     // *QPCPacketStart    = (ULONGLONG)qpcPacketStart;
     *MoreData = FALSE;
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
 
     return status;
 }
@@ -969,7 +969,7 @@ EvtStreamGetCurrentPacket(
     CStreamEngine *       streamEngine = nullptr;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, "%!FUNC! Entry");
 
     context = GetStreamEngineContext(Stream);
 
@@ -977,7 +977,7 @@ EvtStreamGetCurrentPacket(
 
     NTSTATUS status = streamEngine->GetCurrentPacket(CurrentPacket);
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
 
     return status;
 }
@@ -994,7 +994,7 @@ EvtStreamGetPresentationPosition(
     CStreamEngine *       streamEngine = nullptr;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, "%!FUNC! Entry");
 
     context = GetStreamEngineContext(Stream);
 
@@ -1002,7 +1002,7 @@ EvtStreamGetPresentationPosition(
 
     NTSTATUS status = streamEngine->GetPresentationPosition(PositionInBlocks, QPCPosition);
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
 
     return status;
 }

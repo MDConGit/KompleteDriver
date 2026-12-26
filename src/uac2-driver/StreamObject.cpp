@@ -409,7 +409,7 @@ StreamObject::GetTransferObject(
     TransferObject * transferObject = nullptr;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry");
 
     ASSERT((ULONG)index < c_maxIrpNumber);
 
@@ -429,7 +429,7 @@ StreamObject::GetTransferObject(
         break;
     }
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Exit");
 
     return transferObject;
 }
@@ -669,7 +669,7 @@ StreamObject::CalculateTransferSizeAndSetURB(
 
     if (((m_streamStatus & toInt(c_ioStable)) != (ULONG)toInt(c_ioStable) && !m_feedbackStable) || (requiredSamples < numPackets))
     {
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "preparing output packets by calculation (independent to input)...");
+        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "preparing output packets by calculation (independent to input)...");
         transferSamples = 0;
 
         LONG  remainder = m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SampleRate % m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.PacketsPerSec;
@@ -750,7 +750,7 @@ StreamObject::CalculateTransferSizeAndSetURB(
     }
     else
     {
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "preparing output packets by feedback (input or feedback endpoint)...");
+        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "preparing output packets by feedback (input or feedback endpoint)...");
 
         ULONG remainSamples = static_cast<ULONG>(requiredSamples);
         if (m_compensateSamples != 0)
@@ -803,7 +803,7 @@ StreamObject::CalculateTransferSizeAndSetURB(
         }
         m_outputSyncPosition += transferSize;
     }
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "initialized OUT URB. in sample %I64d, out sample %I64d, startFrame %d, %u bytes", inPosition / m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.BytesPerBlock, readPosition / m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.BytesPerBlock, startFrame, transferSize);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "initialized OUT URB. in sample %I64d, out sample %I64d, startFrame %d, %u bytes", inPosition / m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.BytesPerBlock, readPosition / m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.BytesPerBlock, startFrame, transferSize);
     m_outputReadPosition += transferSize;
 
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "transferSize = %u, read position = %llu", transferSize, m_outputReadPosition);
@@ -858,12 +858,12 @@ _Use_decl_annotations_
 NONPAGED_CODE_SEG
 void StreamObject::WakeupMixingEngineThread()
 {
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry");
     if (m_mixingEngineThread != nullptr)
     {
         m_mixingEngineThread->WakeUp();
     }
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Exit");
 }
 
 _Use_decl_annotations_
@@ -874,12 +874,12 @@ NTSTATUS StreamObject::Wait()
 
     PAGED_CODE();
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry");
     if (m_mixingEngineThread != nullptr)
     {
         status = m_mixingEngineThread->Wait();
     }
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
     return status;
 }
 
@@ -1012,7 +1012,7 @@ StreamObject::EstimateUSBBusTime(
         {
             usbBusTimeDiff = usbBusTimeCurrent - m_usbBusTimeEstimated;
         }
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "USB bus time recovered, current %x prev %x, assuming Tdiff %u", usbBusTimeCurrent, m_usbBusTimePrev, usbBusTimeDiff);
+        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "USB bus time recovered, current %x prev %x, assuming Tdiff %u", usbBusTimeCurrent, m_usbBusTimePrev, usbBusTimeDiff);
         m_usbBusTimePrev = usbBusTimeCurrent;
         m_usbBusTimeEstimated = 0;
     }
@@ -1027,7 +1027,7 @@ StreamObject::EstimateUSBBusTime(
     else
     {
         usbBusTimeDiff = usbBusTimeCurrent - m_usbBusTimePrev;
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "USB bus time is normal, current %x prev %x, assuming Tdiff %u", usbBusTimeCurrent, m_usbBusTimePrev, usbBusTimeDiff);
+        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "USB bus time is normal, current %x prev %x, assuming Tdiff %u", usbBusTimeCurrent, m_usbBusTimePrev, usbBusTimeDiff);
         m_usbBusTimePrev = usbBusTimeCurrent;
     }
 
@@ -1103,7 +1103,7 @@ void StreamObject::UpdateCompletedPacket(
 {
     ULONG currentPacketNumber = 0;
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry, %s, %u, %u", isInput ? "Input" : "Output", numberOfPackets, index);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry, %s, %u, %u", isInput ? "Input" : "Output", numberOfPackets, index);
 
     WdfSpinLockAcquire(m_packetSpinLock);
     if (isInput)
@@ -1123,7 +1123,7 @@ void StreamObject::UpdateCompletedPacket(
         TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "IN current packet number %u does not match transfer index %u", currentPacketNumber, index);
         InterlockedIncrement(&m_requirePortReset);
     }
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Exit");
 }
 
 _Use_decl_annotations_
@@ -1136,7 +1136,7 @@ void StreamObject::DeterminePacket(
 )
 {
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry, %llu, %u, %u, %u", inCompletedPacket, usbBusTimeDiff, packetsPerIrp, packetsPerMs);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry, %llu, %u, %u, %u", inCompletedPacket, usbBusTimeDiff, packetsPerIrp, packetsPerMs);
 
     if (IsOverrideIgnoreEstimation())
     {
@@ -1172,7 +1172,7 @@ void StreamObject::DeterminePacket(
         m_inputEstimatedPacket = m_inputSyncPacket - packetsPerIrp;
         TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " -  In sync packet %llu, estimated packet %llu, completed packet %llu", m_inputSyncPacket, m_inputEstimatedPacket, inCompletedPacket);
     }
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Exit");
 }
 
 _Use_decl_annotations_
@@ -1567,34 +1567,34 @@ void StreamObject::ReportPacketLoopReason(
     switch (packetLoopReason)
     {
     case PacketLoopReason::ContinueLoop:
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%s: ContinueLoop", label);
+        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%s: ContinueLoop", label);
         break;
     case PacketLoopReason::ExitLoopListCycleCompleted:
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%s: ExitLoopListCycleCompleted", label);
+        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%s: ExitLoopListCycleCompleted", label);
         break;
     case PacketLoopReason::ExitLoopAsioNotifyTimeExceeded:
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%s: ExitLoopAsioNotifyTimeExceeded", label);
+        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%s: ExitLoopAsioNotifyTimeExceeded", label);
         break;
     case PacketLoopReason::ExitLoopPacketEstimateReached:
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%s: ExitLoopPacketEstimateReached", label);
+        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%s: ExitLoopPacketEstimateReached", label);
         break;
     case PacketLoopReason::ExitLoopNoMoreAsioBuffers:
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%s: ExitLoopNoMoreAsioBuffers", label);
+        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%s: ExitLoopNoMoreAsioBuffers", label);
         break;
     case PacketLoopReason::ExitLoopAtAsioBoundary:
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%s: ExitLoopAtAsioBoundary", label);
+        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%s: ExitLoopAtAsioBoundary", label);
         break;
     case PacketLoopReason::ExitLoopAfterSafetyOffset:
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%s: ExitLoopAfterSafetyOffset", label);
+        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%s: ExitLoopAfterSafetyOffset", label);
         break;
     case PacketLoopReason::ExitLoopAtInSync:
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%s: ExitLoopAtInSync", label);
+        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%s: ExitLoopAtInSync", label);
         break;
     case PacketLoopReason::ExitLoopToPreventOutOverlap:
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%s: ExitLoopToPreventOutOverlap", label);
+        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%s: ExitLoopToPreventOutOverlap", label);
         break;
     default:
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%s: packetLoopReason is illegal.", label);
+        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%s: packetLoopReason is illegal.", label);
         break;
     }
 }
@@ -1689,7 +1689,7 @@ void StreamObject::MixingEngineThreadMain(
             outputReadyEvent = nullptr;
         }
 
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "MaxingEngineThreadMain() WakeUp reason = %d", static_cast<int>(wakeupReason));
+        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "MaxingEngineThreadMain() WakeUp reason = %d", static_cast<int>(wakeupReason));
 
         // If the wakeup result is an error, exit.
         if (!NT_SUCCESS(wakeupReason) || (wakeupReason == STATUS_WAIT_0) || IsTerminateStream())
@@ -1709,7 +1709,7 @@ void StreamObject::MixingEngineThreadMain(
         // Get the current status of stream.
         StreamStatuses streamStatus = GetStreamStatuses(isProcessIo);
 
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "GetStreamStatuses() %s, %d", isProcessIo ? "true" : "false", static_cast<int>(streamStatus));
+        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "GetStreamStatuses() %s, %d", isProcessIo ? "true" : "false", static_cast<int>(streamStatus));
 
         // Updated valid wake-up count.
         // Since timerExpired and ThreadWakeup are initialized and updated at the same time, they will be made common.

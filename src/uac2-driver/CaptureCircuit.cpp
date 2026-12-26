@@ -662,13 +662,13 @@ CodecC_EvtStreamGetCapturePacket(
     CCaptureStreamEngine * streamEngine = nullptr;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Entry, Stream = %p", Stream);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CIRCUIT, "%!FUNC! Entry, Stream = %p", Stream);
 
     context = GetStreamEngineContext(Stream);
 
     streamEngine = static_cast<CCaptureStreamEngine *>(context->StreamEngine);
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Exit");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CIRCUIT, "%!FUNC! Exit");
 
     return streamEngine->GetCapturePacket(LastCapturePacket, QPCPacketStart, MoreData);
 }

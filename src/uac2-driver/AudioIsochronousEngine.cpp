@@ -1177,7 +1177,7 @@ NTSTATUS AudioIsochronousEngine::InitializeIsoUrbIn(
 {
     NTSTATUS status = STATUS_SUCCESS;
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry");
 
     ULONG startFrame = streamObject->GetStartFrame(IsoDirection::In, numPackets);
 
@@ -1189,7 +1189,7 @@ NTSTATUS AudioIsochronousEngine::InitializeIsoUrbIn(
     }
     status = transferObject->SetUrbIsochronousParametersInput(startFrame, m_inputInterfaceAndPipe.Pipe, asap, USBAudioAcxDriverEvtIsoRequestContextCleanup);
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
     return status;
 }
 
@@ -1203,7 +1203,7 @@ NTSTATUS AudioIsochronousEngine::InitializeIsoUrbOut(
 {
     NTSTATUS status = STATUS_SUCCESS;
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry");
 
     ULONG startFrame = streamObject->GetStartFrame(IsoDirection::Out, numPackets);
 
@@ -1216,7 +1216,7 @@ NTSTATUS AudioIsochronousEngine::InitializeIsoUrbOut(
 
     status = transferObject->SetUrbIsochronousParametersOutput(startFrame, m_outputInterfaceAndPipe.Pipe, asap, USBAudioAcxDriverEvtIsoRequestContextCleanup);
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
     return status;
 }
 
@@ -1230,7 +1230,7 @@ NTSTATUS AudioIsochronousEngine::InitializeIsoUrbFeedback(
 {
     NTSTATUS status = STATUS_SUCCESS;
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry");
 
     ULONG startFrame = streamObject->GetStartFrame(IsoDirection::Feedback, numPackets);
 
@@ -1243,7 +1243,7 @@ NTSTATUS AudioIsochronousEngine::InitializeIsoUrbFeedback(
 
     status = transferObject->SetUrbIsochronousParametersFeedback(startFrame, m_feedbackInterfaceAndPipe.Pipe, asap, USBAudioAcxDriverEvtIsoRequestContextCleanup);
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
     return status;
 }
 
@@ -1256,7 +1256,7 @@ NTSTATUS AudioIsochronousEngine::ProcessTransferIn(
 {
     NTSTATUS status = STATUS_SUCCESS;
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry");
 
     USBD_STATUS usbdStatus = transferObject->GetUSBDStatus();
     if (!USBD_SUCCESS(usbdStatus))
@@ -1268,7 +1268,7 @@ NTSTATUS AudioIsochronousEngine::ProcessTransferIn(
     ULONG invalidPacket = 0;
     status = transferObject->UpdateTransferredBytesInThisIrp(transferredBytesInThisIrp, &invalidPacket);
     ULONG transferredSamplesInThisIrp = transferredBytesInThisIrp / m_audioStreamPropertySet.InputProperty.BytesPerBlock;
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "in frame %u : transfer bytes in this irp = %d", transferObject->GetStartFrame(), transferredBytesInThisIrp);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "in frame %u : transfer bytes in this irp = %d", transferObject->GetStartFrame(), transferredBytesInThisIrp);
 
     if (!NT_SUCCESS(status))
     {
@@ -1302,7 +1302,7 @@ NTSTATUS AudioIsochronousEngine::ProcessTransferIn(
         streamObject->WakeupMixingEngineThread();
     }
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
     return status;
 }
 
@@ -1315,7 +1315,7 @@ NTSTATUS AudioIsochronousEngine::ProcessTransferOut(
 {
     NTSTATUS status = STATUS_SUCCESS;
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry");
 
     USBD_STATUS usbdStatus = transferObject->GetUSBDStatus();
     if (!USBD_SUCCESS(usbdStatus))
@@ -1326,7 +1326,7 @@ NTSTATUS AudioIsochronousEngine::ProcessTransferOut(
     ULONG transferredBytesInThisIrp = 0;
 
     status = transferObject->UpdateTransferredBytesInThisIrp(transferredBytesInThisIrp, nullptr);
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "out frame %u : transfer bytes in this irp = %d", transferObject->GetStartFrame(), transferredBytesInThisIrp);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "out frame %u : transfer bytes in this irp = %d", transferObject->GetStartFrame(), transferredBytesInThisIrp);
 
     if (!NT_SUCCESS(status))
     {
@@ -1350,7 +1350,7 @@ NTSTATUS AudioIsochronousEngine::ProcessTransferOut(
         streamObject->WakeupMixingEngineThread();
     }
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
     return status;
 }
 
@@ -1363,7 +1363,7 @@ NTSTATUS AudioIsochronousEngine::ProcessTransferFeedback(
 {
     NTSTATUS status = STATUS_SUCCESS;
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry");
 
     USBD_STATUS usbdStatus = transferObject->GetUSBDStatus();
     if (!USBD_SUCCESS(usbdStatus))
@@ -1393,7 +1393,7 @@ NTSTATUS AudioIsochronousEngine::ProcessTransferFeedback(
         transferObject->CompensateNonFeedbackOutput(lastFeedbackSize);
     }
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
     return status;
 }
 
@@ -1484,7 +1484,7 @@ VOID AudioIsochronousEngine::IsoRequestCompletionRoutine(
     ULONGLONG   currentTimeUs = 0ULL;
     ULONGLONG   qpcPosition = 0ULL;
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry");
 
     ASSERT(streamObject != nullptr);
     ASSERT(transferObject != nullptr);
@@ -1649,7 +1649,7 @@ VOID AudioIsochronousEngine::IsoRequestCompletionRoutine(
 
 IsoRequestCompletionRoutine_Exit:
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
 
     return;
 }
@@ -2631,7 +2631,7 @@ AudioIsochronousEngine::StreamGetCurrentPacket(
     NTSTATUS status = STATUS_SUCCESS;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry");
 
     _IRQL_limited_to_(PASSIVE_LEVEL);
 
@@ -2642,7 +2642,7 @@ AudioIsochronousEngine::StreamGetCurrentPacket(
 
 StreamGetCurrentPacket_Exit:
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
 
     return status;
 }
@@ -2734,7 +2734,7 @@ AudioIsochronousEngine::StreamGetCapturePacket(
     NTSTATUS status = STATUS_SUCCESS;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry");
 
     _IRQL_limited_to_(PASSIVE_LEVEL);
 
@@ -2745,7 +2745,7 @@ AudioIsochronousEngine::StreamGetCapturePacket(
     status = m_rtPacketObject->GetCapturePacket(deviceIndex, lastCapturePacket, qpcPacketStart);
 
 StreamGetCapturePacket_Exit:
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
 
     return status;
 }
@@ -2763,7 +2763,7 @@ AudioIsochronousEngine::StreamGetPresentationPosition(
     NTSTATUS status = STATUS_SUCCESS;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry");
 
     _IRQL_limited_to_(PASSIVE_LEVEL);
 
@@ -2774,7 +2774,7 @@ AudioIsochronousEngine::StreamGetPresentationPosition(
     status = m_rtPacketObject->GetPresentationPosition(isInput, deviceIndex, positionInBlocks, qpcPosition);
 
 StreamGetCapturePacket_Exit:
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
 
     return status;
 }

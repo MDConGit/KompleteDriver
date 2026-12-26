@@ -283,7 +283,7 @@ TransferObject::SetUrbIsochronousParametersInput(
     NTSTATUS              status = STATUS_SUCCESS;
     WDF_OBJECT_ATTRIBUTES attributes;
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry, startFrame = %u, asap = %!bool!, NumPackets = %u, PacketSize = %u, maxXferSize = %u, m_index = %u", startFrame, asap, m_numIsoPackets, m_isoPacketSize, m_maxXferSize, m_index);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry, startFrame = %u, asap = %!bool!, NumPackets = %u, PacketSize = %u, maxXferSize = %u, m_index = %u", startFrame, asap, m_numIsoPackets, m_isoPacketSize, m_maxXferSize, m_index);
 
     //
     // The previous request must already have been deleted by its completion processing (FreeRequest).
@@ -440,7 +440,7 @@ TransferObject::SetUrbIsochronousParametersInput(
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - UrbIsochronousTransfer.TransferBufferLength = %u", m_urb->UrbIsochronousTransfer.TransferBufferLength);
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - UrbIsochronousTransfer.NumberOfPackets      = %u", m_urb->UrbIsochronousTransfer.NumberOfPackets);
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Exit");
 
     return status;
 }
@@ -458,7 +458,7 @@ TransferObject::SetUrbIsochronousParametersOutput(
     NTSTATUS              status = STATUS_SUCCESS;
     WDF_OBJECT_ATTRIBUTES attributes;
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry, startFrame = %u, asap = %!bool!, NumPackets = %u, PacketSize = %u, maxXferSize = %u, m_index = %u", startFrame, asap, m_numIsoPackets, m_isoPacketSize, m_maxXferSize, m_index);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry, startFrame = %u, asap = %!bool!, NumPackets = %u, PacketSize = %u, maxXferSize = %u, m_index = %u", startFrame, asap, m_numIsoPackets, m_isoPacketSize, m_maxXferSize, m_index);
 
     //
     // See SetUrbIsochronousParametersInput: m_request must not exist here and must never be deleted by this function.
@@ -618,7 +618,7 @@ TransferObject::SetUrbIsochronousParametersOutput(
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - UrbIsochronousTransfer.TransferBufferLength = %u", m_urb->UrbIsochronousTransfer.TransferBufferLength);
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - UrbIsochronousTransfer.NumberOfPackets      = %u", m_urb->UrbIsochronousTransfer.NumberOfPackets);
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Exit");
 
     return status;
 }
@@ -636,7 +636,7 @@ TransferObject::SetUrbIsochronousParametersFeedback(
     NTSTATUS              status = STATUS_SUCCESS;
     WDF_OBJECT_ATTRIBUTES attributes;
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry, startFrame = %u, asap = %!bool!, NumPackets = %u, PacketSize = %u, maxXferSize = %u, m_index = %u", startFrame, asap, m_numIsoPackets, m_isoPacketSize, m_maxXferSize, m_index);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry, startFrame = %u, asap = %!bool!, NumPackets = %u, PacketSize = %u, maxXferSize = %u, m_index = %u", startFrame, asap, m_numIsoPackets, m_isoPacketSize, m_maxXferSize, m_index);
 
     //
     // See SetUrbIsochronousParametersInput: m_request must not exist here and must never be deleted by this function.
@@ -790,7 +790,7 @@ TransferObject::SetUrbIsochronousParametersFeedback(
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - UrbIsochronousTransfer.TransferBufferLength = %u", m_urb->UrbIsochronousTransfer.TransferBufferLength);
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - UrbIsochronousTransfer.NumberOfPackets      = %u", m_urb->UrbIsochronousTransfer.NumberOfPackets);
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Exit");
 
     return status;
 }
@@ -802,7 +802,7 @@ TransferObject::FreeRequest()
 {
     NTSTATUS status = STATUS_SUCCESS;
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry, m_index = %u", m_index);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry, m_index = %u", m_index);
 
     WdfSpinLockAcquire(m_spinLock);
     if (m_request != nullptr)
@@ -812,14 +812,14 @@ TransferObject::FreeRequest()
         // https://learn.microsoft.com/ja-jp/windows-hardware/drivers/wdf/completing-i-o-requests
         // Calling WdfRequestCompleteWithInformation() causes a BSOD.
         // WdfRequestCompleteWithInformation(Request, status = STATUS_SUCCESS, length);
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "Call WdfObjectDelete");
+        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "Call WdfObjectDelete");
         WdfObjectDelete(m_request);
         m_request = nullptr;
     }
 
     WdfSpinLockRelease(m_spinLock);
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
 
     return status;
 }
@@ -836,7 +836,7 @@ TransferObject::SendIsochronousRequest(
     WDFUSBPIPE                   pipe = nullptr;
     PISOCHRONOUS_REQUEST_CONTEXT requestContext = nullptr;
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry, m_index = %u", m_index);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry, m_index = %u", m_index);
 
     auto sendIsochronousRequestScope = wil::scope_exit([&]() {
     });
@@ -961,7 +961,7 @@ TransferObject::SendIsochronousRequest(
         }
     }
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Exit");
 
     return status;
 }
@@ -1084,7 +1084,7 @@ TransferObject::UpdateTransferredBytesInThisIrp(ULONG & transferredBytesInThisIr
     NTSTATUS status = STATUS_SUCCESS;
     transferredBytesInThisIrp = 0;
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry");
 
     WdfSpinLockAcquire(m_spinLock);
 
@@ -1201,7 +1201,7 @@ TransferObject::UpdateTransferredBytesInThisIrp(ULONG & transferredBytesInThisIr
 
     WdfSpinLockRelease(m_spinLock);
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit, m_index = %u, %s, m_transferredBytesInThisIrp = %u, m_totalBytesProcessed = %u", m_index, GetDirectionString(m_direction), m_transferredBytesInThisIrp, m_totalBytesProcessed);
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Exit, m_index = %u, %s, m_transferredBytesInThisIrp = %u, m_totalBytesProcessed = %u", m_index, GetDirectionString(m_direction), m_transferredBytesInThisIrp, m_totalBytesProcessed);
 
     return status;
 }
