@@ -314,6 +314,22 @@ class StreamObject
 
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
+    bool Ka6IsSteady() const;
+
+    __drv_maxIRQL(DISPATCH_LEVEL)
+    NONPAGED_CODE_SEG
+    void Ka6CountInput(
+        _In_ ULONG samples
+    );
+
+    __drv_maxIRQL(DISPATCH_LEVEL)
+    NONPAGED_CODE_SEG
+    void Ka6CheckDrift(
+        _In_ ULONG samples
+    );
+
+    __drv_maxIRQL(DISPATCH_LEVEL)
+    NONPAGED_CODE_SEG
     void AddCompensateSamples(
         _In_ LONG nonFeedbackSamples
     );
@@ -675,8 +691,17 @@ class StreamObject
     ULONG m_syncElapsedTimeUs{0};
     ULONG m_asioElapsedTimeUs{0};
 
-
     LONG m_compensateSamples{0};
+
+    // Samples and transfers so far, and what Ka6CheckDrift makes of them.
+    LONGLONG m_ka6InSamples{0};
+    LONGLONG m_ka6InTransfers{0};
+    LONGLONG m_ka6OutSamples{0};
+    LONGLONG m_ka6OutTransfers{0};
+    LONGLONG m_ka6DriftSum{0};
+    LONGLONG m_ka6DriftStart{0};
+    ULONG    m_ka6DriftCount{0};
+    ULONG    m_ka6DriftWindows{0};
 
     ULONG m_inputLastProcessedIrpIndex{0};
     ULONG m_outputLastProcessedIrpIndex{0};

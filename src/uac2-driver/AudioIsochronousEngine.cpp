@@ -1125,6 +1125,12 @@ NTSTATUS AudioIsochronousEngine::ProcessTransferIn(
         TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "in frame %u : urb failed with status %08x", transferObject->GetStartFrame(), usbdStatus);
     }
 
+    // While the stream starts, empty packets are normal.
+    if (streamObject->Ka6IsSteady())
+    {
+        transferObject->Ka6FillLostPackets();
+    }
+
     ULONG transferredBytesInThisIrp = 0;
     ULONG invalidPacket = 0;
     status = transferObject->UpdateTransferredBytesInThisIrp(transferredBytesInThisIrp, &invalidPacket);

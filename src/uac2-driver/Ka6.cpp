@@ -519,6 +519,9 @@ VOID Ka6EvtStreamStatsProcessRequest(
         stats.BlockEndLength = static_cast<ULONG>(deviceContext->Ka6BlockEndLength);
         stats.StreamRestarts = static_cast<ULONG>(deviceContext->Ka6StreamRestarts);
         stats.MixerStalls = static_cast<ULONG>(deviceContext->Ka6MixerStalls);
+        stats.DriftNow = deviceContext->Ka6DriftNow;
+        stats.DriftFixed = deviceContext->Ka6DriftFixed;
+        stats.LostPackets = static_cast<ULONG>(deviceContext->Ka6LostPackets);
 
         RtlCopyMemory(params.Parameters.Property.Value, &stats, sizeof(stats));
         outDataCb = sizeof(stats);

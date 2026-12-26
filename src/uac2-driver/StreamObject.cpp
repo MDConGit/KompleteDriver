@@ -732,6 +732,7 @@ StreamObject::CalculateTransferSizeAndSetURB(
         m_outputSyncPosition += transferSize;
     }
     m_outputReadPosition += transferSize;
+    Ka6CheckDrift(transferSize / m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.BytesPerBlock);
 
     return transferSize;
 }
@@ -1386,6 +1387,71 @@ NONPAGED_CODE_SEG
 bool StreamObject::IsFeedbackStable()
 {
     return m_feedbackStable;
+}
+
+_Use_decl_annotations_
+NONPAGED_CODE_SEG
+bool StreamObject::Ka6IsSteady() const
+{
+    return (m_streamStatus & toInt(c_ioSteady)) == static_cast<ULONG>(toInt(c_ioSteady));
+}
+
+_Use_decl_annotations_
+NONPAGED_CODE_SEG
+void StreamObject::Ka6CountInput(ULONG samples)
+{
+    const auto & properties = m_audioIsochronousEngine->GetAudioStreamPropertySet();
+
+    WdfSpinLockAcquire(m_positionSpinLock);
+    // A failed transfer still took its time on the bus, so it counts as a normal one.
+    m_ka6InSamples += (samples != 0) ? samples : (properties.AudioProperty.SampleRate * properties.ClassicFramesPerIrp / 1000);
+    ++m_ka6InTransfers;
+    WdfSpinLockRelease(m_positionSpinLock);
+}
+
+// The size of the output packets follows the speed reports of the KA6, which are rounded, so over minutes the output can take more or fewer
+// samples than the input brings. An ASIO program hands over exactly as many as it gets, so each sample too many makes the output later for
+// good, until it is written too late. Compare the real numbers, and take such a drift back one sample at a time.
+_Use_decl_annotations_
+NONPAGED_CODE_SEG
+void StreamObject::Ka6CheckDrift(ULONG samples)
+{
+    const auto &    properties = m_audioIsochronousEngine->GetAudioStreamPropertySet();
+    const LONGLONG  perTransfer = static_cast<LONGLONG>(properties.AudioProperty.SampleRate) * properties.ClassicFramesPerIrp; // in 1/1000
+    constexpr ULONG c_window = 1024;
+    LONG            correction = 0;
+
+    WdfSpinLockAcquire(m_positionSpinLock);
+    m_ka6OutSamples += samples;
+    ++m_ka6OutTransfers;
+    if (((m_streamStatus & toInt(c_ioStable)) == (ULONG)toInt(c_ioStable)) && m_feedbackStable)
+    {
+        m_ka6DriftSum += (m_ka6OutSamples - m_ka6InSamples) * 1000 - (m_ka6OutTransfers - m_ka6InTransfers) * perTransfer;
+        if (++m_ka6DriftCount == c_window)
+        {
+            const LONGLONG average = m_ka6DriftSum / c_window;
+            m_ka6DriftSum = 0;
+            m_ka6DriftCount = 0;
+            ++m_ka6DriftWindows;
+            if (m_ka6DriftWindows == 2)
+            {
+                m_ka6DriftStart = average; // the first second is left out, as the stream is still settling
+            }
+            else if (m_ka6DriftWindows > 2)
+            {
+                const LONGLONG drift = average - m_ka6DriftStart;
+                m_deviceContext->Ka6DriftNow = static_cast<LONG>(drift);
+                correction = (drift >= 750) ? -1 : ((drift <= -750) ? 1 : 0);
+            }
+        }
+    }
+    WdfSpinLockRelease(m_positionSpinLock);
+
+    if (correction != 0)
+    {
+        m_compensateSamples += correction;
+        InterlockedAdd(&m_deviceContext->Ka6DriftFixed, -correction);
+    }
 }
 
 _Use_decl_annotations_

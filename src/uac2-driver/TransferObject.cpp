@@ -833,6 +833,57 @@ TransferObject::UpdateTransferredBytesInThisIrp(ULONG & transferredBytesInThisIr
     return status;
 }
 
+// An input packet can get lost on the bus. Left out, the ASIO program would get that many samples too few, and as it hands over as many as
+// it gets, its output would be later for good. So put a straight line between the samples before and after it in its place.
+_Use_decl_annotations_
+NONPAGED_CODE_SEG
+void TransferObject::Ka6FillLostPackets()
+{
+    const auto &    properties = m_audioIsochronousEngine->GetAudioStreamPropertySet();
+    const ULONG     bytesPerBlock = properties.InputProperty.BytesPerBlock;
+    const ULONG     channels = bytesPerBlock / sizeof(LONG);
+    const ULONGLONG rate = properties.AudioProperty.SampleRate;
+    const LONG *    before = nullptr;
+
+    ASSERT(m_direction == IsoDirection::In);
+
+    WdfSpinLockAcquire(m_spinLock);
+    if ((m_urb != nullptr) && (m_dataBuffer != nullptr) && (channels != 0) && (properties.InputProperty.BytesPerSample == sizeof(LONG)))
+    {
+        auto &      packets = m_urb->UrbIsochronousTransfer.IsoPacket;
+        const ULONG count = min(m_numIsoPackets, m_urb->UrbIsochronousTransfer.NumberOfPackets);
+        const auto  isGood = [&](ULONG i) { return USBD_SUCCESS(packets[i].Status) && (packets[i].Length >= bytesPerBlock) && (packets[i].Length <= m_isoPacketSize); };
+
+        for (ULONG i = 0; i < count; ++i)
+        {
+            LONG * const data = reinterpret_cast<LONG *>(m_dataBuffer + i * m_isoPacketSize);
+            if (!isGood(i))
+            {
+                const ULONG  samples = static_cast<ULONG>((i + 1) * rate / 8000 - i * rate / 8000);
+                const LONG * after = ((i + 1 < count) && isGood(i + 1)) ? reinterpret_cast<const LONG *>(m_dataBuffer + (i + 1) * m_isoPacketSize) : before;
+                if ((samples == 0) || (samples * bytesPerBlock > m_isoPacketSize))
+                {
+                    continue;
+                }
+                for (ULONG channel = 0; channel < channels; ++channel)
+                {
+                    const LONGLONG to = (after != nullptr) ? after[channel] : 0;
+                    const LONGLONG from = (before != nullptr) ? before[channel] : to;
+                    for (ULONG sample = 0; sample < samples; ++sample)
+                    {
+                        data[sample * channels + channel] = static_cast<LONG>(from + (to - from) * (sample + 1) / (samples + 1));
+                    }
+                }
+                packets[i].Length = samples * bytesPerBlock;
+                packets[i].Status = USBD_STATUS_SUCCESS;
+                InterlockedIncrement(&m_deviceContext->Ka6LostPackets);
+            }
+            before = data + (packets[i].Length / bytesPerBlock - 1) * channels;
+        }
+    }
+    WdfSpinLockRelease(m_spinLock);
+}
+
 _Use_decl_annotations_
 NONPAGED_CODE_SEG
 void TransferObject::RecordIsoPacketLength()
@@ -1090,6 +1141,7 @@ void TransferObject::UpdatePositionsIn(ULONG transferredSamplesInThisIrp)
     {
         m_streamObject->UpdatePositionsIn(m_urb->UrbIsochronousTransfer.IsoPacket[i].Length);
     }
+    m_streamObject->Ka6CountInput(transferredSamplesInThisIrp);
     m_feedbackSamples = transferredSamplesInThisIrp;
 }
 

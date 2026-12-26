@@ -148,4 +148,7 @@ typedef struct KA6_STREAM_STATS_
     ULONG BlockEndLength;   // and the latest end-of-stream length that was not 0
     ULONG StreamRestarts;   // times the stream was started again because a transfer was lost
     ULONG MixerStalls;      // times the mixing thread was held up for longer than the queued transfers last
+    LONG  DriftNow;         // thousandths of a sample that the output has gained on the input since the stream settled, latest average
+    LONG  DriftFixed;       // samples left out (above 0) or added (below 0) so far to take such a drift back
+    ULONG LostPackets;      // input packets that failed or came back empty while the stream was running. Filled in, so nothing after them moves
 } KA6_STREAM_STATS, *PKA6_STREAM_STATS;

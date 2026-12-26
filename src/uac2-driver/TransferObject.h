@@ -142,6 +142,10 @@ class TransferObject
     NONPAGED_CODE_SEG
     void RecordIsoPacketLength();
 
+    __drv_maxIRQL(DISPATCH_LEVEL)
+    NONPAGED_CODE_SEG
+    void Ka6FillLostPackets();
+
     // Distance from the start of an input packet to its second mark. 0: too small to mark.
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG

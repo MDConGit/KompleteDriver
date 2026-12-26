@@ -338,6 +338,9 @@ typedef struct _DEVICE_CONTEXT
     volatile LONG   Ka6EarlyRestarts;
     volatile LONG   Ka6StreamRestarts; // see KA6_STREAM_STATS
     volatile LONG   Ka6MixerStalls;
+    volatile LONG   Ka6DriftNow;
+    volatile LONG   Ka6DriftFixed;
+    volatile LONG   Ka6LostPackets;
     ULONG           Ka6EarlyInput[KA6_EARLY_ROWS][KA6_EARLY_COLUMNS]; // test aid, see KA6_STREAM_STATS
     ULONG           Ka6WindowsBuffering; // KA6_WINDOWS_BUFFERING
     WDFWAITLOCK     Ka6ControlLock;      // monitor and clock requests. Lock order: Ka6ControlLock -> stream wait lock
