@@ -286,11 +286,11 @@ TransferObject::SetUrbIsochronousParametersInput(
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry, startFrame = %u, asap = %!bool!, NumPackets = %u, PacketSize = %u, maxXferSize = %u, m_index = %u", startFrame, asap, m_numIsoPackets, m_isoPacketSize, m_maxXferSize, m_index);
 
     //
-    // The previous request must already have been deleted by its completion processing (FreeRequest).
+    // The previous request must already have been deleted by its completion processing (FreeRequest), or made ready to be sent again (Ka6ReuseRequest).
     // Never delete m_request here: it may still be owned by the I/O target or by a running completion routine.
     // This check is done before the scope_exit below so that a request this function did not create is never deleted.
     //
-    if (m_request != nullptr)
+    if ((m_request != nullptr) && !m_ka6RequestReady)
     {
         TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "%!FUNC! m_request %p is still alive, m_index = %u", m_request, m_index);
         return STATUS_INVALID_DEVICE_STATE;
@@ -341,7 +341,11 @@ TransferObject::SetUrbIsochronousParametersInput(
     // a BSOD with DRIVER_IRQL_NOT_LESS_OR_EQUAL (d1) will occur in FxRequest::GetMdl within WdfRequestRetrieveInputWdmMdl().
     {
         WdfSpinLockAcquire(m_spinLock);
-        status = WdfRequestCreate(&attributes, WdfUsbTargetPipeGetIoTarget(pipe), &m_request);
+        if (m_request == nullptr)
+        {
+            status = WdfRequestCreate(&attributes, WdfUsbTargetPipeGetIoTarget(pipe), &m_request);
+        }
+        m_ka6RequestReady = false;
         WdfSpinLockRelease(m_spinLock);
     }
     RETURN_NTSTATUS_IF_FAILED_MSG(status, "WdfRequestCreate failed");
@@ -461,9 +465,9 @@ TransferObject::SetUrbIsochronousParametersOutput(
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry, startFrame = %u, asap = %!bool!, NumPackets = %u, PacketSize = %u, maxXferSize = %u, m_index = %u", startFrame, asap, m_numIsoPackets, m_isoPacketSize, m_maxXferSize, m_index);
 
     //
-    // See SetUrbIsochronousParametersInput: m_request must not exist here and must never be deleted by this function.
+    // See SetUrbIsochronousParametersInput: m_request must not exist here, unless Ka6ReuseRequest made it ready, and must never be deleted by this function.
     //
-    if (m_request != nullptr)
+    if ((m_request != nullptr) && !m_ka6RequestReady)
     {
         TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "%!FUNC! m_request %p is still alive, m_index = %u", m_request, m_index);
         return STATUS_INVALID_DEVICE_STATE;
@@ -512,7 +516,11 @@ TransferObject::SetUrbIsochronousParametersOutput(
     // If WDF_OBJECT_ATTRIBUTES::ParentObject is set to nullptr in WdfRequestCreate(), a DRIVER_IRQL_NOT_LESS_OR_EQUAL (d1) BSOD occurs in FxRequest::GetMdl within WdfRequestRetrieveInputWdmMdl().
     {
         WdfSpinLockAcquire(m_spinLock);
-        status = WdfRequestCreate(&attributes, WdfUsbTargetPipeGetIoTarget(pipe), &m_request);
+        if (m_request == nullptr)
+        {
+            status = WdfRequestCreate(&attributes, WdfUsbTargetPipeGetIoTarget(pipe), &m_request);
+        }
+        m_ka6RequestReady = false;
         WdfSpinLockRelease(m_spinLock);
     }
     RETURN_NTSTATUS_IF_FAILED_MSG(status, "WdfRequestCreate failed");
@@ -639,9 +647,9 @@ TransferObject::SetUrbIsochronousParametersFeedback(
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry, startFrame = %u, asap = %!bool!, NumPackets = %u, PacketSize = %u, maxXferSize = %u, m_index = %u", startFrame, asap, m_numIsoPackets, m_isoPacketSize, m_maxXferSize, m_index);
 
     //
-    // See SetUrbIsochronousParametersInput: m_request must not exist here and must never be deleted by this function.
+    // See SetUrbIsochronousParametersInput: m_request must not exist here, unless Ka6ReuseRequest made it ready, and must never be deleted by this function.
     //
-    if (m_request != nullptr)
+    if ((m_request != nullptr) && !m_ka6RequestReady)
     {
         TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "%!FUNC! m_request %p is still alive, m_index = %u", m_request, m_index);
         return STATUS_INVALID_DEVICE_STATE;
@@ -690,7 +698,11 @@ TransferObject::SetUrbIsochronousParametersFeedback(
     // If WDF_OBJECT_ATTRIBUTES::ParentObject is set to nullptr in WdfRequestCreate(), a DRIVER_IRQL_NOT_LESS_OR_EQUAL (d1) BSOD occurs in FxRequest::GetMdl within WdfRequestRetrieveInputWdmMdl().
     {
         WdfSpinLockAcquire(m_spinLock);
-        status = WdfRequestCreate(&attributes, WdfUsbTargetPipeGetIoTarget(pipe), &m_request);
+        if (m_request == nullptr)
+        {
+            status = WdfRequestCreate(&attributes, WdfUsbTargetPipeGetIoTarget(pipe), &m_request);
+        }
+        m_ka6RequestReady = false;
         WdfSpinLockRelease(m_spinLock);
     }
     RETURN_NTSTATUS_IF_FAILED_MSG(status, "WdfRequestCreate failed");
@@ -826,15 +838,45 @@ TransferObject::FreeRequest()
 
 _Use_decl_annotations_
 NONPAGED_CODE_SEG
+void TransferObject::Ka6ReuseRequest()
+{
+    // Called by the completion routine, which owns the request until it is sent again.
+    WdfSpinLockAcquire(m_spinLock);
+    if (m_request != nullptr)
+    {
+        WDF_REQUEST_REUSE_PARAMS reuse;
+        WDF_REQUEST_REUSE_PARAMS_INIT(&reuse, WDF_REQUEST_REUSE_NO_FLAGS, STATUS_SUCCESS);
+
+        // CancelRequest may still be using the request outside the lock. Then it is replaced by a new one, as FreeRequest does.
+        if (!m_ka6CancelSeen && NT_SUCCESS(WdfRequestReuse(m_request, &reuse)))
+        {
+            m_ka6RequestReady = true;
+        }
+        else
+        {
+            WdfObjectDelete(m_request);
+            m_request = nullptr;
+            m_ka6CancelSeen = false;
+        }
+    }
+    WdfSpinLockRelease(m_spinLock);
+}
+
+_Use_decl_annotations_
+NONPAGED_CODE_SEG
 NTSTATUS
 TransferObject::SendIsochronousRequest(
     IsoDirection                       direction,
-    PFN_WDF_REQUEST_COMPLETION_ROUTINE completionRoutine
+    PFN_WDF_REQUEST_COMPLETION_ROUTINE completionRoutine,
+    bool                               isResend,
+    bool &                             sent
 )
 {
     NTSTATUS                     status = STATUS_SUCCESS;
     WDFUSBPIPE                   pipe = nullptr;
     PISOCHRONOUS_REQUEST_CONTEXT requestContext = nullptr;
+
+    sent = false;
 
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry, m_index = %u", m_index);
 
@@ -885,13 +927,14 @@ TransferObject::SendIsochronousRequest(
     {
         WdfSpinLockAcquire(requestContext->IsochronousRequestSpinLock);
         requestContext->AudioIsochronousEngine = m_audioIsochronousEngine;
-        requestContext->AudioIsochronousEngine->AddRef();
-
         requestContext->StreamObject = m_streamObject;
-        requestContext->StreamObject->AddRef();
-
         requestContext->TransferObject = this;
-        requestContext->TransferObject->AddRef();
+        if (!isResend)
+        {
+            m_audioIsochronousEngine->AddRef();
+            m_streamObject->AddRef();
+            AddRef();
+        }
         requestContext->ReleaseWorkItem = m_releaseWorkItem;
 
         WdfSpinLockRelease(requestContext->IsochronousRequestSpinLock);
@@ -911,7 +954,12 @@ TransferObject::SendIsochronousRequest(
     // The count is decremented by TransferObject::EvtWorkItemFunction after the completion routine has finished
     // and the references held by ISOCHRONOUS_REQUEST_CONTEXT have been released, or below if WdfRequestSend fails.
     //
-    m_streamObject->IncrementPendingRequests();
+    // A request that is sent again keeps the references and the count it already has. They stay with the completion routine if the send fails.
+    //
+    if (!isResend)
+    {
+        m_streamObject->IncrementPendingRequests();
+    }
 
     InterlockedExchange(&m_requestState, toLONG(RequestState::InFlight));
     if (WdfRequestSend(m_request, WdfUsbTargetPipeGetIoTarget(pipe), WDF_NO_SEND_OPTIONS) == FALSE)
@@ -929,6 +977,12 @@ TransferObject::SendIsochronousRequest(
         requestContext->AudioIsochronousEngine = nullptr;
         requestContext->ReleaseWorkItem = nullptr;
         WdfSpinLockRelease(requestContext->IsochronousRequestSpinLock);
+
+        if (isResend)
+        {
+            TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "WdfRequestSend failed %!STATUS!", status);
+            return status;
+        }
 
         if (streamObject != nullptr)
         {
@@ -959,7 +1013,11 @@ TransferObject::SendIsochronousRequest(
             TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "WdfRequestSend failed");
             return status;
         }
+        return status;
     }
+
+    // It may already have finished on another processor and taken this object with it, so nothing of it may be used from here on.
+    sent = true;
 
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Exit");
 
@@ -993,6 +1051,7 @@ TransferObject::CancelRequest()
         if (m_request != nullptr)
         {
             request = m_request;
+            m_ka6CancelSeen = true; // from here on Ka6ReuseRequest leaves this request alone
             WdfObjectReference(request);
         }
         WdfSpinLockRelease(m_spinLock);

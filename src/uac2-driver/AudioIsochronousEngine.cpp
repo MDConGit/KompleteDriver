@@ -1065,6 +1065,7 @@ NTSTATUS AudioIsochronousEngine::StartTransfer(
     ULONG    maxXferSize = 0;
     ULONG    isoPacketSize = 0;
     ULONG    numIsoPackets = 0;
+    bool     sent = false;
 
     PAGED_CODE();
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
@@ -1158,7 +1159,7 @@ NTSTATUS AudioIsochronousEngine::StartTransfer(
         break;
     }
 
-    status = transferObject->SendIsochronousRequest(direction, USBAudioAcxDriverEvtIsoRequestCompletionRoutine);
+    status = transferObject->SendIsochronousRequest(direction, USBAudioAcxDriverEvtIsoRequestCompletionRoutine, false, sent);
     RETURN_NTSTATUS_IF_FAILED_MSG(status, "SendIsochronousRequest failed");
 
 StartTransfer_Exit:
@@ -1473,7 +1474,7 @@ void AudioIsochronousEngine::SetAccessible(
 
 NONPAGED_CODE_SEG
 _Use_decl_annotations_
-VOID AudioIsochronousEngine::IsoRequestCompletionRoutine(
+bool AudioIsochronousEngine::IsoRequestCompletionRoutine(
     PWDF_REQUEST_COMPLETION_PARAMS completionParams,
     StreamObject *                 streamObject,
     TransferObject *               transferObject
@@ -1483,6 +1484,7 @@ VOID AudioIsochronousEngine::IsoRequestCompletionRoutine(
     USBD_STATUS usbdStatus = STATUS_SUCCESS;
     ULONGLONG   currentTimeUs = 0ULL;
     ULONGLONG   qpcPosition = 0ULL;
+    bool        resent = false;
 
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry");
 
@@ -1539,14 +1541,8 @@ VOID AudioIsochronousEngine::IsoRequestCompletionRoutine(
 
                     goto IsoRequestCompletionRoutine_Exit;
                 }
-                // Since the URB is referenced in ProcessTransferIn, the parent request is released here.
-                status = transferObject->FreeRequest();
-                if (!NT_SUCCESS(status))
-                {
-                    TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "FreeRequest failed %!STATUS!", status);
-
-                    goto IsoRequestCompletionRoutine_Exit;
-                }
+                // Since the URB is referenced in ProcessTransferIn, the request is made ready to be sent again here.
+                transferObject->Ka6ReuseRequest();
                 status = InitializeIsoUrbIn(streamObject, transferObject, transferObject->GetNumPackets());
                 if (!NT_SUCCESS(status))
                 {
@@ -1567,14 +1563,8 @@ VOID AudioIsochronousEngine::IsoRequestCompletionRoutine(
 
                 streamObject->SetOutputStreaming(transferObject->GetIndex());
 
-                // Since the URB is referenced in ProcessTransferOut, the parent request is released here.
-                status = transferObject->FreeRequest();
-                if (!NT_SUCCESS(status))
-                {
-                    TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "FreeRequest failed %!STATUS!", status);
-
-                    goto IsoRequestCompletionRoutine_Exit;
-                }
+                // Since the URB is referenced in ProcessTransferOut, the request is made ready to be sent again here.
+                transferObject->Ka6ReuseRequest();
                 status = InitializeIsoUrbOut(streamObject, transferObject, transferObject->GetNumPackets());
                 if (!NT_SUCCESS(status))
                 {
@@ -1592,14 +1582,8 @@ VOID AudioIsochronousEngine::IsoRequestCompletionRoutine(
 
                     goto IsoRequestCompletionRoutine_Exit;
                 }
-                // Since the URB is referenced in ProcessTransferFeedback, the parent request is released here.
-                status = transferObject->FreeRequest();
-                if (!NT_SUCCESS(status))
-                {
-                    TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "FreeRequest failed %!STATUS!", status);
-
-                    goto IsoRequestCompletionRoutine_Exit;
-                }
+                // Since the URB is referenced in ProcessTransferFeedback, the request is made ready to be sent again here.
+                transferObject->Ka6ReuseRequest();
 
                 status = InitializeIsoUrbFeedback(streamObject, transferObject, transferObject->GetNumPackets());
                 if (!NT_SUCCESS(status))
@@ -1614,7 +1598,7 @@ VOID AudioIsochronousEngine::IsoRequestCompletionRoutine(
                 break;
             }
 
-            status = transferObject->SendIsochronousRequest(transferObject->GetDirection(), USBAudioAcxDriverEvtIsoRequestCompletionRoutine);
+            status = transferObject->SendIsochronousRequest(transferObject->GetDirection(), USBAudioAcxDriverEvtIsoRequestCompletionRoutine, true, resent);
             if (!NT_SUCCESS(status))
             {
                 TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "SendIsochronousRequest failed %!STATUS!", status);
@@ -1649,9 +1633,10 @@ VOID AudioIsochronousEngine::IsoRequestCompletionRoutine(
 
 IsoRequestCompletionRoutine_Exit:
 
+    // After a resend the objects may be gone already, so only local variables may be used here.
     TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
 
-    return;
+    return resent;
 }
 
 PAGED_CODE_SEG

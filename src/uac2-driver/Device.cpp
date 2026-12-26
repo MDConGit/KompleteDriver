@@ -2633,6 +2633,7 @@ Return Value:
 {
     NTSTATUS                     status = STATUS_SUCCESS;
     PISOCHRONOUS_REQUEST_CONTEXT requestContext = (PISOCHRONOUS_REQUEST_CONTEXT)context;
+    bool                         resent = false;
 
     WdfSpinLockAcquire(requestContext->IsochronousRequestSpinLock);
     AudioIsochronousEngine * audioIsochronousEngine = requestContext->AudioIsochronousEngine;
@@ -2652,12 +2653,13 @@ Return Value:
     {
         TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry, %p", requestContext);
 
-        audioIsochronousEngine->IsoRequestCompletionRoutine(completionParams, streamObject, transferObject);
+        resent = audioIsochronousEngine->IsoRequestCompletionRoutine(completionParams, streamObject, transferObject);
 
         TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
     }
 
-    if ((releaseWorkItem != nullptr) && (audioIsochronousEngine != nullptr) && (streamObject != nullptr) && (transferObject != nullptr))
+    // The references can only be released at PASSIVE_LEVEL, because the last one deletes the objects. After a resend they belong to the new transfer.
+    if (!resent && (releaseWorkItem != nullptr) && (audioIsochronousEngine != nullptr) && (streamObject != nullptr) && (transferObject != nullptr))
     {
         PWORK_ITEM_CONTEXT workItemContext = GetWorkItemContext(releaseWorkItem);
         ASSERT(workItemContext != nullptr);

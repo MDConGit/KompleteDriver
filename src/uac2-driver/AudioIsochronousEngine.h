@@ -106,7 +106,7 @@ class AudioIsochronousEngine
 
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
-    VOID
+    bool // the request was sent again and has taken its references along
     IsoRequestCompletionRoutine(
         _In_ PWDF_REQUEST_COMPLETION_PARAMS completionParams,
         _In_ StreamObject *                 streamObject,

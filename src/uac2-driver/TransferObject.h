@@ -119,8 +119,14 @@ class TransferObject
     NTSTATUS
     SendIsochronousRequest(
         _In_ IsoDirection                       direction,
-        _In_ PFN_WDF_REQUEST_COMPLETION_ROUTINE completionRoutine
+        _In_ PFN_WDF_REQUEST_COMPLETION_ROUTINE completionRoutine,
+        _In_ bool                               isResend, // sent again by its own completion routine
+        _Out_ bool &                            sent      // if true, this object may already be gone
     );
+
+    __drv_maxIRQL(DISPATCH_LEVEL)
+    NONPAGED_CODE_SEG
+    void Ka6ReuseRequest();
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     NONPAGED_CODE_SEG
@@ -313,6 +319,8 @@ class TransferObject
     PURB                     m_urb{nullptr};
     WDFMEMORY                m_urbMemory{nullptr};
     WDFREQUEST               m_request{nullptr};
+    bool                     m_ka6RequestReady{false}; // m_request has finished and can be sent again
+    bool                     m_ka6CancelSeen{false};   // CancelRequest has used m_request. Protected by m_spinLock
     LONG                     m_requestState{toLONG(RequestState::Idle)};
     PMDL                     m_dataBufferMdl{nullptr};
     PUCHAR                   m_dataBuffer{nullptr};
