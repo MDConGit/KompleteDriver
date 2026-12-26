@@ -1563,6 +1563,17 @@ unsigned int __stdcall CUSBAsio::WorkerThread(void * param)
         AvSetMmThreadPriority(hTask, AVRT_PRIORITY_CRITICAL);
     }
 
+    // Windows can treat a program in the background as unimportant and run even this thread on the slow cores only.
+    // Turning power throttling off for the thread keeps it on the fast ones.
+    THREAD_POWER_THROTTLING_STATE throttling = {};
+    throttling.Version = THREAD_POWER_THROTTLING_CURRENT_VERSION;
+    throttling.ControlMask = THREAD_POWER_THROTTLING_EXECUTION_SPEED;
+    throttling.StateMask = 0;
+    if (!SetThreadInformation(GetCurrentThread(), ThreadPowerThrottling, &throttling, sizeof(throttling)))
+    {
+        info_print_(_T("could not turn power throttling off, error %u.\n"), GetLastError());
+    }
+
     self->BufferSwitch();
 
     Sleep(self->GetBlockPeriodMs());
