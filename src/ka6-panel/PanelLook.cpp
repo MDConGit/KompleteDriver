@@ -1,19 +1,30 @@
 // Licensed under the MIT License
-// How the control panel looks. Positions are in dialog units, so they grow with the text size of the display.
+// How the control panel looks. All text is drawn with GDI+, because Windows' controls squeeze and colour the letters. Positions are in dialog units, so they grow with the text size of the display.
 
 #include "PanelLook.h"
 #include "PerformanceTest.h"
 #include "resource.h"
 #include <algorithm>
+#include <gdiplus.h>
+#include <uxtheme.h>
+#include <vssym32.h>
+
+#pragma comment(lib, "gdiplus.lib")
+#pragma comment(lib, "uxtheme.lib")
 
 namespace
 {
 constexpr COLORREF c_Back = RGB(241, 243, 244), c_Page = RGB(255, 255, 255), c_Line = RGB(112, 122, 128), c_Bar = RGB(219, 222, 224);
 constexpr COLORREF c_Header = RGB(200, 210, 215), c_Ink = RGB(38, 60, 74);
+constexpr COLORREF c_Off = RGB(160, 168, 173), c_Hot = RGB(226, 236, 242);
 constexpr COLORREF c_Fine = RGB(226, 240, 228), c_FineLine = RGB(96, 150, 104), c_Problem = RGB(255, 190, 190), c_ProblemLine = RGB(205, 40, 40);
 
 int         s_Tab = IDC_TAB_AUDIO;
 MessageKind s_Message = MessageKind::Fine;
+
+ULONG_PTR                       s_Gdiplus{};
+Gdiplus::PrivateFontCollection * s_Fonts{};
+Gdiplus::FontFamily *            s_Family{};
 
 struct Box
 {
@@ -49,11 +60,42 @@ void Fill(HDC dc, const RECT & r, COLORREF fill, COLORREF line)
     RoundRect(dc, r.left, r.top, r.right, r.bottom, 4, 4);
 }
 
-void Text(HDC dc, RECT r, const wchar_t * text, UINT align)
+// An & marks the key of a control and is left out.
+void Text(HWND window, HDC dc, const RECT & r, const wchar_t * text, Gdiplus::StringAlignment align, COLORREF colour = c_Ink)
 {
-    SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, c_Ink);
-    DrawTextW(dc, text, -1, &r, align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    wchar_t shown[300];
+    int     length = 0;
+    for (; *text && (length < ARRAYSIZE(shown) - 1); ++text)
+    {
+        if (*text != L'&')
+        {
+            shown[length++] = *text;
+        }
+    }
+    shown[length] = 0;
+    Gdiplus::Graphics graphics(dc);
+    graphics.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
+    const Gdiplus::Font       font(s_Family, 13.0f * GetDpiForWindow(window) / 96, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+    const Gdiplus::SolidBrush brush(Gdiplus::Color(GetRValue(colour), GetGValue(colour), GetBValue(colour)));
+    Gdiplus::StringFormat     format(Gdiplus::StringFormat::GenericTypographic());
+    format.SetFormatFlags(format.GetFormatFlags() | Gdiplus::StringFormatFlagsNoWrap | Gdiplus::StringFormatFlagsNoClip);
+    format.SetAlignment(align);
+    format.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+    const Gdiplus::RectF place(static_cast<float>(r.left), static_cast<float>(r.top), static_cast<float>(r.right - r.left), static_cast<float>(r.bottom - r.top));
+    graphics.DrawString(shown, length, &font, place, &format, &brush);
+}
+
+void Paint(HDC dc, const RECT & r, COLORREF colour)
+{
+    SetDCBrushColor(dc, colour);
+    FillRect(dc, &r, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+}
+
+bool IsValue(int id)
+{
+    constexpr int values[] = {IDC_STATE, IDC_DELAY_IN, IDC_DELAY_OUT, IDC_DELAY_BOTH, IDC_DEVICE_RATE, IDC_ERRORS, IDC_LOST, IDC_GAPS, IDC_LATE, IDC_WINDOWS_LATE,
+                              IDC_MIDI_IN, IDC_MIDI_OUT, IDC_MIDI_ERRORS, IDC_TEST_NOW, IDC_TEST_WORST, IDC_DRIVER, IDC_FIRMWARE};
+    return std::find(std::begin(values), std::end(values), id) != std::end(values);
 }
 
 // The tab whose page a control is on, or 0 if it is always visible.
@@ -128,13 +170,12 @@ void PaintPanel(HWND window, HDC screen)
     SelectObject(dc, bitmap);
     SetDCBrushColor(dc, c_Back);
     FillRect(dc, &all, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
-    SelectObject(dc, reinterpret_cast<HFONT>(SendMessageW(window, WM_GETFONT, 0, 0)));
 
     RECT header = Place(window, c_HeaderPlace);
     Fill(dc, header, c_Header, c_Line);
-    Text(dc, header, L"KOMPLETE AUDIO 6 \x2013 CONTROL PANEL", DT_CENTER);
+    Text(window, dc, header, L"KOMPLETE AUDIO 6 \x2013 CONTROL PANEL", Gdiplus::StringAlignmentCenter);
     header.right -= (header.bottom - header.top) / 3;
-    Text(dc, header, L"KompleteDriver", DT_RIGHT);
+    Text(window, dc, header, L"KompleteDriver", Gdiplus::StringAlignmentFar);
 
     Fill(dc, Place(window, c_PagePlace), c_Page, c_Line);
     for (const Box & box : c_Boxes)
@@ -145,19 +186,7 @@ void PaintPanel(HWND window, HDC screen)
             const RECT title = Place(window, {box.Place.left + 5, box.Place.top + 4, box.Place.right - 5, box.Place.top + 15});
             SetDCBrushColor(dc, c_Bar);
             FillRect(dc, &title, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
-            Text(dc, title, box.Title, DT_CENTER);
-        }
-    }
-
-    for (int id : {IDC_STATE, IDC_DELAY_IN, IDC_DELAY_OUT, IDC_DELAY_BOTH, IDC_DEVICE_RATE, IDC_ERRORS, IDC_LOST, IDC_GAPS, IDC_LATE, IDC_WINDOWS_LATE, IDC_MIDI_IN, IDC_MIDI_OUT, IDC_MIDI_ERRORS, IDC_TEST_NOW, IDC_TEST_WORST, IDC_DRIVER, IDC_FIRMWARE})
-    {
-        if (TabOf(id) == s_Tab)
-        {
-            RECT value;
-            GetWindowRect(GetDlgItem(window, id), &value);
-            MapWindowPoints(nullptr, window, reinterpret_cast<POINT *>(&value), 2);
-            InflateRect(&value, 2, 2);
-            Fill(dc, value, c_Page, c_Bar);
+            Text(window, dc, title, box.Title, Gdiplus::StringAlignmentCenter);
         }
     }
 
@@ -165,13 +194,15 @@ void PaintPanel(HWND window, HDC screen)
     RECT       message = Place(window, c_MessagePlace);
     Fill(dc, message, problem ? c_Problem : c_Fine, problem ? c_ProblemLine : c_FineLine);
     message.right = Place(window, {0, 0, 108, 0}).right;
-    Text(dc, message, problem ? L"!" : L"\x2713", DT_CENTER);
+    Text(window, dc, message, problem ? L"!" : L"\x2713", Gdiplus::StringAlignmentCenter);
     BitBlt(screen, 0, 0, all.right, all.bottom, dc, 0, 0, SRCCOPY);
     RestoreDC(dc, saved);
     DeleteObject(bitmap);
     DeleteDC(dc);
 }
 
+namespace
+{
 void DrawTab(const DRAWITEMSTRUCT & item)
 {
     const bool selected = (static_cast<int>(item.CtlID) == s_Tab);
@@ -194,8 +225,7 @@ void DrawTab(const DRAWITEMSTRUCT & item)
     r.right += selected ? 6 : -4; // the open tab runs into its page
     Fill(item.hDC, r, selected ? c_Page : c_Back, c_Line);
     r.left += (r.bottom - r.top) / 3;
-    SelectObject(item.hDC, reinterpret_cast<HFONT>(SendMessageW(item.hwndItem, WM_GETFONT, 0, 0)));
-    Text(item.hDC, r, text, DT_LEFT);
+    Text(item.hwndItem, item.hDC, r, text, Gdiplus::StringAlignmentNear);
     if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT))
     {
         RECT focus = item.rcItem;
@@ -241,11 +271,139 @@ void DrawGraph(const DRAWITEMSTRUCT & item)
     DeleteDC(dc);
 }
 
-HBRUSH ControlColour(HDC dc, HWND control)
+void DrawLabel(const DRAWITEMSTRUCT & item)
 {
-    const COLORREF back = (GetDlgCtrlID(control) != IDC_STATUS) ? c_Page : (s_Message == MessageKind::Problem) ? c_Problem : c_Fine;
-    SetTextColor(dc, c_Ink);
-    SetBkColor(dc, back);
-    SetDCBrushColor(dc, back);
-    return static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+    const int id = static_cast<int>(item.CtlID);
+    wchar_t   text[300];
+    GetWindowTextW(item.hwndItem, text, ARRAYSIZE(text));
+    if (IsValue(id))
+    {
+        const int saved = SaveDC(item.hDC);
+        Paint(item.hDC, item.rcItem, c_Page);
+        Fill(item.hDC, item.rcItem, c_Page, c_Bar);
+        RestoreDC(item.hDC, saved);
+        Text(item.hwndItem, item.hDC, item.rcItem, text, Gdiplus::StringAlignmentCenter);
+        return;
+    }
+    Paint(item.hDC, item.rcItem, (id != IDC_STATUS) ? c_Page : (s_Message == MessageKind::Problem) ? c_Problem : c_Fine);
+    Text(item.hwndItem, item.hDC, item.rcItem, text, Gdiplus::StringAlignmentNear);
+}
+
+void DrawListItem(const DRAWITEMSTRUCT & item)
+{
+    const bool inField = (item.itemState & ODS_COMBOBOXEDIT) != 0;
+    const bool disabled = (item.itemState & ODS_DISABLED) != 0;
+    Paint(item.hDC, item.rcItem, ((item.itemState & ODS_SELECTED) && !inField) ? c_Hot : c_Page);
+    if (item.itemID != static_cast<UINT>(-1))
+    {
+        wchar_t text[100] = L"";
+        if (SendMessageW(item.hwndItem, CB_GETLBTEXTLEN, item.itemID, 0) < ARRAYSIZE(text))
+        {
+            SendMessageW(item.hwndItem, CB_GETLBTEXT, item.itemID, reinterpret_cast<LPARAM>(text));
+        }
+        RECT r = item.rcItem;
+        r.left += 4;
+        Text(item.hwndItem, item.hDC, r, text, Gdiplus::StringAlignmentNear, disabled ? c_Off : c_Ink);
+    }
+    if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT))
+    {
+        DrawFocusRect(item.hDC, &item.rcItem);
+    }
+}
+} // namespace
+
+void DrawControl(const DRAWITEMSTRUCT & item)
+{
+    if (item.CtlType == ODT_COMBOBOX)
+    {
+        DrawListItem(item);
+    }
+    else if (item.CtlID == IDC_TEST_GRAPH)
+    {
+        DrawGraph(item);
+    }
+    else if (item.CtlType == ODT_BUTTON)
+    {
+        DrawTab(item);
+    }
+    else
+    {
+        DrawLabel(item);
+    }
+}
+
+LRESULT DrawButton(const NMCUSTOMDRAW & draw)
+{
+    const HWND  button = draw.hdr.hwndFrom;
+    const DWORD type = GetWindowLongW(button, GWL_STYLE) & BS_TYPEMASK;
+    if ((draw.dwDrawStage != CDDS_PREPAINT) || (type == BS_OWNERDRAW))
+    {
+        return CDRF_DODEFAULT;
+    }
+    const bool push = (type == BS_PUSHBUTTON) || (type == BS_DEFPUSHBUTTON), radio = (type == BS_AUTORADIOBUTTON);
+    const bool disabled = (draw.uItemState & CDIS_DISABLED) != 0;
+    // The states of all three parts are in this order: normal, hot, pressed, disabled.
+    int state = disabled ? 4 : (draw.uItemState & CDIS_SELECTED) ? 3 : (draw.uItemState & CDIS_HOT) ? 2 : 1;
+    if (!push && (SendMessageW(button, BM_GETCHECK, 0, 0) == BST_CHECKED))
+    {
+        state += 4;
+    }
+    wchar_t text[100];
+    GetWindowTextW(button, text, ARRAYSIZE(text));
+    RECT   r = draw.rc;
+    HTHEME theme = OpenThemeData(button, L"Button");
+    Paint(draw.hdc, r, c_Page);
+    if (push)
+    {
+        DrawThemeBackground(theme, draw.hdc, BP_PUSHBUTTON, state, &r, nullptr);
+        Text(button, draw.hdc, r, text, Gdiplus::StringAlignmentCenter, disabled ? c_Off : c_Ink);
+    }
+    else
+    {
+        const int part = radio ? BP_RADIOBUTTON : BP_CHECKBOX;
+        SIZE      size{13, 13};
+        GetThemePartSize(theme, draw.hdc, part, state, nullptr, TS_DRAW, &size);
+        const int  top = (r.top + r.bottom - size.cy) / 2;
+        const RECT box{r.left, top, r.left + size.cx, top + size.cy};
+        DrawThemeBackground(theme, draw.hdc, part, state, &box, nullptr);
+        r.left = box.right + size.cx / 3;
+        Text(button, draw.hdc, r, text, Gdiplus::StringAlignmentNear, disabled ? c_Off : c_Ink);
+    }
+    CloseThemeData(theme);
+    if ((draw.uItemState & CDIS_FOCUS) && !(SendMessageW(button, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))
+    {
+        InflateRect(&r, push ? -4 : 0, push ? -4 : 0);
+        DrawFocusRect(draw.hdc, &r);
+    }
+    return CDRF_SKIPDEFAULT;
+}
+
+bool StartLook(HINSTANCE instance)
+{
+    Gdiplus::GdiplusStartupInput input;
+    if (Gdiplus::GdiplusStartup(&s_Gdiplus, &input, nullptr) != Gdiplus::Ok)
+    {
+        return false;
+    }
+    s_Fonts = new Gdiplus::PrivateFontCollection;
+    int found = 0;
+    if (HRSRC font = FindResourceW(instance, MAKEINTRESOURCEW(IDR_FONT), RT_RCDATA))
+    {
+        s_Fonts->AddMemoryFont(LockResource(LoadResource(instance, font)), static_cast<INT>(SizeofResource(instance, font)));
+    }
+    s_Family = new Gdiplus::FontFamily;
+    s_Fonts->GetFamilies(1, s_Family, &found);
+    if (found == 0)
+    {
+        delete s_Family;
+        s_Family = new Gdiplus::FontFamily(L"Segoe UI");
+    }
+    return true;
+}
+
+void StopLook()
+{
+    delete s_Family;
+    delete s_Fonts;
+    Gdiplus::GdiplusShutdown(s_Gdiplus);
 }

@@ -68,6 +68,7 @@ void SetText(int id, const wchar_t * format, ...)
     if (wcscmp(text, current) != 0) // avoids flicker
     {
         SetDlgItemTextW(g_Panel.Window, id, text);
+        InvalidateRect(GetDlgItem(g_Panel.Window, id), nullptr, FALSE);
     }
 }
 
@@ -511,11 +512,16 @@ INT_PTR CALLBACK PanelProc(HWND window, UINT message, WPARAM wParam, LPARAM lPar
         PaintPanel(window, reinterpret_cast<HDC>(wParam));
         SetWindowLongPtrW(window, DWLP_MSGRESULT, TRUE);
         return TRUE;
-    case WM_CTLCOLORSTATIC:
-        return reinterpret_cast<INT_PTR>(ControlColour(reinterpret_cast<HDC>(wParam), reinterpret_cast<HWND>(lParam)));
     case WM_DRAWITEM:
-        ((wParam == IDC_TEST_GRAPH) ? DrawGraph : DrawTab)(*reinterpret_cast<const DRAWITEMSTRUCT *>(lParam));
+        DrawControl(*reinterpret_cast<const DRAWITEMSTRUCT *>(lParam));
         return TRUE;
+    case WM_NOTIFY:
+        if (reinterpret_cast<const NMHDR *>(lParam)->code == NM_CUSTOMDRAW)
+        {
+            SetWindowLongPtrW(window, DWLP_MSGRESULT, DrawButton(*reinterpret_cast<const NMCUSTOMDRAW *>(lParam)));
+            return TRUE;
+        }
+        return FALSE;
     case WM_DPICHANGED:
         InvalidateRect(window, nullptr, TRUE);
         return FALSE;
@@ -591,15 +597,14 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR comm
         return 0;
     }
     StartLowDelay();
-    // The window's font comes with the program.
-    if (HRSRC font = FindResourceW(instance, MAKEINTRESOURCEW(IDR_FONT), RT_RCDATA))
+    if (!StartLook(instance))
     {
-        DWORD count = 0;
-        AddFontMemResourceEx(LockResource(LoadResource(instance, font)), SizeofResource(instance, font), nullptr, &count);
+        return 1;
     }
     INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES};
     InitCommonControlsEx(&controls);
     DialogBoxParamW(instance, MAKEINTRESOURCEW(IDD_PANEL), nullptr, PanelProc, 0);
+    StopLook();
     CloseHandle(single);
     return 0;
 }

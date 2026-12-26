@@ -4,12 +4,14 @@
 #pragma once
 
 #include <windows.h>
+#include <commctrl.h>
 
 enum class MessageKind { Fine, Problem };
 
+bool    StartLook(HINSTANCE instance); // loads the font, before the window opens
+void    StopLook();
 void    ShowPage(HWND window, int tab);
 void    SetMessageKind(HWND window, MessageKind kind);
 void    PaintPanel(HWND window, HDC dc);
-void    DrawTab(const DRAWITEMSTRUCT & item);
-void    DrawGraph(const DRAWITEMSTRUCT & item); // of the performance test
-HBRUSH  ControlColour(HDC dc, HWND control);
+void    DrawControl(const DRAWITEMSTRUCT & item);
+LRESULT DrawButton(const NMCUSTOMDRAW & draw); // push buttons, check boxes and radio buttons
