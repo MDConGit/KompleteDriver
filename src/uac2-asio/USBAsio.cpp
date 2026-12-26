@@ -1657,7 +1657,9 @@ unsigned int __stdcall CUSBAsio::WorkerThread(void * param)
                 }
                 if (iteration > 3)
                 {
-                    // The blocks that are left out still count, or the application's position would fall behind the device for good.
+                    // The blocks that are left out still count, or the application's position would fall behind the device for good,
+                    // and so would its output in the kernel driver.
+                    InterlockedAdd(&recHdr->ReadyBuffers, iteration - iteration % 2);
                     self->m_samplePosition += static_cast<double>(iteration - iteration % 2) * self->m_blockFrames;
                     iteration %= 2;
                 }
