@@ -46,7 +46,7 @@ Early, and tested on one PC with one KA6. The Mk2 has not been tried.
 
 ## Building
 
-You need Visual Studio 2026 with "Desktop development with C++", and from its individual components "Windows Driver Kit" and the Spectre-mitigated C++ libraries for x64. Then run `build.cmd`. It builds everything for x64. The first time it downloads the driver kit and SDK (10.0.28000) and the Windows Implementation Library as NuGet packages, about 330 MB.
+You need Visual Studio 2026 with "Desktop development with C++", and from its individual components "Windows Driver Kit" and the Spectre-mitigated C++ libraries for x64. Then run `build.cmd`. It builds everything for x64. The first time it downloads the driver kit and SDK (10.0.28000) and the Windows Implementation Library as NuGet packages: about 330 MB to download, 1.5 GB on disk.
 
 The results are in `src/vsfiles/out` and `tools/out`. Nothing is signed or installed. The Steinberg ASIO SDK is not needed: `src/uac2-asio/AsioInterface.h` describes the interface.
 
