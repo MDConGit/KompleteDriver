@@ -17,7 +17,7 @@ class Ka6Client
     HANDLE Handle() const { return INVALID_HANDLE_VALUE; }
     bool IsOpen() const { return m_open; }
     void Close() { m_open = false; }
-    bool Open() { return m_open = true; }
+    bool Open() { return m_open = GetEnvironmentVariableW(L"KA6_DEMO_ABSENT", nullptr, 0) == 0; }
 
     bool Get(KSPROPERTY_KA6, KA6_DEVICE_INFO & v) { v = {0x0110, m_clock, m_fallbacks, 0, 1, 1, 1204, 88, 0, 1}; return true; }
     bool Get(KSPROPERTY_KA6, KA6_OPTIONS & v) { v = m_options; return true; }

@@ -13,4 +13,14 @@ $r=Start-Process "$env:SystemRoot\System32\regsvr32.exe" -ArgumentList '/s',"`"$
 if($r.ExitCode){ throw "The ASIO driver could not be registered (regsvr32 $($r.ExitCode))." }
 $link=(New-Object -ComObject WScript.Shell).CreateShortcut("$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Komplete Audio 6 control panel.lnk")
 $link.TargetPath="$app\Ka6Panel.exe"; $link.Save()
+# An entry in the Windows Control Panel, under Hardware and Sound.
+$id='{E3B0B6F4-58C1-4C0E-9C57-2B1F0D6A6C31}'; $class="HKLM:\SOFTWARE\Classes\CLSID\$id"
+New-Item "$class\DefaultIcon","$class\Shell\Open\Command" -Force | Out-Null
+Set-Item $class 'Komplete Audio 6'
+Set-ItemProperty $class 'InfoTip' 'Sample rate, delay and monitoring of the Komplete Audio 6 (KompleteDriver)'
+Set-ItemProperty $class 'System.ApplicationName' 'KompleteDriver.ControlPanel'
+Set-ItemProperty $class 'System.ControlPanel.Category' '2'
+Set-Item "$class\DefaultIcon" "$app\Ka6Panel.exe,0"
+Set-Item "$class\Shell\Open\Command" "`"$app\Ka6Panel.exe`""
+New-Item "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ControlPanel\NameSpace\$id" -Force | Out-Null
 if($restart){ 'Installed. Restart Windows to finish.' } else { 'Installed.' }

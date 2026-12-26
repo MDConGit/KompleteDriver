@@ -1,55 +1,68 @@
 #include <windows.h>
 #include "resource.h"
+#pragma warning(disable : 2182) // labels share an ID on purpose
 
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_UK
 1 RT_MANIFEST "Ka6Panel.manifest"
+1 ICON "Ka6Panel.ico"
 
-IDD_PANEL DIALOGEX 0, 0, 268, 334
-STYLE DS_SHELLFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+IDD_PANEL DIALOGEX 0, 0, 470, 262
+STYLE DS_SHELLFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN
 EXSTYLE WS_EX_APPWINDOW
 CAPTION "Komplete Audio 6 control panel"
 FONT 9, "Segoe UI", 400, 0, 0x1
 BEGIN
-    LTEXT           "", IDC_STATUS, 10, 8, 248, 10
-
-    GROUPBOX        "Audio", -1, 8, 22, 252, 98
-    LTEXT           "Sample &rate", -1, 16, 37, 74, 10
-    COMBOBOX        IDC_RATE, 94, 35, 90, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT           "ASIO &buffer size", -1, 16, 53, 74, 10
-    COMBOBOX        IDC_BUFFER, 94, 51, 90, 140, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    COMBOBOX        IDC_FAST, 188, 51, 66, 60, CBS_DROPDOWNLIST | WS_TABSTOP
-    LTEXT           "&USB buffer (ASIO)", -1, 16, 69, 74, 10
-    COMBOBOX        IDC_USB, 94, 67, 90, 180, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    COMBOBOX        IDC_EARLY, 188, 67, 66, 60, CBS_DROPDOWNLIST | WS_TABSTOP
-    LTEXT           "&Clock source", -1, 16, 85, 74, 10
-    COMBOBOX        IDC_CLOCK, 94, 83, 90, 60, CBS_DROPDOWNLIST | WS_TABSTOP
-    LTEXT           "", IDC_CLOCK_NOTE, 16, 101, 238, 10
-
-    GROUPBOX        "Direct monitoring of inputs 1 and 2", -1, 8, 124, 252, 44
-    AUTOCHECKBOX    "&On", IDC_MONITOR, 16, 137, 40, 10
-    AUTOCHECKBOX    "To outputs &1 and 2", IDC_MONITOR_12, 66, 137, 86, 10
-    AUTOCHECKBOX    "To outputs &3 and 4", IDC_MONITOR_34, 158, 137, 90, 10
-    LTEXT           "", IDC_MONITOR_NOTE, 16, 152, 238, 10
-
-    GROUPBOX        "Windows audio", -1, 8, 172, 252, 76
-    LTEXT           "&Delay", -1, 16, 187, 74, 10
-    COMBOBOX        IDC_WINDOWS, 94, 185, 156, 60, CBS_DROPDOWNLIST | WS_TABSTOP
-    AUTOCHECKBOX    "&Low delay in every program that plays straight to the KA6", IDC_LOWDELAY, 16, 203, 238, 10
-    AUTOCHECKBOX    "&Skip Windows' own processing on the inputs (voice clean-up)", IDC_INPUT_RAW, 16, 217, 238, 10
-    LTEXT           "", IDC_WINDOWS_NOTE, 16, 232, 238, 10
-
-    GROUPBOX        "Status", -1, 8, 252, 252, 56
-    LTEXT           "", IDC_LATENCY, 16, 265, 238, 10
-    LTEXT           "", IDC_ERRORS, 16, 278, 176, 10
-    PUSHBUTTON      "Re&set", IDC_RESET, 206, 275, 46, 14
-    LTEXT           "", IDC_MIDI, 16, 292, 238, 10
-
-    DEFPUSHBUTTON   "Close", IDCANCEL, 206, 314, 54, 14
+    CONTROL         "Audio settings", IDC_TAB_AUDIO, "Button", BS_OWNERDRAW | WS_TABSTOP, 8, 36, 66, 16
+    CONTROL         "Windows audio", IDC_TAB_WINDOWS, "Button", BS_OWNERDRAW | WS_TABSTOP, 8, 54, 66, 16
+    CONTROL         "Diagnostics", IDC_TAB_DIAGNOSTICS, "Button", BS_OWNERDRAW | WS_TABSTOP, 8, 72, 66, 16
+    LTEXT           "Sample &rate", IDC_LABEL_AUDIO, 168, 66, 90, 10
+    COMBOBOX        IDC_RATE, 90, 64, 74, 180, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "Process &buffer (ASIO)", IDC_LABEL_AUDIO, 168, 83, 90, 10
+    COMBOBOX        IDC_BUFFER, 90, 81, 74, 180, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "&USB buffer (ASIO)", IDC_LABEL_AUDIO, 168, 100, 90, 10
+    COMBOBOX        IDC_USB, 90, 98, 74, 180, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "&Output path", IDC_LABEL_AUDIO, 168, 117, 90, 10
+    COMBOBOX        IDC_FAST, 90, 115, 74, 180, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "&Input path", IDC_LABEL_AUDIO, 168, 134, 90, 10
+    COMBOBOX        IDC_EARLY, 90, 132, 74, 180, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    CTEXT           "", IDC_STATE, 280, 65, 74, 12, SS_CENTERIMAGE
+    LTEXT           "Processing state", IDC_LABEL_AUDIO, 360, 66, 90, 10
+    CTEXT           "", IDC_DELAY_IN, 280, 82, 74, 12, SS_CENTERIMAGE
+    LTEXT           "Input delay (ASIO)", IDC_LABEL_AUDIO, 360, 83, 90, 10
+    CTEXT           "", IDC_DELAY_OUT, 280, 99, 74, 12, SS_CENTERIMAGE
+    LTEXT           "Output delay (ASIO)", IDC_LABEL_AUDIO, 360, 100, 90, 10
+    CTEXT           "", IDC_DELAY_BOTH, 280, 116, 74, 12, SS_CENTERIMAGE
+    LTEXT           "Both together", IDC_LABEL_AUDIO, 360, 117, 90, 10
+    CTEXT           "", IDC_FIRMWARE, 280, 133, 74, 12, SS_CENTERIMAGE
+    LTEXT           "Firmware", IDC_LABEL_AUDIO, 360, 134, 90, 10
+    CONTROL         "I&nternal", IDC_CLOCK_INTERNAL, "Button", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 90, 178, 160, 10
+    CONTROL         "&External S/PDIF 5|6", IDC_CLOCK_SPDIF, "Button", BS_AUTORADIOBUTTON, 90, 193, 160, 10
+    LTEXT           "", IDC_CLOCK_NOTE, 90, 208, 164, 10, WS_GROUP
+    AUTOCHECKBOX    "O&n, hear inputs 1|2 directly", IDC_MONITOR, 280, 178, 160, 10
+    AUTOCHECKBOX    "Outputs &1|2", IDC_MONITOR_12, 280, 193, 64, 10
+    AUTOCHECKBOX    "Outputs &3|4", IDC_MONITOR_34, 350, 193, 64, 10
+    LTEXT           "", IDC_MONITOR_NOTE, 280, 208, 170, 10
+    COMBOBOX        IDC_WINDOWS, 90, 64, 130, 180, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "&Delay", IDC_LABEL_WINDOWS, 226, 66, 100, 10
+    AUTOCHECKBOX    "&Low delay in every program that plays straight to the KA6", IDC_LOWDELAY, 90, 86, 340, 10
+    AUTOCHECKBOX    "&Skip Windows' own processing on the inputs (voice clean-up)", IDC_INPUT_RAW, 90, 101, 340, 10
+    LTEXT           "", IDC_WINDOWS_NOTE, 90, 119, 350, 10
+    CTEXT           "", IDC_ERRORS, 90, 65, 50, 12, SS_CENTERIMAGE
+    LTEXT           "Failed transfers", IDC_LABEL_DIAGNOSTICS, 146, 66, 112, 10
+    CTEXT           "", IDC_LOST, 90, 82, 50, 12, SS_CENTERIMAGE
+    LTEXT           "Lost input packets, filled in", IDC_LABEL_DIAGNOSTICS, 146, 83, 112, 10
+    CTEXT           "", IDC_GAPS, 90, 99, 50, 12, SS_CENTERIMAGE
+    LTEXT           "Gaps in playback", IDC_LABEL_DIAGNOSTICS, 146, 100, 112, 10
+    CTEXT           "", IDC_LATE, 90, 116, 50, 12, SS_CENTERIMAGE
+    LTEXT           "Late processing", IDC_LABEL_DIAGNOSTICS, 146, 117, 112, 10
+    PUSHBUTTON      "Re&set", IDC_RESET, 90, 136, 50, 14
+    LTEXT           "", IDC_MIDI, 280, 66, 170, 10
+    LTEXT           "", IDC_STATUS, 108, 236, 340, 10
 END
 
 1 VERSIONINFO
-FILEVERSION 0,2,0,0
-PRODUCTVERSION 0,2,0,0
+FILEVERSION 0,3,0,0
+PRODUCTVERSION 0,3,0,0
 BEGIN
     BLOCK "StringFileInfo"
     BEGIN

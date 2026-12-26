@@ -16,21 +16,26 @@
 #endif
 #include "LowDelay.h"
 #include "resource.h"
+#include "PanelLook.h"
 
 #pragma comment(lib, "user32.lib")
+#pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "setupapi.lib")
 #pragma comment(lib, "advapi32.lib")
 
 namespace
 {
+#ifdef KA6_PANEL_DEMO
+constexpr wchar_t  c_Mutex[] = L"Local\\Ka6PanelDemo"; // may run next to the real one
+#else
+constexpr wchar_t  c_Mutex[] = L"Local\\Ka6Panel";
+#endif
 constexpr UINT_PTR c_Timer = 1;
 constexpr UINT     c_TimerMs = 1000;
 constexpr ULONGLONG c_ReleaseMs = 10000; // how long to stay off a device that Windows wants to remove
 constexpr ULONG    c_Rates[] = {44100, 48000, 88200, 96000};
 constexpr ULONG    c_Buffers[] = {8, 16, 32, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 2048};
-
-// How far ahead audio is sent to the device while an ASIO app is open.
 
 struct Panel
 {
@@ -98,9 +103,15 @@ ULONG SelectedItem(int id)
 void SetCheck(int id, bool checked) { CheckDlgButton(g_Panel.Window, id, checked ? BST_CHECKED : BST_UNCHECKED); }
 bool IsChecked(int id) { return IsDlgButtonChecked(g_Panel.Window, id) == BST_CHECKED; }
 
+void CheckRadio(bool external)
+{
+    SetCheck(IDC_CLOCK_INTERNAL, !external);
+    SetCheck(IDC_CLOCK_SPDIF, external);
+}
+
 void EnableAll(bool enable)
 {
-    for (int id : {IDC_RATE, IDC_BUFFER, IDC_USB, IDC_EARLY, IDC_FAST, IDC_CLOCK, IDC_MONITOR, IDC_MONITOR_12, IDC_MONITOR_34, IDC_WINDOWS, IDC_LOWDELAY, IDC_INPUT_RAW, IDC_RESET})
+    for (int id : {IDC_RATE, IDC_BUFFER, IDC_USB, IDC_EARLY, IDC_FAST, IDC_CLOCK_INTERNAL, IDC_CLOCK_SPDIF, IDC_MONITOR, IDC_MONITOR_12, IDC_MONITOR_34, IDC_WINDOWS, IDC_LOWDELAY, IDC_INPUT_RAW, IDC_RESET})
     {
         EnableWindow(GetDlgItem(g_Panel.Window, id), enable);
     }
@@ -128,7 +139,7 @@ void RefreshMonitor()
         {
             EnableWindow(GetDlgItem(g_Panel.Window, id), FALSE);
         }
-        SetText(IDC_MONITOR_NOTE, L"The device didn't answer. Unplug it and plug it back in.");
+        SetText(IDC_MONITOR_NOTE, L"No answer. Unplug the device and plug it in again");
         return;
     }
     SetCheck(IDC_MONITOR, monitor.Enabled != 0);
@@ -169,6 +180,12 @@ void WatchForRemoval()
     g_Panel.Notification = RegisterDeviceNotificationW(g_Panel.Window, &filter, DEVICE_NOTIFY_WINDOW_HANDLE);
 }
 
+void ShowMessage(MessageKind kind, const wchar_t * text)
+{
+    SetText(IDC_STATUS, L"%ls", text);
+    SetMessageKind(g_Panel.Window, kind);
+}
+
 void Disconnected()
 {
     if (g_Panel.Notification)
@@ -178,10 +195,14 @@ void Disconnected()
     }
     g_Panel.Client.Close();
     EnableAll(false);
-    SetText(IDC_STATUS, L"No Komplete Audio 6 found that uses this driver.");
-    for (int id : {IDC_CLOCK_NOTE, IDC_MONITOR_NOTE, IDC_LATENCY, IDC_ERRORS, IDC_MIDI})
+    ShowMessage(MessageKind::Problem, L"No Komplete Audio 6 found that uses this driver. Please check that it is plugged in.");
+    for (int id : {IDC_CLOCK_NOTE, IDC_MONITOR_NOTE, IDC_MIDI, IDC_WINDOWS_NOTE})
     {
         SetText(id, L"");
+    }
+    for (int id : {IDC_STATE, IDC_DELAY_IN, IDC_DELAY_OUT, IDC_DELAY_BOTH, IDC_FIRMWARE, IDC_ERRORS, IDC_LOST, IDC_GAPS, IDC_LATE})
+    {
+        SetText(id, L"-");
     }
 }
 
@@ -204,7 +225,7 @@ void Refresh()
         panel.ClockFallbacks = info.ClockFallbacks;
         panel.StatsBase = {};
         EnableAll(true);
-        SetText(IDC_MONITOR_NOTE, L"Holding the monitor button on the device changes the outputs too.");
+        SetText(IDC_MONITOR_NOTE, L"Holding the device's monitor button changes them too");
     }
 
     KA6_DEVICE_INFO    info{};
@@ -221,11 +242,11 @@ void Refresh()
         return;
     }
 
-    SetText(IDC_STATUS, L"Connected. Firmware %x.%02x", info.FirmwareVersion >> 8, info.FirmwareVersion & 0xff);
+    SetText(IDC_FIRMWARE, L"%x.%02x", info.FirmwareVersion >> 8, info.FirmwareVersion & 0xff);
     SelectItem(IDC_RATE, audio.SampleRate);
     FillBufferSizes(BufferFactor(audio.SampleRate));
     SelectItem(IDC_BUFFER, buffer);
-    SelectItem(IDC_CLOCK, info.ClockSource);
+    CheckRadio(info.ClockSource == KA6_CLOCK_SPDIF);
     SelectItem(IDC_USB, options.AsioSend);
     SelectItem(IDC_EARLY, options.EarlyInput);
     EnableWindow(GetDlgItem(panel.Window, IDC_EARLY), options.AsioSend >= KA6_ASIO_LEAD_MIN);
@@ -241,11 +262,11 @@ void Refresh()
     if (info.ClockSource == KA6_CLOCK_SPDIF)
     {
         panel.ShowClockLost = false;
-        SetText(IDC_CLOCK_NOTE, L"The S/PDIF signal sets the sample rate.");
+        SetText(IDC_CLOCK_NOTE, L"The S/PDIF signal sets the sample rate");
     }
     else
     {
-        SetText(IDC_CLOCK_NOTE, panel.ShowClockLost ? L"No usable S/PDIF signal, so the internal clock is in use." : L"");
+        SetText(IDC_CLOCK_NOTE, panel.ShowClockLost ? L"No usable S/PDIF signal, so internal is used" : L"");
     }
 
     SelectItem(IDC_WINDOWS, options.WindowsBuffering);
@@ -255,20 +276,28 @@ void Refresh()
 
     buffer *= BufferFactor(audio.SampleRate);
     const double rate = audio.SampleRate ? audio.SampleRate : 48000;
+    SetText(IDC_STATE, info.AsioInUse ? L"ASIO" : L"Windows");
     if (info.AsioInUse)
     {
-        SetText(IDC_LATENCY, L"ASIO delay: input %.1f ms, output %.1f ms (estimated)", (inputLatency + static_cast<LONG>(buffer)) * 1000 / rate, (outputLatency + static_cast<LONG>(buffer)) * 1000 / rate);
+        const double in = (inputLatency + static_cast<LONG>(buffer)) * 1000 / rate, out = (outputLatency + static_cast<LONG>(buffer)) * 1000 / rate;
+        SetText(IDC_DELAY_IN, L"%.1f ms", in);
+        SetText(IDC_DELAY_OUT, L"%.1f ms", out);
+        SetText(IDC_DELAY_BOTH, L"%.1f ms", in + out);
     }
     else // the driver is reporting the delay of Windows audio
     {
-        SetText(IDC_LATENCY, L"ASIO delay: shown while an ASIO app is open");
+        for (int id : {IDC_DELAY_IN, IDC_DELAY_OUT, IDC_DELAY_BOTH})
+        {
+            SetText(id, L"-");
+        }
     }
 
     const KA6_STREAM_STATS & now = panel.Stats;
     const KA6_STREAM_STATS & base = panel.StatsBase;
-    SetText(IDC_ERRORS, L"Errors %lu, lost packets %lu, gaps %lu, late %lu", now.UrbFailed - base.UrbFailed,
-            (now.DamagedPackets + now.EmptyPackets) - (base.DamagedPackets + base.EmptyPackets), (now.FifoUnderrun + now.LateWrites + now.EarlyWrong) - (base.FifoUnderrun + base.LateWrites + base.EarlyWrong),
-            (now.DropoutInDpc + now.DropoutElapsed + now.DropoutSafety + now.DropoutClient) - (base.DropoutInDpc + base.DropoutElapsed + base.DropoutSafety + base.DropoutClient));
+    SetText(IDC_ERRORS, L"%lu", now.UrbFailed - base.UrbFailed);
+    SetText(IDC_LOST, L"%lu", (now.DamagedPackets + now.EmptyPackets) - (base.DamagedPackets + base.EmptyPackets));
+    SetText(IDC_GAPS, L"%lu", (now.FifoUnderrun + now.LateWrites + now.EarlyWrong) - (base.FifoUnderrun + base.LateWrites + base.EarlyWrong));
+    SetText(IDC_LATE, L"%lu", (now.DropoutInDpc + now.DropoutElapsed + now.DropoutSafety + now.DropoutClient) - (base.DropoutInDpc + base.DropoutElapsed + base.DropoutSafety + base.DropoutClient));
     if (info.MidiReady)
     {
         SetText(IDC_MIDI, L"MIDI: %lu in, %lu out, %lu errors", info.MidiInPackets, info.MidiOutPackets, info.MidiErrors);
@@ -278,6 +307,14 @@ void Refresh()
         SetText(IDC_MIDI, L"MIDI isn't running.");
     }
     RefreshMonitor();
+    if (panel.MonitorFailed)
+    {
+        ShowMessage(MessageKind::Problem, L"The device doesn't answer to direct monitoring. Unplug it and plug it back in.");
+    }
+    else
+    {
+        ShowMessage(MessageKind::Fine, info.AsioInUse ? L"Connected. An ASIO program is using the Komplete Audio 6." : L"Connected.");
+    }
 }
 
 void SendMonitor(int changed)
@@ -340,9 +377,9 @@ void OnCommand(int id, int code)
     {
         SaveOptions();
     }
-    else if ((id == IDC_CLOCK) && chosen)
+    else if (((id == IDC_CLOCK_INTERNAL) || (id == IDC_CLOCK_SPDIF)) && clicked)
     {
-        const UAC_SET_CLOCK_SOURCE_CONTEXT clock{SelectedItem(IDC_CLOCK)};
+        const UAC_SET_CLOCK_SOURCE_CONTEXT clock{static_cast<ULONG>((id == IDC_CLOCK_SPDIF) ? KA6_CLOCK_SPDIF : KA6_CLOCK_INTERNAL)};
         if (!client.Set(P::SetClockSource, clock))
         {
             const DWORD error = GetLastError();
@@ -393,6 +430,7 @@ INT_PTR CALLBACK PanelProc(HWND window, UINT message, WPARAM wParam, LPARAM lPar
     {
     case WM_INITDIALOG:
         g_Panel.Window = window;
+        ShowPage(window, IDC_TAB_AUDIO);
         for (ULONG rate : c_Rates)
         {
             wchar_t text[32];
@@ -400,28 +438,39 @@ INT_PTR CALLBACK PanelProc(HWND window, UINT message, WPARAM wParam, LPARAM lPar
             AddItem(IDC_RATE, text, rate);
         }
         FillBufferSizes(1);
-        AddItem(IDC_USB, L"Safest, about 7 ms", KA6_ASIO_SEND_SAFE);
-        AddItem(IDC_USB, L"Safe, about 4.5 ms", KA6_ASIO_SEND_LOW);
+        AddItem(IDC_USB, L"Safest, 7 ms", KA6_ASIO_SEND_SAFE);
+        AddItem(IDC_USB, L"Safe, 4.5 ms", KA6_ASIO_SEND_LOW);
         for (ULONG lead = KA6_ASIO_LEAD_MAX; lead >= KA6_ASIO_LEAD_MIN; --lead)
         {
             wchar_t text[32];
             _snwprintf_s(text, _TRUNCATE, L"%.3g ms", lead / 8.0);
             AddItem(IDC_USB, text, lead);
         }
-        AddItem(IDC_EARLY, L"Input: normal", 0);
-        AddItem(IDC_EARLY, L"Input: early", 1);
-        AddItem(IDC_EARLY, L"Input: earliest", 2);
-        AddItem(IDC_FAST, L"Output: normal", 0);
-        AddItem(IDC_FAST, L"Output: fast", 1);
-        AddItem(IDC_CLOCK, L"Internal", KA6_CLOCK_INTERNAL);
-        AddItem(IDC_CLOCK, L"S/PDIF input", KA6_CLOCK_SPDIF);
+        AddItem(IDC_EARLY, L"Normal", 0);
+        AddItem(IDC_EARLY, L"Early", 1);
+        AddItem(IDC_EARLY, L"Earliest", 2);
+        AddItem(IDC_FAST, L"Normal", 0);
+        AddItem(IDC_FAST, L"Fast", 1);
         AddItem(IDC_WINDOWS, L"Safest: sent 28 ms ahead", KA6_WINDOWS_BUFFERING_SAFE);
         AddItem(IDC_WINDOWS, L"Medium: sent 14 ms ahead", KA6_WINDOWS_BUFFERING_MEDIUM);
         AddItem(IDC_WINDOWS, L"Low: sent 7 ms ahead", KA6_WINDOWS_BUFFERING_LOW);
         AddItem(IDC_WINDOWS, L"Lowest: sent 1.5 ms ahead", KA6_WINDOWS_BUFFERING_LEAD);
+        SendMessageW(window, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1))));
         Refresh();
         SetTimer(window, c_Timer, c_TimerMs, nullptr);
         return TRUE;
+    case WM_ERASEBKGND:
+        PaintPanel(window, reinterpret_cast<HDC>(wParam));
+        SetWindowLongPtrW(window, DWLP_MSGRESULT, TRUE);
+        return TRUE;
+    case WM_CTLCOLORSTATIC:
+        return reinterpret_cast<INT_PTR>(ControlColour(reinterpret_cast<HDC>(wParam), reinterpret_cast<HWND>(lParam)));
+    case WM_DRAWITEM:
+        DrawTab(*reinterpret_cast<const DRAWITEMSTRUCT *>(lParam));
+        return TRUE;
+    case WM_DPICHANGED:
+        InvalidateRect(window, nullptr, TRUE);
+        return FALSE;
     case WM_TIMER:
         if (!IsIconic(window))
         {
@@ -445,6 +494,10 @@ INT_PTR CALLBACK PanelProc(HWND window, UINT message, WPARAM wParam, LPARAM lPar
         {
             EndDialog(window, 0);
         }
+        else if ((LOWORD(wParam) >= IDC_TAB_AUDIO) && (LOWORD(wParam) <= IDC_TAB_DIAGNOSTICS))
+        {
+            ShowPage(window, LOWORD(wParam));
+        }
         else
         {
             OnCommand(LOWORD(wParam), HIWORD(wParam));
@@ -466,7 +519,7 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR comm
         return SetInputProcessing(wcsstr(commandLine, L"off") == nullptr) ? 0 : 1;
     }
     // One window is enough: bring an open one to the front.
-    HANDLE single = CreateMutexW(nullptr, FALSE, L"Local\\Ka6Panel");
+    HANDLE single = CreateMutexW(nullptr, FALSE, c_Mutex);
     if (GetLastError() == ERROR_ALREADY_EXISTS)
     {
         if (HWND open = FindWindowW(nullptr, L"Komplete Audio 6 control panel"))
