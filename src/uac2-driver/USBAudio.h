@@ -34,7 +34,6 @@ References:
 // Defines according to USB Audio Release 2.0.
 namespace NS_USBAudio0200
 {
-
 // "Universal Serial Bus Device Class Definition for Audio Devices [USB Audio Release 2.0]"
 // A.3 Audio Function Protocol Codes
 // Table A-3: Audio Function Protocol Codes

@@ -5,26 +5,13 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    RtPacketObject.h
-
-Abstract:
-
-    Define a class to handle RtPacket processing.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// Define a class to handle RtPacket processing.
 
 #ifndef _RTPACKETOBJECT_H_
 #define _RTPACKETOBJECT_H_
 
 #include <acx.h>
+#include "DeviceLayout.h"
 
 class ContiguousMemory;
 class TransferObject;
@@ -53,28 +40,17 @@ class RtPacketObject
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     NONPAGED_CODE_SEG
-    void ResetInternal(
-        _In_ bool isInput
-    );
+    void ResetInternal(); // all of them
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    void Pause(
-        _In_ bool pauseInput,
-        _In_ bool pauseOutput
-    );
+    void Pause();
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     NONPAGED_CODE_SEG
     void Resume(
         _In_ bool  isInput,
         _In_ ULONG deviceIndex
-    );
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    void FeedOutputWriteBytes(
-        _In_ ULONG ulByteCount
     );
 
     __drv_maxIRQL(PASSIVE_LEVEL)
@@ -135,7 +111,7 @@ class RtPacketObject
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    NTSTATUS
+    void
     ResetCurrentPacket(
         _In_ bool  isInput,
         _In_ ULONG deviceIndex
@@ -158,14 +134,6 @@ class RtPacketObject
         _In_ ULONG       deviceIndex,
         _Out_ PULONGLONG positionInBlocks,
         _Out_ PULONGLONG qpcPosition
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    AssignDevices(
-        _In_ ULONG numOfInputDevices,
-        _In_ ULONG numOfOutputDevices
     );
 
     static __drv_maxIRQL(PASSIVE_LEVEL)
@@ -241,15 +209,8 @@ class RtPacketObject
 
     const PDEVICE_CONTEXT    m_deviceContext;
     AudioIsochronousEngine * m_audioIsochronousEngine{nullptr};
-    RT_PACKET_INFO *         m_inputRtPacketInfo{nullptr};
-    RT_PACKET_INFO *         m_outputRtPacketInfo{nullptr};
-    ULONG                    m_numOfInputDevices{0};
-    ULONG                    m_numOfOutputDevices{0};
-    WDFMEMORY                m_inputRtPacketInfoMemory{nullptr};
-    WDFMEMORY                m_outputRtPacketInfoMemory{nullptr};
-
-
-    WDFWAITLOCK m_rtPacketLock{nullptr};
+    RT_PACKET_INFO           m_rtPacketInfo[2][Layout.StereoPairs]{}; // [false] playback, [true] recording
+    WDFWAITLOCK              m_rtPacketLock{nullptr};
 };
 
 #endif

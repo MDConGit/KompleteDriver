@@ -6,22 +6,8 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    Public.h
-
-Abstract:
-
-    This module contains the common declarations shared by driver
-    and user applications.
-
-Environment:
-
-    user and kernel
-
---*/
+// This module contains the common declarations shared by driver
+// and user applications.
 
 #ifndef _PUBLIC_H_
 #define _PUBLIC_H_
@@ -47,22 +33,13 @@ EXTERN_C_START
 #endif
 
 #define UAC_MAX_CLASSIC_FRAMES_PER_IRP       32
-#define UAC_MIN_MAX_IRP_NUMBER               2
-#define UAC_MAX_PRE_SEND_FRAMES              1000
-#define UAC_MAX_OUTPUT_FRAME_DELAY           16
-#define UAC_MIN_OUTPUT_FRAME_DELAY           0
 
 #define UAC_MAX_ASIO_CHANNEL                 64
-#define UAC_MAX_CLOCK_SOURCE                 32
 
 #define UAC_MAX_SERIAL_NUMBER_LENGTH         128
 #define UAC_MAX_CHANNEL_NAME_LENGTH          32
 #define UAC_MAX_CLOCK_SOURCE_NAME_LENGTH     32
 #define UAC_MAX_DETECTED_ERROR               9
-
-//
-// Define an Interface Guid so that app can find the device and talk to it.
-//
 
 // Number of msec for idle timeout.
 #define IDLE_POWER_TIMEOUT                   5000
@@ -71,32 +48,5 @@ EXTERN_C_START
 #ifdef __cplusplus
 EXTERN_C_END
 #endif
-
-class AudioIsochronousEngine;
-
-PAGED_CODE_SEG
-NTSTATUS
-CodecR_AddStaticRender(
-    _In_ WDFDEVICE                Device,
-    _In_ const GUID *             ComponentGuid,
-    _In_ const UNICODE_STRING *   CircuitName,
-    _In_ AudioIsochronousEngine * AudioIsochronousEngine
-);
-
-PAGED_CODE_SEG
-NTSTATUS
-CodecC_AddStaticCapture(
-    _In_ WDFDEVICE                Device,
-    _In_ const GUID *             ComponentGuid,
-    _In_ const GUID *             MicCustomName,
-    _In_ const UNICODE_STRING *   CircuitName,
-    _In_ AudioIsochronousEngine * AudioIsochronousEngine
-);
-
-PAGED_CODE_SEG
-NTSTATUS
-CodecC_CircuitCleanup(
-    _In_ ACXCIRCUIT Device
-);
 
 #endif // #ifndef _PUBLIC_H_

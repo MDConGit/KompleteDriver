@@ -6,21 +6,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    Register.cpp
-
-Abstract:
-
-    TBD
-
-Environment:
-
-    TBD
-
---*/
+// TBD
 
 #include <windows.h>
 #include <tchar.h>

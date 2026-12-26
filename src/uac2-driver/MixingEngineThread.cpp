@@ -5,21 +5,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    MixingEngineThread.cpp
-
-Abstract:
-
-    Implement a class to handle the mixing engine thread processing.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// Implement a class to handle the mixing engine thread processing.
 
 #include "Driver.h"
 #include "Device.h"
@@ -80,7 +66,6 @@ MixingEngineThread::CreateThread(WORKER_THREAD_FUNCTION mixingEngineThreadFuncti
 
     status = WorkerThread::CreateThread(mixingEngineThreadFunction, priority);
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
     return status;
 }
 
@@ -91,8 +76,6 @@ void MixingEngineThread::ThreadMain()
     NTSTATUS status = STATUS_SUCCESS;
 
     PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! initialize instance.");
 
     PEX_TIMER exTimer = nullptr;
     ULONG     defaultTimerResolution = ExSetTimerResolution(0, FALSE);
@@ -135,7 +118,7 @@ void MixingEngineThread::ThreadMain()
     if (exTimer == nullptr)
     {
         TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "ExAllocateTimer failed.");
-        goto ThreadMain_Exit;
+        return;
     }
 
     m_waitEvents[toInt(MixingEngineWaitEventsNumber::TimerEvent)] = exTimer;
@@ -145,7 +128,10 @@ void MixingEngineThread::ThreadMain()
     KeSetEvent(&m_threadReadyEvent, EVENT_INCREMENT, FALSE);
 
     status = KeWaitForMultipleObjects(ARRAYSIZE(m_startEvents), m_startEvents, WaitAny, Executive, KernelMode, FALSE, nullptr, nullptr);
-    IF_TRUE_JUMP((!NT_SUCCESS(status) || (status == STATUS_WAIT_0)), ThreadMain_Exit);
+    if (!NT_SUCCESS(status) || (status == STATUS_WAIT_0))
+    {
+        return;
+    }
 
     // One shot, set again by Wait. A repeating timer was measured to expire only once per millisecond, however short its period. Setting it
     // each time gives one expiry per clock tick, 0.5 ms.
@@ -154,10 +140,6 @@ void MixingEngineThread::ThreadMain()
     // ======================================================================
     ASSERT(m_workerThreadFunction != nullptr);
     m_workerThreadFunction(m_deviceContext, this);
-
-ThreadMain_Exit:
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! exit instance.");
 }
 
 _Use_decl_annotations_

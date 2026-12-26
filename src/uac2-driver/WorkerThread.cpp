@@ -5,21 +5,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    WorkerThread.cpp
-
-Abstract:
-
-    Implement a class to handle the worker thread processing.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// Implement a class to handle the worker thread processing.
 
 #include "Driver.h"
 #include "Device.h"
@@ -200,23 +186,17 @@ void WorkerThread::ThreadMain()
 
     PAGED_CODE();
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! initialize instance.");
-
     KeSetEvent(&m_threadReadyEvent, EVENT_INCREMENT, FALSE);
 
     status = KeWaitForMultipleObjects(ARRAYSIZE(m_startEvents), m_startEvents, WaitAny, Executive, KernelMode, FALSE, nullptr, nullptr);
     if (!NT_SUCCESS(status) || (status == STATUS_WAIT_0))
     {
-        goto ThreadMain_Exit;
+        return;
     }
 
     // ======================================================================
     ASSERT(m_workerThreadFunction != nullptr);
     m_workerThreadFunction(m_deviceContext, this);
-
-ThreadMain_Exit:
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! exit instance.");
 }
 
 _Use_decl_annotations_

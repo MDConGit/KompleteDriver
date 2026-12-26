@@ -6,25 +6,11 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    CircuitCommon.cpp
-
-Abstract:
-
-    Circuit Common.
-    This file implements common routines for the Render Circuit and the Capture Circuit.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// The playback and the recording circuit, which are how Windows sees the device.
 
 #include "Private.h"
 #include "Public.h"
+#include <devguid.h>
 #include <ks.h>
 #include <mmsystem.h>
 #include <ksmedia.h>
@@ -35,178 +21,162 @@ Environment:
 #include "UAC_User.h"
 #include "USBAudioConfiguration.h"
 #include "AudioIsochronousEngine.h"
+#include "Ka6.h"
 
 #ifndef __INTELLISENSE__
 #include "CircuitCommon.tmh"
 #endif
 
-#pragma warning(disable : 4127)
+static constexpr ULONG c_PairChannels = 2; // each stereo pair is a Windows device
 
-//
-//  Local function prototypes
-//
+// The driver's own settings and the ASIO interface, which programs reach through the playback circuit.
+#define UAC_ITEM(id, verbs, handler, valueSize) {&KSPROPSETID_LowLatencyAudio, toInt(KsPropertyUACLowLatencyAudio::id), verbs, handler, 0, 0, valueSize}
+#define KA6_ITEM(id, verbs, handler, valueSize) {&KSPROPSETID_Ka6, id, verbs, handler, 0, 0, valueSize}
+#define ITEM_GET ACX_PROPERTY_ITEM_FLAG_GET
+#define ITEM_SET ACX_PROPERTY_ITEM_FLAG_SET
+
+static ACX_PROPERTY_ITEM s_CircuitPropertyItems[] = {
+    UAC_ITEM(GetAudioProperty, ITEM_GET, EvtUSBAudioAcxDriverGetAudioProperty, sizeof(UAC_AUDIO_PROPERTY)),
+    UAC_ITEM(GetChannelInfo, ITEM_GET, EvtUSBAudioAcxDriverGetChannelInfo, 0),
+    UAC_ITEM(GetClockInfo, ITEM_GET, EvtUSBAudioAcxDriverGetClockInfo, 0),
+    UAC_ITEM(SetClockSource, ITEM_SET, EvtUSBAudioAcxDriverSetClockSource, sizeof(UAC_SET_CLOCK_SOURCE_CONTEXT)),
+    UAC_ITEM(ChangeSampleRate, ITEM_SET, EvtUSBAudioAcxDriverChangeSampleRate, sizeof(ULONG)),
+    UAC_ITEM(GetAsioOwnership, ITEM_SET, EvtUSBAudioAcxDriverGetAsioOwnership, 0),
+    UAC_ITEM(StartAsioStream, ITEM_SET, EvtUSBAudioAcxDriverStartAsioStream, 0),
+    UAC_ITEM(StopAsioStream, ITEM_SET, EvtUSBAudioAcxDriverStopAsioStream, 0),
+    UAC_ITEM(SetAsioBuffer, ITEM_SET, EvtUSBAudioAcxDriverSetAsioBuffer, 0),
+    UAC_ITEM(UnsetAsioBuffer, ITEM_SET, EvtUSBAudioAcxDriverUnsetAsioBuffer, 0),
+    UAC_ITEM(ReleaseAsioOwnership, ITEM_SET, EvtUSBAudioAcxDriverReleaseAsioOwnership, 0),
+    UAC_ITEM(GetBufferPeriod, ITEM_GET, EvtUSBAudioAcxDriverGetBufferPeriod, sizeof(ULONG)),
+    UAC_ITEM(SetBufferPeriod, ITEM_SET, EvtUSBAudioAcxDriverSetBufferPeriod, sizeof(ULONG)),
+    UAC_ITEM(GetInputLatency, ITEM_GET, EvtUSBAudioAcxDriverGetInputLatency, sizeof(LONG)),
+    UAC_ITEM(GetOutputLatency, ITEM_GET, EvtUSBAudioAcxDriverGetOutputLatency, sizeof(LONG)),
+    KA6_ITEM(KSPROPERTY_KA6_DIRECT_MONITOR, ITEM_GET | ITEM_SET, Ka6EvtDirectMonitorProcessRequest, sizeof(KA6_DIRECT_MONITOR)),
+    KA6_ITEM(KSPROPERTY_KA6_STREAM_STATS, ITEM_GET, Ka6EvtStreamStatsProcessRequest, sizeof(KA6_STREAM_STATS)),
+    KA6_ITEM(KSPROPERTY_KA6_CAPTURE, ITEM_GET | ITEM_SET, Ka6EvtCaptureProcessRequest, sizeof(ULONG)),
+    KA6_ITEM(KSPROPERTY_KA6_SEND_TUNING, ITEM_SET, Ka6EvtSendTuningProcessRequest, sizeof(KA6_SEND_TUNING)),
+    KA6_ITEM(KSPROPERTY_KA6_DEVICE_INFO, ITEM_GET, Ka6EvtDeviceInfoProcessRequest, sizeof(KA6_DEVICE_INFO)),
+    KA6_ITEM(KSPROPERTY_KA6_OPTIONS, ITEM_GET | ITEM_SET, Ka6EvtOptionsProcessRequest, sizeof(KA6_OPTIONS)),
+};
+
+PAGED_CODE_SEG
+static EVT_ACX_JACK_RETRIEVE_PRESENCE_STATE Ka6EvtJackRetrievePresence;
+PAGED_CODE_SEG
+static EVT_ACX_PIN_RETRIEVE_NAME Ka6EvtPinRetrieveName;
+NONPAGED_CODE_SEG
+static EVT_WDF_DEVICE_CONTEXT_CLEANUP Ka6EvtPinCleanup;
+PAGED_CODE_SEG
+static EVT_WDF_DEVICE_CONTEXT_CLEANUP Ka6EvtCircuitCleanup;
+PAGED_CODE_SEG
+static EVT_ACX_CIRCUIT_POWER_UP Ka6EvtCircuitPowerUp;
+PAGED_CODE_SEG
+static EVT_ACX_CIRCUIT_POWER_DOWN Ka6EvtCircuitPowerDown;
+PAGED_CODE_SEG
+static EVT_ACX_CIRCUIT_CREATE_STREAM Ka6EvtCreateRenderStream;
+PAGED_CODE_SEG
+static EVT_ACX_CIRCUIT_CREATE_STREAM Ka6EvtCreateCaptureStream;
 
 _Use_decl_annotations_
 PAGED_CODE_SEG
-NTSTATUS Codec_AddAudioDummyJackToBridgePin(
-    _In_ ACXPIN Pin
+static NTSTATUS Ka6EvtJackRetrievePresence(
+    ACXJACK /* Jack */,
+    PBOOLEAN IsConnected
+)
+{
+    PAGED_CODE();
+
+    // The KA6 can't tell whether something is plugged in.
+    *IsConnected = TRUE;
+
+    return STATUS_SUCCESS;
+}
+
+PAGED_CODE_SEG
+static NTSTATUS Ka6AddJack(
+    _In_ ACXPIN pin
 )
 {
     ACX_JACK_CALLBACKS    jackCallbacks{};
-    ACX_JACK_CONFIG       jackCfg{};
-    ACXJACK               jack{};
-    PJACK_CONTEXT         jackContext = nullptr;
+    ACX_JACK_CONFIG       jackConfig{};
+    ACXJACK               jack = nullptr;
     WDF_OBJECT_ATTRIBUTES attributes{};
 
     PAGED_CODE();
 
-    //
-    // Add audio jack to bridge pin.
-    // For more information on audio jack see: https://docs.microsoft.com/en-us/windows/win32/api/devicetopology/ns-devicetopology-ksjack_description
-    //
     ACX_JACK_CALLBACKS_INIT(&jackCallbacks);
-    jackCallbacks.EvtAcxJackRetrievePresenceState = EvtJackRetrievePresence;
+    jackCallbacks.EvtAcxJackRetrievePresenceState = Ka6EvtJackRetrievePresence;
 
-    ACX_JACK_CONFIG_INIT(&jackCfg);
-    jackCfg.Description.ChannelMapping = 0;
-    jackCfg.Description.Color = RGB(0, 0, 0);
-    jackCfg.Description.ConnectionType = AcxConnTypeUnknown;
-    jackCfg.Description.GeoLocation = AcxGeoLocNotApplicable;
-    jackCfg.Description.GenLocation = AcxGenLocOther;
-    jackCfg.Description.PortConnection = AcxPortConnUnknown;
-    jackCfg.Flags = AcxJackConfigJackDetection;
-    jackCfg.Callbacks = &jackCallbacks;
-    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attributes, JACK_CONTEXT);
-    attributes.ParentObject = Pin;
+    ACX_JACK_CONFIG_INIT(&jackConfig);
+    jackConfig.Description.ConnectionType = AcxConnTypeUnknown;
+    jackConfig.Description.GeoLocation = AcxGeoLocNotApplicable;
+    jackConfig.Description.GenLocation = AcxGenLocOther;
+    jackConfig.Description.PortConnection = AcxPortConnUnknown;
+    jackConfig.Flags = AcxJackConfigJackDetection;
+    jackConfig.Callbacks = &jackCallbacks;
 
-    RETURN_NTSTATUS_IF_FAILED(AcxJackCreate(Pin, &attributes, &jackCfg, &jack));
+    WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
+    attributes.ParentObject = pin;
+    RETURN_NTSTATUS_IF_FAILED(AcxJackCreate(pin, &attributes, &jackConfig, &jack));
 
-    ASSERT(jack != nullptr);
-    jackContext = GetJackContext(jack);
-    ASSERT(jackContext);
-    jackContext->IsConnected = TRUE;
-
-    PCODEC_PIN_CONTEXT pinContext = GetCodecPinContext(Pin);
-    pinContext->jack = jack;
-
-    RETURN_NTSTATUS_IF_FAILED(AcxPinAddJacks(Pin, &jack, 1));
-    return STATUS_SUCCESS;
+    return AcxPinAddJacks(pin, &jack, 1);
 }
 
-///////////////////////////////////////////////////////////
-//
-// For more information on mute element see: https://docs.microsoft.com/en-us/windows-hardware/drivers/audio/ksnodetype-mute
-//
-
-///////////////////////////////////////////////////////////
-//
-// For more information on volume element see: https://docs.microsoft.com/en-us/windows-hardware/drivers/audio/ksnodetype-volume
-//
-
-_Use_decl_annotations_
+// Offers Windows a stereo format for each sample rate.
 PAGED_CODE_SEG
-NTSTATUS
-Codec_AllocateSupportedFormats(
-    AudioIsochronousEngine *    AudioIsochronousEngine,
-    WDFDEVICE                   Device,
-    ACXPIN                      Pin,
-    ACXCIRCUIT                  Circuit,
-    const ULONG                 SupportedSampleRate,
-    const ULONG                 Channels
+static NTSTATUS Ka6AddFormats(
+    _In_ const UAC_AUDIO_PROPERTY & audioProperty,
+    _In_ WDFDEVICE                  device,
+    _In_ ACXPIN                     pin,
+    _In_ ACXCIRCUIT                 circuit
 )
 {
-    NTSTATUS                            status = STATUS_SUCCESS;
-    ACXDATAFORMAT                       acxDataFormat{};
-    ACXDATAFORMAT                       currentDataFormat = nullptr;
-    ACXDATAFORMATLIST                   formatList;
+    ACXDATAFORMAT currentFormat = nullptr;
 
     PAGED_CODE();
 
-    // The format the device runs at while the pin is created. It becomes the pin's default format below.
-    const AUDIO_STREAM_PROPERTY_SET & audioStreamPropertySet = AudioIsochronousEngine->GetAudioStreamPropertySet();
-
-    ///////////////////////////////////////////////////////////
-    //
-    // Define supported formats for the host pin.
-    //
-
-    //
-    // The raw processing mode list is associated with each single circuit
-    // by ACX. The driver uses this DDI to retrieve the built-in raw
-    // data-format list.
-    //
-    formatList = AcxPinGetRawDataFormatList(Pin);
+    ACXDATAFORMATLIST formatList = AcxPinGetRawDataFormatList(pin);
     RETURN_NTSTATUS_IF_TRUE(formatList == nullptr, STATUS_INSUFFICIENT_RESOURCES);
 
-    //
-    // Register ACXDATAFORMAT objects in ascending order to ensure that Windows correctly evaluates KSDATARANGE_AUDIO.
-    //
-    for (ULONG mask = 1, index = 0; mask != 0; mask <<= 1, index++)
+    // In ascending order, so that Windows correctly evaluates KSDATARANGE_AUDIO.
+    for (ULONG index = 0; index < c_SampleRateCount; ++index)
     {
-        if (mask & SupportedSampleRate)
+        if ((audioProperty.SupportedSampleRate & (1UL << index)) == 0)
         {
-            ULONG sampleRate = GetSampleRateFromIndex(index);
+            continue;
+        }
+        ACXDATAFORMAT                     format = nullptr;
+        KSDATAFORMAT_WAVEFORMATEXTENSIBLE waveFormat;
+        Ka6BuildWaveFormat(c_SampleRateList[index], c_PairChannels, waveFormat);
+        RETURN_NTSTATUS_IF_FAILED(AllocateFormat(&waveFormat, circuit, device, &format));
+        RETURN_NTSTATUS_IF_FAILED(AcxDataFormatListAddDataFormat(formatList, format));
 
-            ///////////////////////////////////////////////////////////
-            //
-            // Allocate the formats this circuit supports.
-            //
-            KSDATAFORMAT_WAVEFORMATEXTENSIBLE waveFormat;
-            Ka6BuildWaveFormat(sampleRate, Channels, waveFormat);
-            RETURN_NTSTATUS_IF_FAILED(AllocateFormat(&waveFormat, Circuit, Device, &acxDataFormat));
-
-            // The driver uses this DDI to add data formats to the raw
-            // processing mode list associated with the current circuit.
-            RETURN_NTSTATUS_IF_FAILED(AcxDataFormatListAddDataFormat(formatList, acxDataFormat));
-
-            if (sampleRate == audioStreamPropertySet.AudioProperty.SampleRate)
-            {
-                currentDataFormat = acxDataFormat;
-            }
+        if (c_SampleRateList[index] == audioProperty.SampleRate)
+        {
+            currentFormat = format;
         }
     }
 
     // ACX makes the first format in the list the default, which is the lowest sample rate.
     // Windows uses the default format for new endpoints, so set it to the format the device is running at.
-    if (currentDataFormat != nullptr)
+    if (currentFormat != nullptr)
     {
-        NTSTATUS assignStatus = AcxDataFormatListAssignDefaultDataFormat(formatList, currentDataFormat);
-        if (!NT_SUCCESS(assignStatus))
+        const NTSTATUS status = AcxDataFormatListAssignDefaultDataFormat(formatList, currentFormat);
+        if (!NT_SUCCESS(status))
         {
-            TraceEvents(TRACE_LEVEL_WARNING, TRACE_CIRCUIT, "%!FUNC! AcxDataFormatListAssignDefaultDataFormat failed, %!STATUS!", assignStatus);
+            TraceEvents(TRACE_LEVEL_WARNING, TRACE_CIRCUIT, "%!FUNC! AcxDataFormatListAssignDefaultDataFormat failed, %!STATUS!", status);
         }
     }
-    else
-    {
-        TraceEvents(TRACE_LEVEL_WARNING, TRACE_CIRCUIT, "%!FUNC! no supported format matches the current sample rate %u", audioStreamPropertySet.AudioProperty.SampleRate);
-    }
 
-    return status;
+    return STATUS_SUCCESS;
 }
 
 _Use_decl_annotations_
 NONPAGED_CODE_SEG
-VOID Codec_EvtPinContextCleanup(
-    WDFOBJECT WdfPin
+static VOID Ka6EvtPinCleanup(
+    WDFOBJECT pin
 )
-/*++
-
-Routine Description:
-
-    In this callback, it cleans up pin context.
-
-Arguments:
-
-    WdfDevice - WDF device object
-
-Return Value:
-
-    nullptr
-
---*/
 {
-    CODEC_PIN_CONTEXT * pinContext = GetCodecPinContext(WdfPin);
-    ASSERT(pinContext);
+    CODEC_PIN_CONTEXT * pinContext = GetCodecPinContext(pin);
 
     if (pinContext->AudioIsochronousEngine != nullptr)
     {
@@ -215,379 +185,299 @@ Return Value:
     }
 }
 
+// The host pin is the one Windows streams through, the bridge pin stands for the socket on the device.
 PAGED_CODE_SEG
 static NTSTATUS Ka6CreatePin(
+    _In_ bool                     isInput,
+    _In_ bool                     isHost,
     _In_ AudioIsochronousEngine * audioIsochronousEngine,
-    _In_ WDFDEVICE                device,
     _In_ ACXCIRCUIT               circuit,
-    _Out_ ACXPIN &                pin,
-    _In_ ACX_PIN_CONFIG &         config,
-    _In_ CODEC_PIN_TYPE           type,
-    _In_ ULONG                    deviceIndex,
-    _In_ ULONG                    channel,
-    _In_ ULONG                    channelsCount,
-    _In_ UCHAR                    channelNames,
-    _In_ UCHAR                    terminalId
+    _In_ ULONG                    pair,
+    _Out_ ACXPIN &                pin
 )
 {
+    ACX_PIN_CONFIG        config{};
+    ACX_PIN_CALLBACKS     callbacks{};
     WDF_OBJECT_ATTRIBUTES attributes{};
 
     PAGED_CODE();
 
-    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attributes, CODEC_PIN_CONTEXT);
-    attributes.EvtCleanupCallback = Codec_EvtPinContextCleanup;
-    attributes.ParentObject = circuit;
+    ACX_PIN_CONFIG_INIT(&config);
+    config.Id = pair * CodecPinCount + (isHost ? CodecHostPin : CodecBridgePin);
+    config.Type = (isInput == isHost) ? AcxPinTypeSource : AcxPinTypeSink;
+    if (isHost)
+    {
+        // The driver keeps one stream per endpoint, so the audio engine must reuse the open stream instead of adding one.
+        config.MaxStreams = 1;
+        config.Communication = AcxPinCommunicationSink;
+        config.Category = &KSCATEGORY_AUDIO;
+    }
+    else
+    {
+        // A speaker category would make Windows ignore the pin's name.
+        config.Communication = AcxPinCommunicationNone;
+        config.Category = isInput ? &KSNODETYPE_MICROPHONE : &KSNODETYPE_LINE_CONNECTOR;
 
+        ACX_PIN_CALLBACKS_INIT(&callbacks);
+        callbacks.EvtAcxPinRetrieveName = Ka6EvtPinRetrieveName;
+        config.PinCallbacks = &callbacks;
+    }
+
+    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attributes, CODEC_PIN_CONTEXT);
+    attributes.EvtCleanupCallback = Ka6EvtPinCleanup;
+    attributes.ParentObject = circuit;
     RETURN_NTSTATUS_IF_FAILED(AcxPinCreate(circuit, &attributes, &config, &pin));
 
     CODEC_PIN_CONTEXT * pinContext = GetCodecPinContext(pin);
-    ASSERT(pinContext);
-    pinContext->Device = device;
-    pinContext->CodecPinType = type;
-    pinContext->DeviceIndex = deviceIndex;
-    pinContext->Channel = channel;
-    pinContext->NumOfChannelsPerDevice = channelsCount;
+    pinContext->DeviceIndex = pair;
+    pinContext->FirstChannelName = static_cast<UCHAR>((isInput ? Layout.Input : Layout.Output).ChannelNames + pair * c_PairChannels);
     pinContext->AudioIsochronousEngine = audioIsochronousEngine;
     pinContext->AudioIsochronousEngine->AddRef();
-    pinContext->ChannelNames = channelNames;
-    pinContext->TerminalID = terminalId;
 
     return STATUS_SUCCESS;
 }
 
+// Names a socket after its two channels, from the names stored in the device.
 _Use_decl_annotations_
 PAGED_CODE_SEG
-NTSTATUS Codec_CreateRenderPin(
-    AudioIsochronousEngine * AudioIsochronousEngine,
-    WDFDEVICE                Device,
-    ACXCIRCUIT               Circuit,
-    ACXPIN &                 Pin,
-    ULONG                    Id,
-    ULONG                    DeviceIndex,
-    ULONG                    Channel,
-    ULONG                    ChannelsCount
-)
-{
-    ACX_PIN_CONFIG        pinCfg{};
-
-    PAGED_CODE();
-
-    ///////////////////////////////////////////////////////////
-    //
-    // Create Render Pin.
-    //
-
-    ACX_PIN_CONFIG_INIT(&pinCfg);
-    pinCfg.Id = Id;
-    pinCfg.Type = AcxPinTypeSink;
-    // The driver keeps one stream per endpoint, so the audio engine must reuse the open stream instead of adding one.
-    pinCfg.MaxStreams = 1;
-    pinCfg.Communication = AcxPinCommunicationSink;
-    pinCfg.Category = &KSCATEGORY_AUDIO;
-
-    return Ka6CreatePin(AudioIsochronousEngine, Device, Circuit, Pin, pinCfg, CodecPinTypeHost, DeviceIndex, Channel, ChannelsCount, 0, USBAudioConfiguration::InvalidID);
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS Codec_CreateBridgePin(
-    AudioIsochronousEngine * AudioIsochronousEngine,
-    WDFDEVICE                Device,
-    ACXCIRCUIT               Circuit,
-    ACXPIN &                 Pin,
-    ULONG                    Id,
-    ULONG                    DeviceIndex,
-    ULONG                    Channel,
-    ULONG                    ChannelsCount,
-    USHORT                   TerminalType,
-    UCHAR                    TerminalID
-)
-{
-    ACX_PIN_CONFIG        pinCfg{};
-    ACX_PIN_CALLBACKS     pinCallbacks{};
-    UCHAR                 channelNames = 0;
-
-    PAGED_CODE();
-
-    ///////////////////////////////////////////////////////////
-    //
-    // Create Device Bridge Pin.
-    //
-    ACX_PIN_CALLBACKS_INIT(&pinCallbacks);
-    channelNames = AudioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.ChannelNames;
-    pinCallbacks.EvtAcxPinRetrieveName = CodecR_EvtAcxPinRetrieveName;
-
-    ACX_PIN_CONFIG_INIT(&pinCfg);
-    pinCfg.Id = Id;
-    pinCfg.Type = AcxPinTypeSource;
-    pinCfg.Communication = AcxPinCommunicationNone;
-
-    //
-    // When category is KSNODETYPE_SPEAKER, the name given by
-    // EvtAcxPinRetrieveName is not used and becomes Speaker.
-    //
-    // To solve this problem, when category is KSNODETYPE_SPEAKER and
-    // the name of EvtAcxPinRetrieveName is valid, change it to
-    // KSNODETYPE_LINE_CONNECTOR.
-    //
-    if (IsEqualGUID(*ConvertTerminalType(TerminalType), KSNODETYPE_SPEAKER))
-    {
-        pinCfg.Category = &KSNODETYPE_LINE_CONNECTOR;
-    }
-    else
-    {
-        pinCfg.Category = ConvertTerminalType(TerminalType);
-    }
-
-    pinCfg.PinCallbacks = &pinCallbacks;
-
-    return Ka6CreatePin(AudioIsochronousEngine, Device, Circuit, Pin, pinCfg, CodecPinTypeDevice, DeviceIndex, Channel, ChannelsCount, channelNames, TerminalID);
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS Codec_CreateCaptureStreamingPin(
-    AudioIsochronousEngine * AudioIsochronousEngine,
-    WDFDEVICE                Device,
-    ACXCIRCUIT               Circuit,
-    ACXPIN &                 Pin,
-    ULONG                    Id,
-    ULONG                    DeviceIndex,
-    ULONG                    Channel,
-    ULONG                    ChannelsCount
-)
-{
-    ACX_PIN_CONFIG        pinCfg{};
-
-    PAGED_CODE();
-
-    ///////////////////////////////////////////////////////////
-    //
-    // Create capture streaming pin.
-    //
-    ACX_PIN_CONFIG_INIT(&pinCfg);
-    pinCfg.Id = Id;
-    pinCfg.Type = AcxPinTypeSource;
-    // The driver keeps one stream per endpoint, so the audio engine must reuse the open stream instead of adding one.
-    pinCfg.MaxStreams = 1;
-    pinCfg.Communication = AcxPinCommunicationSink;
-    pinCfg.Category = &KSCATEGORY_AUDIO;
-
-    return Ka6CreatePin(AudioIsochronousEngine, Device, Circuit, Pin, pinCfg, CodecPinTypeHost, DeviceIndex, Channel, ChannelsCount, 0, USBAudioConfiguration::InvalidID);
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS Codec_CreateCaptureEndpointPin(
-    AudioIsochronousEngine * AudioIsochronousEngine,
-    WDFDEVICE                Device,
-    ACXCIRCUIT               Circuit,
-    ACXPIN &                 Pin,
-    ULONG                    Id,
-    ULONG                    DeviceIndex,
-    ULONG                    Channel,
-    ULONG                    ChannelsCount,
-    USHORT                   TerminalType,
-    UCHAR                    TerminalID
-)
-{
-    ACX_PIN_CONFIG        pinCfg{};
-    ACX_PIN_CALLBACKS     pinCallbacks{};
-    UCHAR                 channelNames = 0;
-
-    PAGED_CODE();
-
-    ///////////////////////////////////////////////////////////
-    //
-    // Create capture endpoint pin.
-    //
-    ACX_PIN_CALLBACKS_INIT(&pinCallbacks);
-    channelNames = AudioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.ChannelNames;
-    pinCallbacks.EvtAcxPinRetrieveName = CodecC_EvtAcxPinRetrieveName;
-
-    ACX_PIN_CONFIG_INIT(&pinCfg);
-    pinCfg.Type = AcxPinTypeSink;
-    pinCfg.Id = Id;
-    pinCfg.Communication = AcxPinCommunicationNone;
-    pinCfg.Category = ConvertTerminalType(TerminalType);
-    pinCfg.PinCallbacks = &pinCallbacks;
-
-    return Ka6CreatePin(AudioIsochronousEngine, Device, Circuit, Pin, pinCfg, CodecPinTypeDevice, DeviceIndex, Channel, ChannelsCount, channelNames, TerminalID);
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-Codec_CreateStream(
-    bool            isInput,
-    WDFDEVICE       Device,
-    ACXCIRCUIT      Circuit,
+static NTSTATUS Ka6EvtPinRetrieveName(
     ACXPIN          Pin,
-    PACXSTREAM_INIT StreamInit,
-    ACXDATAFORMAT   StreamFormat
+    PUNICODE_STRING Name
 )
 {
-    NTSTATUS                status;
-    PDEVICE_CONTEXT         deviceContext;
-    WDF_OBJECT_ATTRIBUTES   attributes{};
-    ACXSTREAM               stream;
-    STREAMENGINE_CONTEXT *  streamContext;
-    ACX_STREAM_CALLBACKS    streamCallbacks;
-    ACX_RT_STREAM_CALLBACKS rtCallbacks;
-    CStreamEngine *         streamEngine = nullptr;
-    PCODEC_PIN_CONTEXT      pinContext;
-    CODEC_CIRCUIT_CONTEXT * circuitContext;
-    ACXDATAFORMAT           convertedDataFormat = nullptr;
+    WDFMEMORY      memory = nullptr;
+    PWSTR          channelName = nullptr;
+    UNICODE_STRING retrievedName{};
 
-    auto circuitCreateStreamScope = wil::scope_exit([&]() {
-        if (convertedDataFormat != nullptr)
+    PAGED_CODE();
+
+    RETURN_NTSTATUS_IF_FAILED(GetDeviceContext(AcxCircuitGetWdfDevice(AcxPinGetCircuit(Pin)))->UsbAudioConfiguration->GetStereoChannelName(GetCodecPinContext(Pin)->FirstChannelName, memory, channelName));
+
+    // ACX owns Name->Buffer (MAX_PATH WCHARs), so copy into it instead of replacing it.
+    RtlInitUnicodeString(&retrievedName, channelName);
+    const NTSTATUS status = RtlUnicodeStringCopy(Name, &retrievedName);
+    WdfObjectDelete(memory);
+
+    return status;
+}
+
+_Use_decl_annotations_
+PAGED_CODE_SEG
+static VOID Ka6EvtCircuitCleanup(
+    WDFOBJECT circuit
+)
+{
+    PAGED_CODE();
+
+    PCODEC_CIRCUIT_CONTEXT circuitContext = GetCircuitContext(circuit);
+
+    if (circuitContext->AudioIsochronousEngine != nullptr)
+    {
+        circuitContext->AudioIsochronousEngine->Release();
+        circuitContext->AudioIsochronousEngine = nullptr;
+    }
+}
+
+// Creates the playback or the recording circuit, which holds a host pin and a bridge pin for each stereo pair:
+//
+//   playback:   Windows -> host pin   -> bridge pin -> output sockets
+//   recording:  Windows <- host pin   <- bridge pin <- input sockets
+_Use_decl_annotations_
+PAGED_CODE_SEG
+NTSTATUS Codec_CreateCircuit(
+    bool                     isInput,
+    WDFDEVICE                device,
+    const UNICODE_STRING *   circuitName,
+    AudioIsochronousEngine * audioIsochronousEngine,
+    ACXCIRCUIT &             circuit
+)
+{
+    WDF_OBJECT_ATTRIBUTES          attributes{};
+    ACX_CIRCUIT_PNPPOWER_CALLBACKS powerCallbacks;
+
+    PAGED_CODE();
+
+    circuit = nullptr;
+
+    PACXCIRCUIT_INIT circuitInit = AcxCircuitInitAllocate(device);
+    RETURN_NTSTATUS_IF_TRUE(circuitInit == nullptr, STATUS_INSUFFICIENT_RESOURCES);
+
+    auto circuitInitScope = wil::scope_exit([&circuitInit]() {
+        if (circuitInit)
         {
-            WdfObjectDelete(convertedDataFormat);
-            convertedDataFormat = nullptr;
-        }
-        if (streamEngine != nullptr)
-        {
-            delete streamEngine;
-            streamEngine = nullptr;
+            AcxCircuitInitFree(circuitInit);
         }
     });
 
+    AcxCircuitInitSetComponentId(circuitInit, isInput ? &CODEC_CAPTURE_COMPONENT_GUID : &CODEC_RENDER_COMPONENT_GUID);
+    (VOID) AcxCircuitInitAssignName(circuitInit, circuitName);
+    AcxCircuitInitSetCircuitType(circuitInit, isInput ? AcxCircuitTypeCapture : AcxCircuitTypeRender);
+
+    ACX_CIRCUIT_PNPPOWER_CALLBACKS_INIT(&powerCallbacks);
+    powerCallbacks.EvtAcxCircuitPowerUp = Ka6EvtCircuitPowerUp;
+    powerCallbacks.EvtAcxCircuitPowerDown = Ka6EvtCircuitPowerDown;
+    AcxCircuitInitSetAcxCircuitPnpPowerCallbacks(circuitInit, &powerCallbacks);
+
+    RETURN_NTSTATUS_IF_FAILED(AcxCircuitInitAssignAcxCreateStreamCallback(circuitInit, isInput ? Ka6EvtCreateCaptureStream : Ka6EvtCreateRenderStream));
+    if (!isInput)
+    {
+        RETURN_NTSTATUS_IF_FAILED(AcxCircuitInitAssignProperties(circuitInit, s_CircuitPropertyItems, ARRAYSIZE(s_CircuitPropertyItems)));
+    }
+
+    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attributes, CODEC_CIRCUIT_CONTEXT);
+    attributes.EvtCleanupCallback = Ka6EvtCircuitCleanup;
+    RETURN_NTSTATUS_IF_FAILED(AcxCircuitCreate(device, &attributes, &circuitInit, &circuit));
+    circuitInitScope.release();
+
+    CODEC_CIRCUIT_CONTEXT * circuitContext = GetCircuitContext(circuit);
+    circuitContext->AudioIsochronousEngine = audioIsochronousEngine;
+    circuitContext->AudioIsochronousEngine->AddRef();
+
+    ACXPIN         pins[Layout.StereoPairs * CodecPinCount]{};
+    ACX_CONNECTION connections[Layout.StereoPairs]{};
+
+    for (ULONG pair = 0; pair < Layout.StereoPairs; ++pair)
+    {
+        const ULONG hostPin = pair * CodecPinCount + CodecHostPin;
+        const ULONG bridgePin = pair * CodecPinCount + CodecBridgePin;
+
+        RETURN_NTSTATUS_IF_FAILED(Ka6CreatePin(isInput, true, audioIsochronousEngine, circuit, pair, pins[hostPin]));
+        RETURN_NTSTATUS_IF_FAILED(Ka6CreatePin(isInput, false, audioIsochronousEngine, circuit, pair, pins[bridgePin]));
+        RETURN_NTSTATUS_IF_FAILED(Ka6AddJack(pins[bridgePin]));
+        RETURN_NTSTATUS_IF_FAILED(Ka6AddFormats(audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty, device, pins[hostPin], circuit));
+
+        ACX_CONNECTION_INIT(&connections[pair], circuit, circuit);
+        connections[pair].FromPin.Id = isInput ? bridgePin : hostPin;
+        connections[pair].ToPin.Id = isInput ? hostPin : bridgePin;
+    }
+
+    RETURN_NTSTATUS_IF_FAILED(AcxCircuitAddPins(circuit, pins, ARRAYSIZE(pins)));
+
+    return AcxCircuitAddConnections(circuit, connections, ARRAYSIZE(connections));
+}
+
+_Use_decl_annotations_
+PAGED_CODE_SEG
+static NTSTATUS Ka6EvtCircuitPowerUp(
+    WDFDEVICE device,
+    ACXCIRCUIT circuit,
+    WDF_POWER_DEVICE_STATE /* previousState */
+)
+{
     PAGED_CODE();
 
-    ACXDATAFORMAT selectedDataFormat = StreamFormat;
-    if (GetFormatTagFromAcxDataFormat(StreamFormat) != WAVE_FORMAT_EXTENSIBLE)
+    return Ka6AdvertiseBlocks(circuit, GetDeviceContext(device)->Ka6WindowsBuffering);
+}
+
+_Use_decl_annotations_
+PAGED_CODE_SEG
+static NTSTATUS Ka6EvtCircuitPowerDown(
+    WDFDEVICE /* device */,
+    ACXCIRCUIT /* circuit */,
+    WDF_POWER_DEVICE_STATE /* targetState */
+)
+{
+    PAGED_CODE();
+
+    return STATUS_SUCCESS;
+}
+
+PAGED_CODE_SEG
+static NTSTATUS Ka6CreateStream(
+    _In_ bool            isInput,
+    _In_ WDFDEVICE       device,
+    _In_ ACXCIRCUIT      circuit,
+    _In_ ACXPIN          pin,
+    _In_ PACXSTREAM_INIT streamInit,
+    _In_ ACXDATAFORMAT   streamFormat
+)
+{
+    ACX_STREAM_CALLBACKS    streamCallbacks;
+    ACX_RT_STREAM_CALLBACKS rtCallbacks;
+    WDF_OBJECT_ATTRIBUTES   attributes{};
+    ACXSTREAM               stream = nullptr;
+
+    PAGED_CODE();
+
+    AudioIsochronousEngine * audioIsochronousEngine = GetCircuitContext(circuit)->AudioIsochronousEngine;
+    const ULONG              deviceIndex = GetCodecPinContext(pin)->DeviceIndex;
+
+    // The older format structure can't say "24 bits in 4 bytes", which is all the KA6 has.
+    RETURN_NTSTATUS_IF_TRUE(AcxDataFormatGetWaveFormatExtensible(streamFormat) == nullptr, STATUS_NOT_SUPPORTED);
+
+    // An ASIO program decides the sample rate while it is open.
+    if (audioIsochronousEngine->HasAsioOwnership() && (AcxDataFormatGetSampleRate(streamFormat) != audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SampleRate))
     {
-        status = ConvertWaveFormatExToWaveFormatExtensible(Device, Circuit, StreamFormat, convertedDataFormat);
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "ConvertWaveFormatExToWaveFormatExtensible %!STATUS!", status);
-        if (!NT_SUCCESS(status))
-        {
-            return status;
-        }
-        selectedDataFormat = convertedDataFormat;
-    }
-    //
-    // From here on, use selectedDataFormat only. StreamFormat is cleared so that it is not used by mistake.
-    // This only clears the local copy of the parameter; StreamFormat is owned by ACX and must not be deleted by the driver.
-    //
-    StreamFormat = nullptr;
-
-    ASSERT(Circuit != nullptr);
-    circuitContext = GetCircuitContext(Circuit);
-    ASSERT(circuitContext);
-    ASSERT(circuitContext->AudioIsochronousEngine);
-
-    deviceContext = GetDeviceContext(Device);
-    ASSERT(deviceContext != nullptr);
-
-    pinContext = GetCodecPinContext(Pin);
-
-    if (circuitContext->AudioIsochronousEngine->HasAsioOwnership())
-    {
-        ACXDATAFORMAT dataFormat = nullptr;
-        ACXDATAFORMAT stereoDataFormat = nullptr;
-        auto          hasAsioOwnershipScope = wil::scope_exit([&]() {
-            if (stereoDataFormat != nullptr)
-            {
-                WdfObjectDelete(stereoDataFormat);
-                stereoDataFormat = nullptr;
-            }
-            if (dataFormat != nullptr)
-            {
-                WdfObjectDelete(dataFormat);
-                dataFormat = nullptr;
-            }
-        });
-
-        status = circuitContext->AudioIsochronousEngine->GetCurrentDataFormat(isInput, dataFormat);
-        RETURN_NTSTATUS_IF_FAILED(status);
-
-        RETURN_NTSTATUS_IF_FAILED(SplitAcxDataFormatByDeviceChannels(Device, Circuit, pinContext->NumOfChannelsPerDevice, stereoDataFormat, dataFormat));
-
-        if (!AcxDataFormatIsEqual(stereoDataFormat, selectedDataFormat))
-        {
-            status = STATUS_NOT_SUPPORTED;
-            TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Exit %!STATUS!", status);
-            return status;
-        }
+        return STATUS_NOT_SUPPORTED;
     }
 
-    //
-    // Init streaming callbacks.
-    //
     ACX_STREAM_CALLBACKS_INIT(&streamCallbacks);
     streamCallbacks.EvtAcxStreamPrepareHardware = EvtStreamPrepareHardware;
     streamCallbacks.EvtAcxStreamReleaseHardware = EvtStreamReleaseHardware;
     streamCallbacks.EvtAcxStreamRun = EvtStreamRun;
     streamCallbacks.EvtAcxStreamPause = EvtStreamPause;
+    RETURN_NTSTATUS_IF_FAILED(AcxStreamInitAssignAcxStreamCallbacks(streamInit, &streamCallbacks));
 
-    RETURN_NTSTATUS_IF_FAILED(AcxStreamInitAssignAcxStreamCallbacks(StreamInit, &streamCallbacks));
-
-    //
-    // Init RT streaming callbacks.
-    //
     ACX_RT_STREAM_CALLBACKS_INIT(&rtCallbacks);
     rtCallbacks.EvtAcxStreamGetHwLatency = EvtStreamGetHwLatency;
     rtCallbacks.EvtAcxStreamAllocateRtPackets = EvtStreamAllocateRtPackets;
     rtCallbacks.EvtAcxStreamFreeRtPackets = EvtStreamFreeRtPackets;
     if (isInput)
     {
-        rtCallbacks.EvtAcxStreamGetCapturePacket = CodecC_EvtStreamGetCapturePacket;
+        rtCallbacks.EvtAcxStreamGetCapturePacket = EvtStreamGetCapturePacket;
     }
     else
     {
-        rtCallbacks.EvtAcxStreamSetRenderPacket = CodecR_EvtStreamSetRenderPacket;
+        rtCallbacks.EvtAcxStreamSetRenderPacket = EvtStreamSetRenderPacket;
     }
     rtCallbacks.EvtAcxStreamGetCurrentPacket = EvtStreamGetCurrentPacket;
     rtCallbacks.EvtAcxStreamGetPresentationPosition = EvtStreamGetPresentationPosition;
+    RETURN_NTSTATUS_IF_FAILED(AcxStreamInitAssignAcxRtStreamCallbacks(streamInit, &rtCallbacks));
 
-    RETURN_NTSTATUS_IF_FAILED(AcxStreamInitAssignAcxRtStreamCallbacks(StreamInit, &rtCallbacks));
+    AcxStreamInitSetAcxRtStreamSupportsNotifications(streamInit);
 
-    //
-    // Buffer notifications are supported.
-    //
-    AcxStreamInitSetAcxRtStreamSupportsNotifications(StreamInit);
-
-    //
-    // Create the stream.
-    //
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attributes, STREAMENGINE_CONTEXT);
     attributes.EvtDestroyCallback = EvtStreamDestroy;
-    RETURN_NTSTATUS_IF_FAILED(AcxRtStreamCreate(Device, Circuit, &attributes, &StreamInit, &stream));
+    RETURN_NTSTATUS_IF_FAILED(AcxRtStreamCreate(device, circuit, &attributes, &streamInit, &stream));
 
-    if (convertedDataFormat != nullptr)
-    {
-        RETURN_NTSTATUS_IF_FAILED(DuplicateAcxDataFormat(Device, stream, selectedDataFormat, convertedDataFormat));
-    }
-
-    //
-    // Create the virtual streaming engine which will control
-    // streaming logic for the circuit.
-    //
-    if (isInput)
-    {
-        streamEngine = new (POOL_FLAG_NON_PAGED, DRIVER_TAG) CCaptureStreamEngine(deviceContext, circuitContext->AudioIsochronousEngine, stream, selectedDataFormat, pinContext->DeviceIndex, pinContext->Channel, pinContext->NumOfChannelsPerDevice);
-    }
-    else
-    {
-        streamEngine = new (POOL_FLAG_NON_PAGED, DRIVER_TAG) CRenderStreamEngine(deviceContext, circuitContext->AudioIsochronousEngine, stream, selectedDataFormat, pinContext->DeviceIndex, pinContext->Channel, pinContext->NumOfChannelsPerDevice, FALSE);
-    }
+    CStreamEngine * streamEngine = new (POOL_FLAG_NON_PAGED, DRIVER_TAG) CStreamEngine(isInput, audioIsochronousEngine, stream, streamFormat, deviceIndex, deviceIndex * c_PairChannels, c_PairChannels);
     RETURN_NTSTATUS_IF_TRUE(streamEngine == nullptr, STATUS_INSUFFICIENT_RESOURCES);
 
-    streamContext = GetStreamEngineContext(stream);
-    ASSERT(streamContext);
-    streamContext->StreamEngine = (PVOID)streamEngine;
-    streamContext->DeviceIndex = pinContext->DeviceIndex;
-    streamContext->Channel = pinContext->Channel;
-    streamContext->NumOfChannelsPerDevice = pinContext->NumOfChannelsPerDevice;
+    GetStreamEngineContext(stream)->StreamEngine = streamEngine;
 
-    streamEngine = nullptr;
+    return STATUS_SUCCESS;
+}
 
-    //
-    // Done.
-    //
+_Use_decl_annotations_
+PAGED_CODE_SEG
+static NTSTATUS Ka6EvtCreateRenderStream(
+    WDFDEVICE       device,
+    ACXCIRCUIT      circuit,
+    ACXPIN          pin,
+    PACXSTREAM_INIT streamInit,
+    ACXDATAFORMAT   streamFormat,
+    const GUID * /* signalProcessingMode */,
+    ACXOBJECTBAG /* varArguments */
+)
+{
+    PAGED_CODE();
 
-    status = STATUS_SUCCESS;
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Exit %!STATUS!", status);
+    return Ka6CreateStream(false, device, circuit, pin, streamInit, streamFormat);
+}
 
-    return status;
+_Use_decl_annotations_
+PAGED_CODE_SEG
+static NTSTATUS Ka6EvtCreateCaptureStream(
+    WDFDEVICE       device,
+    ACXCIRCUIT      circuit,
+    ACXPIN          pin,
+    PACXSTREAM_INIT streamInit,
+    ACXDATAFORMAT   streamFormat,
+    const GUID * /* signalProcessingMode */,
+    ACXOBJECTBAG /* varArguments */
+)
+{
+    PAGED_CODE();
+
+    return Ka6CreateStream(true, device, circuit, pin, streamInit, streamFormat);
 }

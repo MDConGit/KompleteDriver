@@ -5,21 +5,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    print_.cpp
-
-Abstract:
-
-    TBD
-
-Environment:
-
-    TBD
-
---*/
+// TBD
 
 #include "framework.h"
 #include "print_.h"

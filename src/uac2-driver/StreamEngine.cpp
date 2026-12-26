@@ -6,21 +6,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    StreamEngine.cpp - this module controls stream logic for USB Audio device
-
-Abstract:
-
-   This file contains the USB Audio device entry points and callbacks.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// One Windows stream: a program, or the Windows mixer, playing to or recording from a stereo pair.
 
 #include "Driver.h"
 #include "Device.h"
@@ -47,36 +33,19 @@ EXTERN_C_END
 _Use_decl_annotations_
 PAGED_CODE_SEG
 CStreamEngine::CStreamEngine(
-    BOOLEAN                  Input,
-    PDEVICE_CONTEXT          DeviceContext,
-    AudioIsochronousEngine * AudioIsochronousEngine,
-    ACXSTREAM                Stream,
-    ACXDATAFORMAT            StreamFormat,
-    ULONG                    DeviceIndex,
-    ULONG                    Channel,
-    ULONG                    NumOfChannelsPerDevice,
-    BOOL                     Offload
+    bool                     isInput,
+    AudioIsochronousEngine * audioIsochronousEngine,
+    ACXSTREAM                stream,
+    ACXDATAFORMAT            streamFormat,
+    ULONG                    deviceIndex,
+    ULONG                    channel,
+    ULONG                    channels
 )
-    : m_input(Input),
-      m_deviceContext(DeviceContext),
-      m_audioIsochronousEngine(AudioIsochronousEngine),
-      m_packetCount(0),
-      m_packetSize(0),
-      m_firstPacketOffset(0),
-      m_currentState(AcxStreamStateStop),
-      m_stream(Stream),
-      m_streamFormat(StreamFormat),
-      m_deviceIndex(DeviceIndex),
-      m_channel(Channel),
-      m_numOfChannelsPerDevice(NumOfChannelsPerDevice),
-      m_offload(Offload)
+    : m_input(isInput), m_audioIsochronousEngine(audioIsochronousEngine), m_stream(stream), m_streamFormat(streamFormat), m_deviceIndex(deviceIndex), m_channel(channel), m_channels(channels)
 {
     PAGED_CODE();
-    GUID ksDataFormatSubType = AcxDataFormatGetSubFormat(StreamFormat);
 
     m_audioIsochronousEngine->AddRef();
-
-    RtlZeroMemory(m_packets, sizeof(m_packets));
 
     // The packet position of this stream's endpoint is reset when the stream registers its packets
     // (RtPacketObject::SetRtPackets). Another stream may still be running on the endpoint here.
@@ -88,11 +57,7 @@ CStreamEngine::~CStreamEngine()
 {
     PAGED_CODE();
 
-    if (m_audioIsochronousEngine != nullptr)
-    {
-        m_audioIsochronousEngine->Release();
-        m_audioIsochronousEngine = nullptr;
-    }
+    m_audioIsochronousEngine->Release();
 }
 
 _Use_decl_annotations_
@@ -193,14 +158,11 @@ CStreamEngine::AllocateRtPackets(
         packetBuffer = nullptr;
     }
 
-    status = m_audioIsochronousEngine->StreamSetRtPackets(m_input, m_deviceIndex, m_packetTopAddresses, PacketCount, PacketSize, m_channel, m_numOfChannelsPerDevice);
+    status = m_audioIsochronousEngine->StreamSetRtPackets(m_input, m_deviceIndex, m_packetTopAddresses, PacketCount, PacketSize, m_channel, m_channels);
     IF_FAILED_JUMP(status, exit);
 
     *Packets = packets;
     packets = nullptr;
-    m_packetCount = PacketCount;
-    m_packetSize = PacketSize;
-    m_firstPacketOffset = firstPacketOffset;
 
 exit:
     if (packetBuffer)
@@ -211,7 +173,6 @@ exit:
     {
         FreeRtPackets(packets, PacketCount);
     }
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
     return status;
 }
 
@@ -248,36 +209,47 @@ PAGED_CODE_SEG
 NTSTATUS
 CStreamEngine::PrepareHardware()
 {
-    NTSTATUS status = STATUS_UNSUCCESSFUL;
+    NTSTATUS status = STATUS_SUCCESS;
 
     PAGED_CODE();
 
-    //
-    // If already in this state, do nothing.
-    //
-    if (m_currentState == AcxStreamStatePause)
+    auto prepareHardwareScope = wil::scope_exit([&]() {
+        if (!NT_SUCCESS(status))
+        {
+            m_audioIsochronousEngine->StreamReleaseHardware(m_input, m_deviceIndex, this);
+        }
+    });
+
+    if (m_currentState == AcxStreamStateStop)
     {
-        // Nothing to do.
-        status = STATUS_SUCCESS;
-        goto exit;
+        m_currentState = AcxStreamStatePause;
     }
+    RETURN_NTSTATUS_IF_TRUE_ACTION(m_currentState != AcxStreamStatePause, status = STATUS_INVALID_STATE_TRANSITION, status);
 
-    if (m_currentState != AcxStreamStateStop)
-    {
-        // Error out.
-        status = STATUS_INVALID_STATE_TRANSITION;
-        goto exit;
-    }
+    status = m_audioIsochronousEngine->StreamPrepareHardware(m_input, m_deviceIndex, this);
+    RETURN_NTSTATUS_IF_FAILED(status);
 
     //
-    // Stop to Pause.
+    // Apply the stream data format to the device here, not in Run().
     //
+    // - When the user changes the Default Format in the Sound control panel
+    //   and presses Apply, only EvtAcxStreamPrepareHardware is called
+    //   (EvtAcxStreamRun is not). Applying the format here updates the device
+    //   at that point, and the other pins sharing the device are notified via
+    //   AcxPinNotifyDataFormatChange.
+    // - Some devices mute their output for several seconds after a sample
+    //   rate change. Deferring the change to Run() would mute the beginning
+    //   of playback.
+    //
+    // StreamSetDataFormat() does not reconfigure the shared device if the
+    // requested format already matches the current device format; it only
+    // updates the per-direction RT packet format. While ASIO owns the device,
+    // a different format is rejected with STATUS_NOT_SUPPORTED. StreamRun()
+    // verifies that the device format still matches this stream's format
+    // before starting.
+    //
+    status = m_audioIsochronousEngine->StreamSetDataFormat(m_input, m_deviceIndex, m_streamFormat);
 
-    m_currentState = AcxStreamStatePause;
-    status = STATUS_SUCCESS;
-
-exit:
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
     return status;
 }
 
@@ -288,24 +260,10 @@ CStreamEngine::ReleaseHardware()
 {
     PAGED_CODE();
 
-    //
-    // If already in this state, do nothing.
-    //
-    if (m_currentState == AcxStreamStateStop)
-    {
-        // Nothing to do.
-        goto exit;
-    }
-
-    //
-    // Just assert we are in the correct state.
-    // On the way down we always want to succeed.
-    //
-    ASSERT(m_currentState == AcxStreamStatePause);
-
+    m_audioIsochronousEngine->StreamResetCurrentPacket(m_input, m_deviceIndex);
+    m_audioIsochronousEngine->StreamReleaseHardware(m_input, m_deviceIndex, this);
     m_currentState = AcxStreamStateStop;
 
-exit:
     return STATUS_SUCCESS;
 }
 
@@ -342,7 +300,6 @@ CStreamEngine::Pause()
     status = m_audioIsochronousEngine->StreamPause(m_input, m_deviceIndex);
 
 exit:
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
     return status;
 }
 
@@ -379,7 +336,6 @@ CStreamEngine::Run()
     status = STATUS_SUCCESS;
 
 exit:
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
     return status;
 }
 
@@ -433,247 +389,58 @@ CStreamEngine::GetCurrentPacket(
     PULONG CurrentPacket
 )
 {
-    NTSTATUS status = STATUS_SUCCESS;
-
     PAGED_CODE();
 
-    status = m_audioIsochronousEngine->StreamGetCurrentPacket(m_input, m_deviceIndex, CurrentPacket);
-
-    return status;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-CRenderStreamEngine::CRenderStreamEngine(
-    PDEVICE_CONTEXT          DeviceContext,
-    AudioIsochronousEngine * AudioIsochronousEngine,
-    ACXSTREAM                Stream,
-    ACXDATAFORMAT            StreamFormat,
-    ULONG                    DeviceIndex,
-    ULONG                    Channel,
-    ULONG                    NumOfChannelsPerDevice,
-    BOOL                     Offload
-)
-    : CStreamEngine(FALSE, DeviceContext, AudioIsochronousEngine, Stream, StreamFormat, DeviceIndex, Channel, NumOfChannelsPerDevice, Offload)
-{
-    PAGED_CODE();
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-CRenderStreamEngine::~CRenderStreamEngine()
-{
-    PAGED_CODE();
+    return m_audioIsochronousEngine->StreamGetCurrentPacket(m_input, m_deviceIndex, CurrentPacket);
 }
 
 _Use_decl_annotations_
 PAGED_CODE_SEG
 NTSTATUS
-CRenderStreamEngine::PrepareHardware()
-{
-    NTSTATUS status = STATUS_SUCCESS;
-
-    PAGED_CODE();
-
-    auto prepareHardwareScope = wil::scope_exit([&]() {
-        if (!NT_SUCCESS(status))
-        {
-            m_audioIsochronousEngine->StreamReleaseHardware(false, m_deviceIndex, this);
-        }
-    });
-
-    status = CStreamEngine::PrepareHardware();
-    RETURN_NTSTATUS_IF_FAILED(status);
-
-    status = m_audioIsochronousEngine->StreamPrepareHardware(false, m_deviceIndex, this);
-    RETURN_NTSTATUS_IF_FAILED(status);
-
-    //
-    // Apply the stream data format to the device here, not in Run().
-    //
-    // - When the user changes the Default Format in the Sound control panel
-    //   and presses Apply, only EvtAcxStreamPrepareHardware is called
-    //   (EvtAcxStreamRun is not). Applying the format here updates the device
-    //   at that point, and the other pins sharing the device are notified via
-    //   AcxPinNotifyDataFormatChange.
-    // - Some devices mute their output for several seconds after a sample
-    //   rate change. Deferring the change to Run() would mute the beginning
-    //   of playback.
-    //
-    // StreamSetDataFormat() does not reconfigure the shared device if the
-    // requested format already matches the current device format; it only
-    // updates the per-direction RT packet format. While ASIO owns the device,
-    // a different format is rejected with STATUS_NOT_SUPPORTED. StreamRun()
-    // verifies that the device format still matches this stream's format
-    // before starting.
-    //
-    status = m_audioIsochronousEngine->StreamSetDataFormat(m_input, m_deviceIndex, m_streamFormat);
-    RETURN_NTSTATUS_IF_FAILED(status);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
-    return status;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-CRenderStreamEngine::ReleaseHardware()
-{
-    PAGED_CODE();
-
-    m_audioIsochronousEngine->StreamResetCurrentPacket(false, m_deviceIndex);
-    m_audioIsochronousEngine->StreamReleaseHardware(false, m_deviceIndex, this);
-
-    return CStreamEngine::ReleaseHardware();
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-CRenderStreamEngine::SetRenderPacket(
+CStreamEngine::SetRenderPacket(
     ULONG Packet,
     ULONG Flags,
     ULONG EosPacketLength
 )
 {
-    NTSTATUS status = STATUS_SUCCESS;
-    ULONG    currentPacket;
+    ULONG currentPacket = 0;
 
     PAGED_CODE();
 
-    status = m_audioIsochronousEngine->StreamGetCurrentPacket(m_input, m_deviceIndex, &currentPacket);
+    const NTSTATUS status = m_audioIsochronousEngine->StreamGetCurrentPacket(m_input, m_deviceIndex, &currentPacket);
     if (!NT_SUCCESS(status))
     {
-        goto SetRenderPacket_Exit;
+        return status;
     }
 
     m_audioIsochronousEngine->Ka6StreamSetWrittenPacket(m_deviceIndex, Packet, Flags, EosPacketLength);
 
+    // Not logged as errors: Windows expects these answers.
     if (Packet <= currentPacket)
     {
-        status = STATUS_DATA_LATE_ERROR;
+        return STATUS_DATA_LATE_ERROR;
     }
-    else if (Packet > currentPacket + 1)
+    if (Packet > currentPacket + 1)
     {
-        status = STATUS_DATA_OVERRUN;
+        return STATUS_DATA_OVERRUN;
     }
-
-SetRenderPacket_Exit:
-
-    return status;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-CCaptureStreamEngine::CCaptureStreamEngine(
-    PDEVICE_CONTEXT          DeviceContext,
-    AudioIsochronousEngine * AudioIsochronousEngine,
-    ACXSTREAM                Stream,
-    ACXDATAFORMAT            StreamFormat,
-    ULONG                    DeviceIndex,
-    ULONG                    Channel,
-    ULONG                    NumOfChannelsPerDevice
-)
-    : CStreamEngine(TRUE, DeviceContext, AudioIsochronousEngine, Stream, StreamFormat, DeviceIndex, Channel, NumOfChannelsPerDevice, FALSE)
-{
-    PAGED_CODE();
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-CCaptureStreamEngine::~CCaptureStreamEngine()
-{
-    PAGED_CODE();
+    return STATUS_SUCCESS;
 }
 
 _Use_decl_annotations_
 PAGED_CODE_SEG
 NTSTATUS
-CCaptureStreamEngine::PrepareHardware()
-{
-    NTSTATUS              status = STATUS_SUCCESS;
-    PWAVEFORMATEXTENSIBLE pwfext = nullptr;
-
-    PAGED_CODE();
-
-    auto prepareHardwareScope = wil::scope_exit([&]() {
-        if (!NT_SUCCESS(status))
-        {
-            m_audioIsochronousEngine->StreamReleaseHardware(true, m_deviceIndex, this);
-        }
-    });
-
-    status = CStreamEngine::PrepareHardware();
-    RETURN_NTSTATUS_IF_FAILED(status);
-
-    status = m_audioIsochronousEngine->StreamPrepareHardware(true, m_deviceIndex, this);
-    RETURN_NTSTATUS_IF_FAILED(status);
-
-    pwfext = (PWAVEFORMATEXTENSIBLE)AcxDataFormatGetWaveFormatExtensible(m_streamFormat);
-    if (pwfext == nullptr)
-    {
-        // Cannot initialize reader or generator with a format that's not understood
-        status = STATUS_NO_MATCH;
-        RETURN_NTSTATUS_IF_FAILED(status);
-    }
-
-    //
-    // Apply the stream data format to the device here, not in Run().
-    //
-    // - When the user changes the Default Format in the Sound control panel
-    //   and presses Apply, only EvtAcxStreamPrepareHardware is called
-    //   (EvtAcxStreamRun is not). Applying the format here updates the device
-    //   at that point, and the other pins sharing the device are notified via
-    //   AcxPinNotifyDataFormatChange.
-    // - Some devices mute their output for several seconds after a sample
-    //   rate change. Deferring the change to Run() would mute the beginning
-    //   of playback.
-    //
-    // StreamSetDataFormat() does not reconfigure the shared device if the
-    // requested format already matches the current device format; it only
-    // updates the per-direction RT packet format. While ASIO owns the device,
-    // a different format is rejected with STATUS_NOT_SUPPORTED. StreamRun()
-    // verifies that the device format still matches this stream's format
-    // before starting.
-    //
-    status = m_audioIsochronousEngine->StreamSetDataFormat(m_input, m_deviceIndex, m_streamFormat);
-    RETURN_NTSTATUS_IF_FAILED(status);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
-    return status;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-CCaptureStreamEngine::ReleaseHardware()
-{
-    PAGED_CODE();
-
-    m_audioIsochronousEngine->StreamResetCurrentPacket(true, m_deviceIndex);
-    m_audioIsochronousEngine->StreamReleaseHardware(true, m_deviceIndex, this);
-
-    return CStreamEngine::ReleaseHardware();
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-CCaptureStreamEngine::GetCapturePacket(
+CStreamEngine::GetCapturePacket(
     ULONG *     LastCapturePacket,
     ULONGLONG * QPCPacketStart,
     BOOLEAN *   MoreData
 )
 {
-    NTSTATUS status = STATUS_SUCCESS;
-
     PAGED_CODE();
-
-    status = m_audioIsochronousEngine->StreamGetCapturePacket(m_deviceIndex, LastCapturePacket, QPCPacketStart);
 
     *MoreData = FALSE;
 
-    return status;
+    return m_audioIsochronousEngine->StreamGetCapturePacket(m_deviceIndex, LastCapturePacket, QPCPacketStart);
 }
 
 _Use_decl_annotations_
@@ -693,222 +460,141 @@ CStreamEngine::GetCurrentState()
     return m_currentState;
 }
 
+// The functions Windows calls. Each one passes the call on to the stream's object.
+
 NONPAGED_CODE_SEG
 VOID EvtStreamDestroy(
     _In_ WDFOBJECT Object
 )
 {
-    // PAGED_CODE();
+    PSTREAMENGINE_CONTEXT context = GetStreamEngineContext(Object);
 
-    PSTREAMENGINE_CONTEXT context;
-    CStreamEngine *       streamEngine = nullptr;
-
-    context = GetStreamEngineContext((ACXSTREAM)Object);
-
-    streamEngine = (CStreamEngine *)context->StreamEngine;
+    delete context->StreamEngine;
     context->StreamEngine = nullptr;
-    delete streamEngine;
 }
 
 PAGED_CODE_SEG
-NTSTATUS
-EvtStreamGetHwLatency(
+NTSTATUS EvtStreamGetHwLatency(
     _In_ ACXSTREAM Stream,
-    _Out_ ULONG *  FifoSize,
-    _Out_ ULONG *  Delay
+    _Out_ ULONG * FifoSize,
+    _Out_ ULONG * Delay
 )
 {
-    PSTREAMENGINE_CONTEXT context;
-    CStreamEngine *       streamEngine = nullptr;
-
     PAGED_CODE();
 
-    context = GetStreamEngineContext(Stream);
-
-    streamEngine = (CStreamEngine *)context->StreamEngine;
-
-    return streamEngine->GetHWLatency(FifoSize, Delay);
+    return GetStreamEngineContext(Stream)->StreamEngine->GetHWLatency(FifoSize, Delay);
 }
 
 PAGED_CODE_SEG
-NTSTATUS
-EvtStreamAllocateRtPackets(
-    _In_ ACXSTREAM        Stream,
-    _In_ ULONG            PacketCount,
-    _In_ ULONG            PacketSize,
+NTSTATUS EvtStreamAllocateRtPackets(
+    _In_ ACXSTREAM Stream,
+    _In_ ULONG PacketCount,
+    _In_ ULONG PacketSize,
     _Out_ PACX_RTPACKET * Packets
 )
 {
-    PSTREAMENGINE_CONTEXT context;
-    CStreamEngine *       streamEngine = nullptr;
-
     PAGED_CODE();
 
-    context = GetStreamEngineContext(Stream);
-
-    streamEngine = (CStreamEngine *)context->StreamEngine;
-
-    NTSTATUS status = streamEngine->AllocateRtPackets(PacketCount, PacketSize, Packets);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
-
-    return status;
+    return GetStreamEngineContext(Stream)->StreamEngine->AllocateRtPackets(PacketCount, PacketSize, Packets);
 }
 
 PAGED_CODE_SEG
 VOID EvtStreamFreeRtPackets(
-    _In_ ACXSTREAM     Stream,
-    _In_ PACX_RTPACKET Packets,
-    _In_ ULONG         PacketCount
-)
-{
-    PSTREAMENGINE_CONTEXT context;
-    CStreamEngine *       streamEngine = nullptr;
-
-    PAGED_CODE();
-
-    context = GetStreamEngineContext(Stream);
-
-    streamEngine = (CStreamEngine *)context->StreamEngine;
-
-    streamEngine->FreeRtPackets(Packets, PacketCount);
-}
-
-PAGED_CODE_SEG
-NTSTATUS
-EvtStreamPrepareHardware(
-    _In_ ACXSTREAM Stream
-)
-{
-    PSTREAMENGINE_CONTEXT context;
-    CStreamEngine *       streamEngine = nullptr;
-    NTSTATUS              status = STATUS_SUCCESS;
-
-    PAGED_CODE();
-
-    context = GetStreamEngineContext(Stream);
-
-    streamEngine = (CStreamEngine *)context->StreamEngine;
-
-    status = streamEngine->PrepareHardware();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
-
-    return status;
-}
-
-PAGED_CODE_SEG
-NTSTATUS
-EvtStreamReleaseHardware(
-    _In_ ACXSTREAM Stream
-)
-{
-    PSTREAMENGINE_CONTEXT context;
-    CStreamEngine *       streamEngine = nullptr;
-
-    PAGED_CODE();
-
-    context = GetStreamEngineContext(Stream);
-
-    {
-    }
-
-    streamEngine = (CStreamEngine *)context->StreamEngine;
-
-    NTSTATUS status = streamEngine->ReleaseHardware();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
-
-    return status;
-}
-
-PAGED_CODE_SEG
-NTSTATUS
-EvtStreamRun(
-    _In_ ACXSTREAM Stream
-)
-{
-    PSTREAMENGINE_CONTEXT context;
-    CStreamEngine *       streamEngine = nullptr;
-
-    PAGED_CODE();
-
-    context = GetStreamEngineContext(Stream);
-
-    streamEngine = (CStreamEngine *)context->StreamEngine;
-
-    NTSTATUS status = streamEngine->Run();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
-
-    return status;
-}
-
-PAGED_CODE_SEG
-NTSTATUS
-EvtStreamPause(
-    _In_ ACXSTREAM Stream
-)
-{
-    PSTREAMENGINE_CONTEXT context;
-    CStreamEngine *       streamEngine = nullptr;
-
-    PAGED_CODE();
-
-    context = GetStreamEngineContext(Stream);
-
-    streamEngine = (CStreamEngine *)context->StreamEngine;
-
-    NTSTATUS status = streamEngine->Pause();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
-
-    return status;
-}
-
-PAGED_CODE_SEG
-NTSTATUS
-EvtStreamGetCurrentPacket(
     _In_ ACXSTREAM Stream,
-    _Out_ PULONG   CurrentPacket
+    _In_ PACX_RTPACKET Packets,
+    _In_ ULONG PacketCount
 )
 {
-    PSTREAMENGINE_CONTEXT context;
-    CStreamEngine *       streamEngine = nullptr;
-
     PAGED_CODE();
 
-    context = GetStreamEngineContext(Stream);
-
-    streamEngine = static_cast<CStreamEngine *>(context->StreamEngine);
-
-    NTSTATUS status = streamEngine->GetCurrentPacket(CurrentPacket);
-
-    return status;
+    GetStreamEngineContext(Stream)->StreamEngine->FreeRtPackets(Packets, PacketCount);
 }
 
 PAGED_CODE_SEG
-NTSTATUS
-EvtStreamGetPresentationPosition(
-    _In_ ACXSTREAM   Stream,
+NTSTATUS EvtStreamPrepareHardware(
+    _In_ ACXSTREAM Stream
+)
+{
+    PAGED_CODE();
+
+    return GetStreamEngineContext(Stream)->StreamEngine->PrepareHardware();
+}
+
+PAGED_CODE_SEG
+NTSTATUS EvtStreamReleaseHardware(
+    _In_ ACXSTREAM Stream
+)
+{
+    PAGED_CODE();
+
+    return GetStreamEngineContext(Stream)->StreamEngine->ReleaseHardware();
+}
+
+PAGED_CODE_SEG
+NTSTATUS EvtStreamRun(
+    _In_ ACXSTREAM Stream
+)
+{
+    PAGED_CODE();
+
+    return GetStreamEngineContext(Stream)->StreamEngine->Run();
+}
+
+PAGED_CODE_SEG
+NTSTATUS EvtStreamPause(
+    _In_ ACXSTREAM Stream
+)
+{
+    PAGED_CODE();
+
+    return GetStreamEngineContext(Stream)->StreamEngine->Pause();
+}
+
+PAGED_CODE_SEG
+NTSTATUS EvtStreamGetCurrentPacket(
+    _In_ ACXSTREAM Stream,
+    _Out_ PULONG CurrentPacket
+)
+{
+    PAGED_CODE();
+
+    return GetStreamEngineContext(Stream)->StreamEngine->GetCurrentPacket(CurrentPacket);
+}
+
+PAGED_CODE_SEG
+NTSTATUS EvtStreamGetPresentationPosition(
+    _In_ ACXSTREAM Stream,
     _Out_ PULONGLONG PositionInBlocks,
     _Out_ PULONGLONG QPCPosition
 )
 {
-    PSTREAMENGINE_CONTEXT context;
-    CStreamEngine *       streamEngine = nullptr;
-
     PAGED_CODE();
 
-    context = GetStreamEngineContext(Stream);
-
-    streamEngine = static_cast<CStreamEngine *>(context->StreamEngine);
-
-    NTSTATUS status = streamEngine->GetPresentationPosition(PositionInBlocks, QPCPosition);
-
-    return status;
+    return GetStreamEngineContext(Stream)->StreamEngine->GetPresentationPosition(PositionInBlocks, QPCPosition);
 }
 
-// ======================================================================
+PAGED_CODE_SEG
+NTSTATUS EvtStreamSetRenderPacket(
+    _In_ ACXSTREAM Stream,
+    _In_ ULONG Packet,
+    _In_ ULONG Flags,
+    _In_ ULONG EosPacketLength
+)
+{
+    PAGED_CODE();
 
-// ======================================================================
+    return GetStreamEngineContext(Stream)->StreamEngine->SetRenderPacket(Packet, Flags, EosPacketLength);
+}
+
+PAGED_CODE_SEG
+NTSTATUS EvtStreamGetCapturePacket(
+    _In_ ACXSTREAM Stream,
+    _Out_ ULONG * LastCapturePacket,
+    _Out_ ULONGLONG * QPCPacketStart,
+    _Out_ BOOLEAN * MoreData
+)
+{
+    PAGED_CODE();
+
+    return GetStreamEngineContext(Stream)->StreamEngine->GetCapturePacket(LastCapturePacket, QPCPacketStart, MoreData);
+}

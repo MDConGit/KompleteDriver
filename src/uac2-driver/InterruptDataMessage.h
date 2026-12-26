@@ -6,21 +6,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    InterruptDataMessage.h
-
-Abstract:
-
-    Defines the process to respond to an interrupt data message.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// Defines the process to respond to an interrupt data message.
 
 #ifndef _INTERRUPT_DATA_MESSAGE_H_
 #define _INTERRUPT_DATA_MESSAGE_H_

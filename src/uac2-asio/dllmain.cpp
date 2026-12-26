@@ -6,21 +6,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    dllmain.cpp
-
-Abstract:
-
-    TBD
-
-Environment:
-
-    TBD
-
---*/
+// TBD
 
 // dllmain.cpp : Defines the entry point for the DLL application.
 #include <windows.h>

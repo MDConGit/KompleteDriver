@@ -5,25 +5,11 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    USBAudioConfiguration.h
-
-Abstract:
-
-    The Komplete Audio 6's audio layout, and the requests that set its clock and sample rate.
-
-    The layout never changes, so it is written down here instead of being worked out from the USB
-    descriptors. USBAudioConfiguration::ParseDescriptors checks that the device really has it.
-    docs/ka6-descriptor.txt in the project folder has the full descriptors.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// The Komplete Audio 6's audio layout, and the requests that set its clock and sample rate.
+//
+// The layout never changes, so it is written down here instead of being worked out from the USB
+// descriptors. USBAudioConfiguration::ParseDescriptors checks that the device really has it.
+// docs/ka6-descriptor.txt in the project folder has the full descriptors.
 
 #ifndef _USB_AUDIO_CONFIGURATION_H_
 #define _USB_AUDIO_CONFIGURATION_H_
@@ -103,12 +89,6 @@ class USBAudioStreamInterfaceGroup
 class USBAudioConfiguration
 {
   public:
-    enum
-    {
-        InvalidID = 0x00,
-        InvalidString = 0x00,
-    };
-
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     USBAudioConfiguration(
@@ -134,19 +114,18 @@ class USBAudioConfiguration
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    NTSTATUS GetChannelName(
-        _In_ UCHAR        channelNames,
-        _In_ ULONG        channel,
-        _Out_ WDFMEMORY & channelMemory,
-        _Out_ PWSTR &     channelName
+    NTSTATUS
+    GetStringDescriptor(
+        _In_ UCHAR        index,
+        _Out_ WDFMEMORY & memory,
+        _Out_ PWSTR &     string
     );
 
     // "Input 1" and "Input 2" become "Input 1/2".
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     NTSTATUS GetStereoChannelName(
-        _In_ UCHAR        channelNames,
-        _In_ ULONG        channel,
+        _In_ UCHAR        firstName,
         _Out_ WDFMEMORY & memory,
         _Out_ PWSTR &     channelName
     );
@@ -172,15 +151,6 @@ class USBAudioConfiguration
     PAGED_CODE_SEG
     static NTSTATUS CheckLayout(
         _In_ PUSB_CONFIGURATION_DESCRIPTOR usbConfigurationDescriptor
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    GetStringDescriptor(
-        _In_ UCHAR        index,
-        _Out_ WDFMEMORY & memory,
-        _Out_ PWSTR &     string
     );
 
     PDEVICE_CONTEXT              m_deviceContext{nullptr};

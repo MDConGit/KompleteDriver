@@ -6,21 +6,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    StreamObject.cpp
-
-Abstract:
-
-    Implement a class to manage USB streaming.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// Implement a class to manage USB streaming.
 
 #include "Driver.h"
 #include "Device.h"
@@ -47,15 +33,12 @@ PAGED_CODE_SEG
 StreamObject * StreamObject::Create(
     PDEVICE_CONTEXT          deviceContext,
     AudioIsochronousEngine * audioIsochronousEngine,
-    const StreamStatuses     ioStable,
-    const StreamStatuses     ioStreaming,
-    const StreamStatuses     ioSteady,
     const ULONG              maxIrpNumber
 )
 {
     PAGED_CODE();
 
-    StreamObject * streamObject = new (POOL_FLAG_NON_PAGED, DRIVER_TAG) StreamObject(deviceContext, audioIsochronousEngine, ioStable, ioStreaming, ioSteady, maxIrpNumber);
+    StreamObject * streamObject = new (POOL_FLAG_NON_PAGED, DRIVER_TAG) StreamObject(deviceContext, audioIsochronousEngine, maxIrpNumber);
 
     if ((streamObject != nullptr) && ((streamObject->m_positionSpinLock == nullptr) || (streamObject->m_packetSpinLock == nullptr)))
     {
@@ -71,12 +54,9 @@ PAGED_CODE_SEG
 StreamObject::StreamObject(
     PDEVICE_CONTEXT          deviceContext,
     AudioIsochronousEngine * audioIsochronousEngine,
-    const StreamStatuses     ioStable,
-    const StreamStatuses     ioStreaming,
-    const StreamStatuses     ioSteady,
     const ULONG              maxIrpNumber
 )
-    : m_deviceContext(deviceContext), m_audioIsochronousEngine(audioIsochronousEngine), c_ioStable(ioStable), c_ioStreaming(ioStreaming), c_ioSteady(ioSteady), c_maxIrpNumber(maxIrpNumber)
+    : m_deviceContext(deviceContext), m_audioIsochronousEngine(audioIsochronousEngine), c_maxIrpNumber(maxIrpNumber)
 {
     WDF_OBJECT_ATTRIBUTES attributes;
     NTSTATUS              status;
@@ -214,47 +194,17 @@ NTSTATUS StreamObject::WaitForPendingRequests()
         status = STATUS_IO_TIMEOUT;
     }
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
-
     return status;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-void StreamObject::ResetNextMeasureFrames(
-    LONG inputMeasureFrames,
-    LONG outputMeasureFrames
-)
-{
-    PAGED_CODE();
-
-    m_inputProcessedFrames = 0;
-    m_inputBytesLastOneSec = 0;
-    m_outputProcessedFrames = 0;
-    m_outputBytesLastOneSec = 0;
-
-    m_inputNextMeasureFrames = inputMeasureFrames;
-    m_outputNextMeasureFrames = outputMeasureFrames;
 }
 
 _Use_decl_annotations_
 NONPAGED_CODE_SEG
 void StreamObject::SetStartIsoFrame(
-    ULONG currentFrame,
-    LONG  outputFrameDelay
+    ULONG currentFrame
 )
 {
     WdfSpinLockAcquire(m_positionSpinLock);
     m_inputNextIsoFrame = m_outputNextIsoFrame = currentFrame;
-
-    if (outputFrameDelay >= 0)
-    {
-        m_outputNextIsoFrame += outputFrameDelay;
-    }
-    else
-    {
-        m_inputNextIsoFrame += (ULONG)(0 - outputFrameDelay);
-    }
 
     WdfSpinLockRelease(m_positionSpinLock);
 }
@@ -450,7 +400,6 @@ StreamObject::CancelRequestAll()
         }
     }
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
     return status;
 }
 
@@ -461,9 +410,7 @@ void StreamObject::ResetIsoRequestCompletionTime()
     PAGED_CODE();
 
     m_inputIsoRequestCompletionTime.LastTimeUs = 0ULL;
-    m_inputIsoRequestCompletionTime.LastPeriodUs = 0ULL;
     m_outputIsoRequestCompletionTime.LastTimeUs = 0ULL;
-    m_outputIsoRequestCompletionTime.LastPeriodUs = 0ULL;
 }
 
 // The first time a Complete Request is made, 0 is returned as the interval time.
@@ -473,7 +420,6 @@ void StreamObject::CompleteRequest(
     const IsoDirection direction,
     const ULONGLONG    currentTimeUs,
     const ULONGLONG    qpcPosition,
-    ULONGLONG &        periodUs,
     ULONGLONG &        periodQPCPosition
 )
 {
@@ -489,71 +435,10 @@ void StreamObject::CompleteRequest(
         m_deviceContext->ErrorStatistics->LogErrorOccurrence(ErrorStatus::DropoutDetectedElapsedTime, (ULONG)(timeDiffUs - thresholdUs));
     }
 
-    if (isoRequestCompletionTime.LastTimeUs == 0ULL)
-    {
-        isoRequestCompletionTime.LastPeriodUs = 0ULL;
-        isoRequestCompletionTime.LastPeriodQPCPosition = 0ULL;
-    }
-    else
-    {
-        isoRequestCompletionTime.LastPeriodUs = currentTimeUs - isoRequestCompletionTime.LastTimeUs;
-        isoRequestCompletionTime.LastPeriodQPCPosition = qpcPosition - isoRequestCompletionTime.LastQPCPosition;
-    }
+    periodQPCPosition = (lastTimeUs == 0ULL) ? 0ULL : (qpcPosition - isoRequestCompletionTime.LastQPCPosition);
 
     isoRequestCompletionTime.LastTimeUs = currentTimeUs;
     isoRequestCompletionTime.LastQPCPosition = qpcPosition;
-
-    periodUs = isoRequestCompletionTime.LastPeriodUs;
-    periodQPCPosition = isoRequestCompletionTime.LastPeriodQPCPosition;
-}
-
-_Use_decl_annotations_
-NONPAGED_CODE_SEG
-bool StreamObject::CalculateSampleRate(
-    const bool       input,
-    const ULONG      bytesPerBlock,
-    const ULONG      packetsPerSec,
-    const ULONG      length,
-    volatile ULONG & measuredSampleRate
-)
-{
-    volatile LONG * processedFrames = 0;
-    volatile LONG * bytesLastOneSec = nullptr;
-    LONG *          nextMeasureFrames = nullptr;
-    bool            updated = false;
-
-    if (input)
-    {
-        processedFrames = &m_inputProcessedFrames;
-        bytesLastOneSec = &m_inputBytesLastOneSec;
-        nextMeasureFrames = &m_inputNextMeasureFrames;
-    }
-    else
-    {
-        processedFrames = &m_outputProcessedFrames;
-        bytesLastOneSec = &m_outputBytesLastOneSec;
-        nextMeasureFrames = &m_outputNextMeasureFrames;
-    }
-
-    InterlockedIncrement(processedFrames);
-    InterlockedExchangeAdd(bytesLastOneSec, (LONG)length);
-
-    ASSERT(bytesPerBlock != 0);
-    if (*processedFrames >= *nextMeasureFrames)
-    {
-        updated = true;
-        InterlockedExchangeAdd(nextMeasureFrames, packetsPerSec);
-        LONG bytesOneSec = InterlockedExchange(bytesLastOneSec, 0);
-        measuredSampleRate = bytesOneSec / bytesPerBlock;
-        if (input && (++m_ka6RateSeconds > 2)) // the stream is still settling in the first ones
-        {
-            m_deviceContext->Ka6DriverRate = m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SampleRate;
-            m_deviceContext->Ka6DeviceRate = measuredSampleRate;
-            m_deviceContext->Ka6DeviceRateMin = (m_deviceContext->Ka6DeviceRateMin == 0) ? measuredSampleRate : min(m_deviceContext->Ka6DeviceRateMin, measuredSampleRate);
-            m_deviceContext->Ka6DeviceRateMax = max(m_deviceContext->Ka6DeviceRateMax, measuredSampleRate);
-        }
-    }
-    return updated;
 }
 
 _Use_decl_annotations_
@@ -562,9 +447,7 @@ ULONG
 StreamObject::CalculateTransferSizeAndSetURB(
     const LONG  index,
     PURB        urb,
-    const ULONG numPackets,
-    LONG *      asyncPacketsCount,
-    LONG *      syncPacketsCount
+    const ULONG numPackets
 )
 {
     ULONG    transferSamples = 0;
@@ -572,7 +455,7 @@ StreamObject::CalculateTransferSizeAndSetURB(
     LONGLONG requiredSamples = 0;
 
     // Use only the contents of the previous IRP
-    ULONG irpIndex = (index == 0) ? m_audioIsochronousEngine->GetAudioStreamPropertySet().InternalParameters.MaxIrpNumber - 1 : index - 1;
+    ULONG irpIndex = (index == 0) ? m_audioIsochronousEngine->GetAudioStreamPropertySet().MaxIrpNumber - 1 : index - 1;
 
     requiredSamples = 0;
 
@@ -591,16 +474,11 @@ StreamObject::CalculateTransferSizeAndSetURB(
         }
     }
 
-    if (((m_streamStatus & toInt(c_ioStable)) != (ULONG)toInt(c_ioStable)) || (requiredSamples < numPackets))
+    if (((m_streamStatus & toInt(StreamStatuses::IoStable)) != (ULONG)toInt(StreamStatuses::IoStable)) || (requiredSamples < numPackets))
     {
         transferSamples = 0;
 
-        LONG  remainder = m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SampleRate % m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.PacketsPerSec;
-        ULONG rounded = m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.SamplesPerPacket * m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.PacketsPerSec;
-        if (((m_streamStatus & toInt(c_ioStable)) == (ULONG)toInt(c_ioStable)) && (m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.MeasuredSampleRate != 0))
-        {
-            remainder = ((LONG)m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.MeasuredSampleRate - (LONG)rounded) % (LONG)m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.PacketsPerSec;
-        }
+        const LONG remainder = m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SampleRate % m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.PacketsPerSec;
         for (ULONG i = 0; i < numPackets; ++i)
         {
             ULONG samples = m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.SamplesPerPacket;
@@ -647,9 +525,8 @@ StreamObject::CalculateTransferSizeAndSetURB(
             urb->UrbIsochronousTransfer.IsoPacket[i].Offset = transferSize;
             urb->UrbIsochronousTransfer.IsoPacket[i].Length = packetSize;
             transferSize += packetSize;
-            InterlockedIncrement(asyncPacketsCount);
         }
-        if ((m_streamStatus & toInt(c_ioStable)) == (ULONG)toInt(c_ioStable))
+        if ((m_streamStatus & toInt(StreamStatuses::IoStable)) == (ULONG)toInt(StreamStatuses::IoStable))
         {
             // In cases where the OUT DPC comes back before the IN DPC,
             // the number of samples is calculated based on the theoretical value and sent.
@@ -659,8 +536,6 @@ StreamObject::CalculateTransferSizeAndSetURB(
             {
                 m_inputTransferObject[index]->SetPresendSamples(transferSamples);
             }
-
-            m_outputSyncPosition += transferSize;
         }
     }
     else
@@ -701,11 +576,8 @@ StreamObject::CalculateTransferSizeAndSetURB(
             urb->UrbIsochronousTransfer.IsoPacket[i].Offset = transferSize;
             urb->UrbIsochronousTransfer.IsoPacket[i].Length = packetSize;
             transferSize += packetSize;
-            InterlockedIncrement(syncPacketsCount);
         }
-        m_outputSyncPosition += transferSize;
     }
-    m_outputReadPosition += transferSize;
     Ka6CheckDrift(transferSize / m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.BytesPerBlock);
 
     return transferSize;
@@ -842,17 +714,12 @@ void StreamObject::ResetAsioPositions()
 
 _Use_decl_annotations_
 PAGED_CODE_SEG
-void StreamObject::SaveStartPCUs()
+void StreamObject::ResetWakeUpTime()
 {
-    ULONGLONG currentTimePC = 0ULL;
-
     PAGED_CODE();
 
-    m_startPCUs = USBAudioAcxDriverStreamGetCurrentTimeUs(m_deviceContext, &currentTimePC);
-    m_elapsedPCUs = 0ULL;
     m_wakeUpDiffPCUs = 0ULL;
     m_lastWakePCUs = 0ULL;
-    m_syncElapsedTimeUs = 0;
     m_asioElapsedTimeUs = 0;
 }
 
@@ -862,7 +729,6 @@ void StreamObject::SaveWakeUpTimePCUs(ULONGLONG currentTimePCUs)
 {
     PAGED_CODE();
 
-    m_elapsedPCUs = currentTimePCUs - m_startPCUs;
     m_wakeUpDiffPCUs = currentTimePCUs - m_lastWakePCUs;
     m_lastWakePCUs = currentTimePCUs;
 }
@@ -934,25 +800,7 @@ void StreamObject::UpdateElapsedTimeUs(ULONG wakeUpDiffPCUs)
 {
     PAGED_CODE();
 
-    m_syncElapsedTimeUs += wakeUpDiffPCUs;
     m_asioElapsedTimeUs += wakeUpDiffPCUs;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-bool StreamObject::IsOverrideIgnoreEstimation()
-{
-    bool overrideIgnoreEstimation = false;
-
-    PAGED_CODE();
-
-    ASSERT(m_mixingEngineThread != nullptr);
-
-    // if(m_audioIsochronousEngine->GetAsioBufferObject() != nullptr && (m_mixingEngineThread->GetCurrentTimerResolution * 2) > (m_audioIsochronousEngine->GetAsioBufferObject().BufferPeriod * 10000000 / m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SampleRate)){
-    // 	overrideIgnoreEstimation = true;
-    // }
-
-    return overrideIgnoreEstimation;
 }
 
 _Use_decl_annotations_
@@ -1000,12 +848,12 @@ void StreamObject::UpdateCompletedPacket(
     WdfSpinLockAcquire(m_packetSpinLock);
     if (isInput)
     {
-        currentPacketNumber = (ULONG)((m_inputCompletedPacket / numberOfPackets) % m_audioIsochronousEngine->GetAudioStreamPropertySet().InternalParameters.MaxIrpNumber);
+        currentPacketNumber = (ULONG)((m_inputCompletedPacket / numberOfPackets) % m_audioIsochronousEngine->GetAudioStreamPropertySet().MaxIrpNumber);
         m_inputCompletedPacket += numberOfPackets;
     }
     else
     {
-        currentPacketNumber = (ULONG)((m_outputCompletedPacket / numberOfPackets) % m_audioIsochronousEngine->GetAudioStreamPropertySet().InternalParameters.MaxIrpNumber);
+        currentPacketNumber = (ULONG)((m_outputCompletedPacket / numberOfPackets) % m_audioIsochronousEngine->GetAudioStreamPropertySet().MaxIrpNumber);
         m_outputCompletedPacket += numberOfPackets;
     }
     WdfSpinLockRelease(m_packetSpinLock);
@@ -1013,7 +861,6 @@ void StreamObject::UpdateCompletedPacket(
     if (currentPacketNumber != index)
     {
         TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "IN current packet number %u does not match transfer index %u", currentPacketNumber, index);
-        InterlockedIncrement(&m_requirePortReset);
     }
 }
 
@@ -1028,12 +875,7 @@ void StreamObject::DeterminePacket(
 {
     PAGED_CODE();
 
-    if (IsOverrideIgnoreEstimation())
-    {
-        // Ignore callback time calculations entirely and process all INs as soon as they are recognized
-        m_inputSyncPacket = m_inputEstimatedPacket = inCompletedPacket;
-    }
-    else if (m_inputSyncPacket == inCompletedPacket)
+    if (m_inputSyncPacket == inCompletedPacket)
     {
         // If the number of INs completed has not changed since the previous loop,
         // predict the position of the packet to be currently processed according to the USB bus time elapsed since the previous loop.
@@ -1078,7 +920,6 @@ bool StreamObject::CreateCompletedInputPacketList(
     const LONGLONG needed = max(m_inputEstimatedPacket - m_inputProcessedPacket, 0LL) + 1;
     const ULONG    count = static_cast<ULONG>(min(needed, static_cast<LONGLONG>(packetsPerIrp) * numIrp));
 
-    // >>comment-001<<
     for (ULONG i = 0; i < count; ++i)
     {
         // Count packets that have completed isochronous IN processing and create a list
@@ -1161,38 +1002,22 @@ bool StreamObject::CreateCompletedOutputPacketList(
 
 _Use_decl_annotations_
 PAGED_CODE_SEG
-bool StreamObject::IsInputPacketAtEstimatedPosition(
-    _In_ ULONG inOffsetFrame
-)
+bool StreamObject::IsInputPacketAtEstimatedPosition()
 {
     PAGED_CODE();
 
-    return (m_inputProcessedPacket + inOffsetFrame) >= m_inputEstimatedPacket;
+    return m_inputProcessedPacket >= m_inputEstimatedPacket;
 }
 
 _Use_decl_annotations_
 PAGED_CODE_SEG
 bool StreamObject::IsOutputPacketOverlapWithEstimatePosition(
-    _In_ const ULONG outLimit,
-    _In_ const ULONG inputInterval,
-    _In_ const ULONG outputInterval
+    _In_ const ULONG outLimit
 )
 {
     PAGED_CODE();
 
-    if (inputInterval == outputInterval)
-    {
-        // Use Input m_inputEstimatedPacket
-        return m_outputProcessedPacket >= (m_inputEstimatedPacket + outLimit);
-    }
-    else if (inputInterval > outputInterval)
-    {
-        return m_outputProcessedPacket >= ((m_inputEstimatedPacket << (inputInterval - outputInterval)) + outLimit);
-    }
-    else // (inputInterval < outputInterval)
-    {
-        return (m_outputProcessedPacket << (outputInterval - inputInterval)) >= (m_inputEstimatedPacket + (outLimit << (outputInterval - inputInterval)));
-    }
+    return m_outputProcessedPacket >= (m_inputEstimatedPacket + outLimit);
 }
 
 _Use_decl_annotations_
@@ -1227,7 +1052,6 @@ bool StreamObject::CheckInputStability(
 
     WdfSpinLockAcquire(m_positionSpinLock);
     m_inputLastProcessedIrpIndex = index;
-    m_inputCompletedPosition += transferredSamplesInThisIrp;
 
     if (!(m_streamStatus & toInt(StreamStatuses::InputStable)))
     {
@@ -1250,8 +1074,7 @@ bool StreamObject::CheckInputStability(
     {
         // If an abnormally small number of packets arrive after stabilization, it will raise an error and reset.
         // abnormally small number = 1 sample or less per packet.
-        if (((m_deviceContext->DeviceClass == USB_AUDIO_CLASS) || (m_deviceContext->DeviceProtocol == NS_USBAudio0200::AF_VERSION_02_00)) &&
-            (transferredSamplesInThisIrp < numberOfPacketsInThisIrp))
+        if (transferredSamplesInThisIrp < numberOfPacketsInThisIrp)
         {
             WdfSpinLockRelease(m_positionSpinLock);
             return false;
@@ -1260,16 +1083,6 @@ bool StreamObject::CheckInputStability(
     WdfSpinLockRelease(m_positionSpinLock);
 
     return true;
-}
-
-_Use_decl_annotations_
-NONPAGED_CODE_SEG
-void StreamObject::UpdatePositionsIn(ULONG length)
-{
-    WdfSpinLockAcquire(m_positionSpinLock);
-    m_inputWritePosition += length;
-    m_inputSyncPosition += length;
-    WdfSpinLockRelease(m_positionSpinLock);
 }
 
 _Use_decl_annotations_
@@ -1315,7 +1128,7 @@ bool StreamObject::IsIoSteady()
 
     WdfSpinLockAcquire(m_positionSpinLock);
 
-    isIoSteady = (m_streamStatus == (ULONG)toInt(c_ioSteady));
+    isIoSteady = (m_streamStatus == (ULONG)toInt(StreamStatuses::IoSteady));
 
     WdfSpinLockRelease(m_positionSpinLock);
 
@@ -1326,7 +1139,7 @@ _Use_decl_annotations_
 NONPAGED_CODE_SEG
 bool StreamObject::Ka6IsSteady() const
 {
-    return (m_streamStatus & toInt(c_ioSteady)) == static_cast<ULONG>(toInt(c_ioSteady));
+    return (m_streamStatus & toInt(StreamStatuses::IoSteady)) == static_cast<ULONG>(toInt(StreamStatuses::IoSteady));
 }
 
 _Use_decl_annotations_
@@ -1340,6 +1153,21 @@ void StreamObject::Ka6CountInput(ULONG samples)
     m_ka6InSamples += (samples != 0) ? samples : (properties.AudioProperty.SampleRate * properties.ClassicFramesPerIrp / 1000);
     ++m_ka6InTransfers;
     WdfSpinLockRelease(m_positionSpinLock);
+
+    m_ka6RateSamples += samples;
+    if (++m_ka6RateTransfers * properties.ClassicFramesPerIrp >= 1000)
+    {
+        if (++m_ka6RateSeconds > 2) // the stream is still settling in the first ones
+        {
+            const ULONG rate = m_ka6RateSamples * 1000 / (m_ka6RateTransfers * properties.ClassicFramesPerIrp);
+            m_deviceContext->Ka6DriverRate = properties.AudioProperty.SampleRate;
+            m_deviceContext->Ka6DeviceRate = rate;
+            m_deviceContext->Ka6DeviceRateMin = (m_deviceContext->Ka6DeviceRateMin == 0) ? rate : min(m_deviceContext->Ka6DeviceRateMin, rate);
+            m_deviceContext->Ka6DeviceRateMax = max(m_deviceContext->Ka6DeviceRateMax, rate);
+        }
+        m_ka6RateSamples = 0;
+        m_ka6RateTransfers = 0;
+    }
 }
 
 // The output has to take exactly as many samples as the input brings. An ASIO program hands over as many as it gets, so each sample too
@@ -1610,10 +1438,9 @@ void StreamObject::CollectInput(MIXING_STATE & mix)
     PAGED_CODE();
 
     const ULONG bytesPerBlock = m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.BytesPerBlock;
-    const ULONG offsetFrame = m_audioIsochronousEngine->GetUsbLatency().InputOffsetFrame;
     const bool  startsWithRemainder = CreateCompletedInputPacketList(m_inputBuffers, &mix.InRemainder, mix.InputPacketsPerIrp, mix.NumIrp);
 
-    while ((mix.InCount < (mix.InputPacketsPerIrp * mix.NumIrp)) && !IsInputPacketAtEstimatedPosition(offsetFrame))
+    while ((mix.InCount < (mix.InputPacketsPerIrp * mix.NumIrp)) && !IsInputPacketAtEstimatedPosition())
     {
         BUFFER_PROPERTY & buffer = m_inputBuffers[mix.InCount];
 
@@ -1659,7 +1486,7 @@ bool StreamObject::IsOutputFarEnough(MIXING_STATE & mix)
     if (m_deviceContext->Ka6SendInUse.WindowsLead != 0)
     {
         // Aim for the lead from the real position each time. Counting blocks would keep any lag from the start or a stall for good.
-        const ULONG lead = mix.InputLag + latency.InputOffsetFrame + latency.OutputOffsetFrame + uneven;
+        const ULONG lead = mix.InputLag + latency.OutputOffsetFrame + uneven;
         return m_outputProcessedPacket >= m_inputProcessedPacket + static_cast<LONGLONG>(lead);
     }
 
@@ -1667,22 +1494,12 @@ bool StreamObject::IsOutputFarEnough(MIXING_STATE & mix)
     {
         const ULONG safetyOffsetFrame = ((mix.Asio != nullptr) ? 0 : mix.OutputPacketsPerIrp) + latency.OutputOffsetFrame + uneven;
 
-        mix.SafetyOffsetApplied = (mix.OutTotal << (mix.OutputInterval - 1)) >= (mix.InputLag + latency.InputOffsetFrame + safetyOffsetFrame);
+        mix.SafetyOffsetApplied = mix.OutTotal >= (mix.InputLag + safetyOffsetFrame);
         return mix.SafetyOffsetApplied;
     }
 
     // Without an application to run ahead for, stay in step with the input.
-    ULONGLONG in = mix.InCount;
-    ULONGLONG out = mix.OutCount;
-    if (mix.InputInterval > mix.OutputInterval)
-    {
-        in <<= (mix.InputInterval - mix.OutputInterval);
-    }
-    else
-    {
-        out <<= (mix.OutputInterval - mix.InputInterval);
-    }
-    return !mix.HandleAsio && (out >= in);
+    return !mix.HandleAsio && (mix.OutCount >= mix.InCount);
 }
 
 // Lists the output packets to write in this round. Returns true if it stopped because the application has nothing more to send.
@@ -1696,7 +1513,7 @@ bool StreamObject::CollectOutput(MIXING_STATE & mix)
     const ULONG limit = (mix.NumIrp - 1) * mix.OutputPacketsPerIrp;
 
     // The second condition keeps the output from going round once and reaching the position that is being sent.
-    while ((mix.OutCount < limit) && !IsOutputFarEnough(mix) && !IsOutputPacketOverlapWithEstimatePosition(limit, mix.InputInterval, mix.OutputInterval))
+    while ((mix.OutCount < limit) && !IsOutputFarEnough(mix) && !IsOutputPacketOverlapWithEstimatePosition(limit))
     {
         const bool        isRemainder = CreateCompletedOutputPacketList(m_outputBuffers, &mix.OutRemainder, mix.OutCount, mix.OutputPacketsPerIrp, mix.NumIrp);
         BUFFER_PROPERTY & buffer = m_outputBuffers[mix.OutCount];
@@ -1741,7 +1558,7 @@ void StreamObject::CheckStall(MIXING_STATE & mix)
     {
         const auto & properties = m_audioIsochronousEngine->GetAudioStreamPropertySet();
         const LONG   periodUs = static_cast<LONG>(mix.NowUs - mix.LastInputUs);
-        const LONG   limitUs = static_cast<LONG>((properties.ClassicFramesPerIrp * mix.NumIrp + properties.InternalParameters.FirstPacketLatency) * 1000);
+        const LONG   limitUs = static_cast<LONG>((properties.ClassicFramesPerIrp * mix.NumIrp + c_FirstPacketLatency) * 1000);
 
         if ((mix.LastInputUs != 0) && (periodUs > limitUs))
         {
@@ -1752,7 +1569,7 @@ void StreamObject::CheckStall(MIXING_STATE & mix)
                 mix.Asio->SetRecDeviceStatus(DeviceStatuses::ResetRequired);
             }
         }
-        else if (GetStreamStatuses() == c_ioStreaming)
+        else if (GetStreamStatuses() == StreamStatuses::IoStreaming)
         {
             return;
         }
@@ -1769,7 +1586,7 @@ void StreamObject::CheckOutputLead(MIXING_STATE & mix)
     const UAC_USB_LATENCY & latency = m_audioIsochronousEngine->GetUsbLatency();
     const ULONG             most = (mix.NumIrp - 2) * mix.OutputPacketsPerIrp;
     const LONG              minimum = static_cast<LONG>((latency.OutputOffsetFrame >= most) ? (most - 1) : latency.OutputOffsetFrame);
-    const LONG              lead = static_cast<LONG>(m_outputProcessedPacket - m_inputProcessedPacket) - static_cast<LONG>(latency.InputOffsetFrame) - static_cast<LONG>(mix.InputLag);
+    const LONG              lead = static_cast<LONG>(m_outputProcessedPacket - m_inputProcessedPacket) - static_cast<LONG>(mix.InputLag);
 
     if ((lead < minimum) && (mix.Asio != nullptr) && mix.Asio->IsRecHeaderRegistered())
     {
@@ -1787,7 +1604,7 @@ void StreamObject::ReadInput(MIXING_STATE & mix)
 
     const auto &     input = m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty;
     RtPacketObject * rtPackets = m_audioIsochronousEngine->GetRtPacketObject();
-    const ULONG      devices = (rtPackets != nullptr) ? m_audioIsochronousEngine->GetNumOfInputDevices() : 0;
+    const ULONG      devices = (rtPackets != nullptr) ? Layout.StereoPairs : 0;
 
     for (ULONG i = 0; i < mix.InCount; ++i)
     {
@@ -1806,7 +1623,7 @@ void StreamObject::ReadInput(MIXING_STATE & mix)
     m_audioIsochronousEngine->AcquireStreamEngineWaitLock();
     for (ULONG deviceIndex = 0; deviceIndex < devices; ++deviceIndex)
     {
-        CStreamEngine * streamEngine = m_audioIsochronousEngine->GetCaptureStreamEngine(deviceIndex);
+        CStreamEngine * streamEngine = m_audioIsochronousEngine->GetStreamEngine(true, deviceIndex);
         if ((streamEngine == nullptr) || (streamEngine->GetCurrentState() != AcxStreamStateRun))
         {
             continue;
@@ -1851,8 +1668,8 @@ void StreamObject::WriteOutput(MIXING_STATE & mix)
 
     const auto &     output = m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty;
     RtPacketObject * rtPackets = m_audioIsochronousEngine->GetRtPacketObject();
-    const bool       isSteady = (mix.Status == c_ioSteady);
-    const ULONG      devices = (isSteady && (rtPackets != nullptr)) ? m_audioIsochronousEngine->GetNumOfOutputDevices() : 0;
+    const bool       isSteady = (mix.Status == StreamStatuses::IoSteady);
+    const ULONG      devices = (isSteady && (rtPackets != nullptr)) ? Layout.StereoPairs : 0;
 
     // Each packet is finished before the next one is started, as the first one is due first.
     m_audioIsochronousEngine->AcquireStreamEngineWaitLock();
@@ -1869,7 +1686,7 @@ void StreamObject::WriteOutput(MIXING_STATE & mix)
         }
         for (ULONG deviceIndex = 0; deviceIndex < devices; ++deviceIndex)
         {
-            CStreamEngine * streamEngine = m_audioIsochronousEngine->GetRenderStreamEngine(deviceIndex);
+            CStreamEngine * streamEngine = m_audioIsochronousEngine->GetStreamEngine(false, deviceIndex);
             if ((streamEngine != nullptr) && (streamEngine->GetCurrentState() == AcxStreamStateRun))
             {
                 rtPackets->CopyFromRtPacketToOutputData(deviceIndex, mixBuffer, buffer.Length, buffer.TotalProcessedBytesSoFar, buffer.TransferObject, output.BytesPerSample, output.UsbChannels);
@@ -1927,7 +1744,7 @@ void StreamObject::Mix(MIXING_STATE & mix)
 
     CheckInputDelay(mix);
 
-    const bool isSteady = (mix.Status == c_ioSteady);
+    const bool isSteady = (mix.Status == StreamStatuses::IoSteady);
     const bool useEarlyInput = mix.EarlyInput && isSteady;
     ULONG      usbBusTimeDiff = 0;
     if (!useEarlyInput)
@@ -1944,7 +1761,7 @@ void StreamObject::Mix(MIXING_STATE & mix)
         mix.EarlyPacket = FindEarlyInput(mix);
     }
 
-    mix.HandleAsio = isSteady && (mix.Asio != nullptr) && mix.Asio->IsRecBufferReady() && (m_recoverActive == 0) && (m_outputRequireZeroFill == 0) && !IsFirstWakeUp();
+    mix.HandleAsio = isSteady && (mix.Asio != nullptr) && mix.Asio->IsRecBufferReady() && !IsFirstWakeUp();
     FollowAsio(mix);
 
     // The result is m_inputEstimatedPacket.
@@ -1985,12 +1802,10 @@ void StreamObject::MixingEngineThreadMain()
 
     PAGED_CODE();
 
-    mix.InputInterval = m_audioIsochronousEngine->GetInputInterfaceAndPipe().PipeInfo.Interval;
-    mix.OutputInterval = m_audioIsochronousEngine->GetOutputInterfaceAndPipe().PipeInfo.Interval;
-    mix.InputPacketsPerMs = m_deviceContext->FramesPerMs >> (mix.InputInterval - 1);
-    mix.InputPacketsPerIrp = properties.ClassicFramesPerIrp * mix.InputPacketsPerMs;
-    mix.OutputPacketsPerIrp = properties.ClassicFramesPerIrp * (m_deviceContext->FramesPerMs >> (mix.OutputInterval - 1));
-    mix.NumIrp = properties.InternalParameters.MaxIrpNumber;
+    mix.InputPacketsPerMs = m_deviceContext->FramesPerMs;
+    mix.InputPacketsPerIrp = properties.ClassicFramesPerIrp * m_deviceContext->FramesPerMs;
+    mix.OutputPacketsPerIrp = mix.InputPacketsPerIrp;
+    mix.NumIrp = properties.MaxIrpNumber;
     mix.EarlyInput = (m_deviceContext->Ka6SendInUse.EarlyInput != 0) && (mix.InputPacketsPerIrp == 8) && (mix.NumIrp >= 5);
     mix.TakeLastPacket = (m_deviceContext->Ka6SendInUse.EarlyInput == 2);
     mix.InputLag = mix.EarlyInput ? Ka6EarlyGap(m_deviceContext->Ka6SendInUse.EarlyInput) : mix.OutputPacketsPerIrp;

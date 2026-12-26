@@ -6,21 +6,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    Device.cpp - Device handling events for example driver.
-
-Abstract:
-
-   This file contains the device entry points and callbacks.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// This file contains the device entry points and callbacks.
 
 #include "Driver.h"
 #include "Device.h"
@@ -47,53 +33,8 @@ Environment:
 #endif
 
 //
-//  Global variables
-//
-UNICODE_STRING g_RegistryPath{}; // This is used to store the registry settings path for the driver
-
-//
-// Static variables
-
-//
-// If operational changes are required for each model, they will be defined here.
-//
-// Latency offsets are defined according to the device's connection status.
-//
-static const UAC_LATENCY_OFFSET_LIST g_LatencyOffsetList[] = {
-    {
-        0,
-        0,
-        3,
-        2,
-    }, // for USB 1.1 device
-    {
-        0,
-        0,
-        3,
-        0,
-    }, // for USB 2.0 device
-};
-
-//
-// Upper limit of the ASIO device symbolic link name (in bytes, excluding the null terminator).
-// The value is a device interface symbolic link name (e.g. "\\?\USB#VID_xxxx&PID_xxxx#...#{guid}\...").
-// Its length depends on the hardware ID, instance ID, interface class GUID and reference string.
-// 2048 characters gives enough headroom for real-world symbolic link names while capping the non-paged pool allocation.
-//
-constexpr ULONG g_MaxAsioDevicePathCb = 2048 * sizeof(WCHAR);
-static_assert(g_MaxAsioDevicePathCb + sizeof(WCHAR) <= UNICODE_STRING_MAX_BYTES, "g_MaxAsioDevicePathCb is too large");
-
-//
 //  Local function prototypes
 //
-
-__drv_maxIRQL(PASSIVE_LEVEL)
-PAGED_CODE_SEG
-static __drv_maxIRQL(PASSIVE_LEVEL)
-NTSTATUS
-USBAudioAcxDriverCreateDevice(
-    _Inout_ PWDFDEVICE_INIT deviceInit
-);
 
 __drv_maxIRQL(PASSIVE_LEVEL)
 PAGED_CODE_SEG
@@ -125,62 +66,9 @@ SelectConfiguration(
 
 __drv_maxIRQL(PASSIVE_LEVEL)
 PAGED_CODE_SEG
-static NTSTATUS GetHubCount(
-    _In_ PDEVICE_CONTEXT deviceContext,
-    _Out_ ULONG &        hubCount
-);
-
-__drv_maxIRQL(PASSIVE_LEVEL)
-PAGED_CODE_SEG
 static NTSTATUS SetInterruptPipeInformation(
     _In_ PDEVICE_CONTEXT deviceContext
 );
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
-NTSTATUS
-CopyRegistrySettingsPath(
-    PUNICODE_STRING registryPath
-)
-/*++
-
-Routine Description:
-
-Copies the following registry path to a global variable.
-
-\REGISTRY\MACHINE\SYSTEM\ControlSetxxx\Services\<driver>\Parameters
-
-Arguments:
-
-registryPath - Registry path passed to DriverEntry
-
-Returns:
-
-NTSTATUS - SUCCESS if able to configure the framework
-
---*/
-
-{
-    PAGED_CODE();
-
-    //
-    // Initializing the unicode string, so that if it is not allocated it will not be deallocated too.
-    //
-    RtlInitUnicodeString(&g_RegistryPath, nullptr);
-
-    g_RegistryPath.MaximumLength = registryPath->Length + sizeof(WCHAR);
-
-    g_RegistryPath.Buffer = (PWCH)ExAllocatePool2(POOL_FLAG_PAGED, g_RegistryPath.MaximumLength, DRIVER_TAG);
-
-    if (g_RegistryPath.Buffer == nullptr)
-    {
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-
-    RtlAppendUnicodeToString(&g_RegistryPath, registryPath->Buffer);
-
-    return STATUS_SUCCESS;
-}
 
 PAGED_CODE_SEG
 _Use_decl_annotations_
@@ -189,59 +77,6 @@ USBAudioAcxDriverEvtDeviceAdd(
     WDFDRIVER /* driver */,
     PWDFDEVICE_INIT deviceInit
 )
-/*++
-Routine Description:
-
-    EvtDeviceAdd is called by the framework in response to AddDevice
-    call from the PnP manager. We create and initialize a device object to
-    represent a new instance of the device.
-
-Arguments:
-
-    driver - Handle to a framework driver object created in DriverEntry
-
-    deviceInit - Pointer to a framework-allocated WDFDEVICE_INIT structure.
-
-Return Value:
-
-    NTSTATUS
-
---*/
-{
-    NTSTATUS status = STATUS_SUCCESS;
-
-    PAGED_CODE();
-
-    status = USBAudioAcxDriverCreateDevice(deviceInit);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
-
-    return status;
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
-static NTSTATUS
-USBAudioAcxDriverCreateDevice(
-    PWDFDEVICE_INIT deviceInit
-)
-/*++
-
-Routine Description:
-
-    Worker routine called to create a device and its software resources.
-
-Arguments:
-
-    deviceInit - Pointer to an opaque init structure. Memory for this
-                    structure will be freed by the framework when the WdfDeviceCreate
-                    succeeds. So don't access the structure after that point.
-
-Return Value:
-
-    NTSTATUS
-
---*/
 {
     WDF_PNPPOWER_EVENT_CALLBACKS pnpPowerCallbacks;
     WDF_OBJECT_ATTRIBUTES        attributes;
@@ -305,15 +140,7 @@ Return Value:
     attributes.EvtCleanupCallback = USBAudioAcxDriverEvtFileCleanup;
     WdfDeviceInitSetFileObjectConfig(deviceInit, &fileConfig, &attributes);
 
-#if !defined(BUFFERED_READ_WRITE)
-    //
-    // I/O type is Buffered by default. We want to do direct I/O for Reads
-    // and Writes so set it explicitly. Please note that this sample
-    // can do isoch transfer only if the io type is directio.
-    //
     WdfDeviceInitSetIoType(deviceInit, WdfDeviceIoDirect);
-
-#endif
 
     //
     // Now specify the size of device extension where we track per device
@@ -321,7 +148,6 @@ Return Value:
     // to create the device and attach it to the lower stack.
     //
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attributes, DEVICE_CONTEXT);
-    attributes.EvtCleanupCallback = USBAudioAcxDriverEvtDeviceContextCleanup;
 
     RETURN_NTSTATUS_IF_FAILED(WdfDeviceCreate(&deviceInit, &attributes, &device));
 
@@ -339,12 +165,10 @@ Return Value:
     //
     // Initialize the context.
     //
-    deviceContext->PrivateDeviceData = 0;
     deviceContext->Device = device;
     KeQueryPerformanceCounter(&deviceContext->PerformanceCounterFrequency);
 
     deviceContext->ExcludeD3Cold = WdfFalse;
-    deviceContext->IsDeviceRemoteWakeable = false;
     deviceContext->IsIdleStopSucceeded = FALSE;
 
     deviceContext->ErrorStatistics = ErrorStatistics::Create();
@@ -366,7 +190,6 @@ Return Value:
     pnpCapabilities.SurpriseRemovalOK = WdfTrue;
     WdfDeviceSetPnpCapabilities(device, &pnpCapabilities);
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
     return status;
 }
 
@@ -378,28 +201,10 @@ USBAudioAcxDriverEvtDevicePrepareHardware(
     WDFCMRESLIST /* resourceList */,
     WDFCMRESLIST /* resourceListTranslated */
 )
-/*++
-
-Routine Description:
-
-    In this callback, the driver does whatever is necessary to make the
-    hardware ready to use.  In the case of a USB device, this involves
-    reading and selecting descriptors.
-
-Arguments:
-
-    device - handle to a device
-
-Return Value:
-
-    NT status value
-
---*/
 {
     NTSTATUS                     status;
     PDEVICE_CONTEXT              deviceContext;
     WDF_OBJECT_ATTRIBUTES        attributes;
-    WDF_USB_DEVICE_CREATE_CONFIG createParams;
 
     PAGED_CODE();
 
@@ -429,38 +234,6 @@ Return Value:
     deviceContext->UsbAudioConfiguration = USBAudioConfiguration::Create(deviceContext, &deviceContext->UsbDeviceDescriptor);
     RETURN_NTSTATUS_IF_TRUE(deviceContext->UsbAudioConfiguration == nullptr, STATUS_INSUFFICIENT_RESOURCES);
 
-    GetHubCount(deviceContext, deviceContext->HubCount);
-
-    //
-    //  Create a USB device handle so that we can communicate with the
-    //  underlying USB stack. The WDFUSBDEVICE handle is used to query,
-    //  configure, and manage all aspects of the USB device.
-    //  These aspects include device properties, bus properties,
-    //  and I/O creation and synchronization. We only create the device the first time
-    //  PrepareHardware is called. If the device is restarted by pnp manager
-    //  for resource re balance, we will use the same device handle but then select
-    //  the interfaces again because the USB stack could reconfigure the device on
-    //  restart.
-    //
-    if (deviceContext->UsbDevice == nullptr)
-    {
-        //
-        // Specifying a client contract version of 602 enables us to query for
-        // and use the new capabilities of the USB driver stack for Windows 8.
-        // It also implies that we conform to rules mentioned in MSDN
-        // documentation for WdfUsbTargetDeviceCreateWithParameters.
-        //
-        WDF_USB_DEVICE_CREATE_CONFIG_INIT(&createParams, USBD_CLIENT_CONTRACT_VERSION_602);
-
-        status = WdfUsbTargetDeviceCreateWithParameters(device, &createParams, WDF_NO_OBJECT_ATTRIBUTES, &deviceContext->UsbDevice);
-
-        if (!NT_SUCCESS(status))
-        {
-            TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "WdfUsbTargetDeviceCreateWithParameters failed %!STATUS!", status);
-            return status;
-        }
-    }
-
     status = SelectConfiguration(deviceContext);
     if (!NT_SUCCESS(status))
     {
@@ -478,11 +251,7 @@ Return Value:
     //
     RETURN_NTSTATUS_IF_FAILED(RetrieveDeviceInformation(device));
 
-    //
-    // Sets the LatencyOffsetList etc. for this device.
-    //
     deviceContext->FramesPerMs = 8;
-    deviceContext->LatencyOffsetList = &(g_LatencyOffsetList[1]);
 
     // EvtDeviceReleaseHardware deletes this, and the device can be started again without being added again.
     if (deviceContext->ErrorStatistics == nullptr)
@@ -529,37 +298,13 @@ Return Value:
         RETURN_NTSTATUS_IF_TRUE_ACTION(deviceContext->AudioEngine == nullptr, status = STATUS_INSUFFICIENT_RESOURCES, status);
         RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioEngine->Initialize());
 
-        RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioEngine->AddStaticRender(device, &CODEC_RENDER_COMPONENT_GUID, 0));
-
-        //
-        // The driver uses this DDI to associate a circuit to a device. After
-        // this call the circuit is not visible until the device goes in D0.
-        // For a real driver there should be a check here to make sure the
-        // circuit has not been added already (there could be a situation where
-        // prepareHardware is called multiple times and releaseHardware is only
-        // called once).
-        //
-        RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioEngine->AddRenderCircuit(device));
-
-        RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioEngine->AddStaticCapture(device, &CODEC_CAPTURE_COMPONENT_GUID, &MIC_CUSTOM_NAME, 0));
-
-        //
-        // The driver uses this DDI to associate a circuit to a device. After
-        // this call the circuit is not visible until the device goes in D0.
-        // For a real driver there should be a check here to make sure the
-        // circuit has not been added already (there could be a situation where
-        // prepareHardware is called multiple times and releaseHardware is only
-        // called once).
-        //
-        RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioEngine->AddCaptureCircuit(device));
+        RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioEngine->AddCircuit(device, false));
+        RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioEngine->AddCircuit(device, true));
     }
 
-    if (deviceContext->InterruptMessageProperty.IsValid)
-    {
-        RETURN_NTSTATUS_IF_FAILED(SetInterruptPipeInformation(deviceContext));
+    RETURN_NTSTATUS_IF_FAILED(SetInterruptPipeInformation(deviceContext));
 
-        RETURN_NTSTATUS_IF_FAILED(USBAudioAcxDriverStartInterruptDataReception(deviceContext));
-    }
+    RETURN_NTSTATUS_IF_FAILED(USBAudioAcxDriverStartInterruptDataReception(deviceContext));
 
     // Audio still works without MIDI, so a failure here is not fatal.
     NTSTATUS midiStatus = Ka6MidiPrepareHardware(deviceContext);
@@ -571,8 +316,6 @@ Return Value:
         deviceContext->IsPrepareHardwareSucceeded = true;
     }
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
-
     return status;
 }
 
@@ -583,22 +326,6 @@ USBAudioAcxDriverEvtDeviceReleaseHardware(
     WDFDEVICE device,
     WDFCMRESLIST /* resourceListTranslated */
 )
-/*++
-
-Routine Description:
-
-    In this callback, the driver releases the h/w resources allocated in the
-    prepare h/w callback.
-
-Arguments:
-
-    device - handle to a device
-
-Return Value:
-
-    NT status value
-
---*/
 {
     NTSTATUS        status = STATUS_SUCCESS;
     PDEVICE_CONTEXT deviceContext;
@@ -638,8 +365,7 @@ Return Value:
         //
         // Release the device's reference to the engine. Additional references held by circuit, pin, and request contexts ensure that the object remains alive until all users have completed their cleanup.
         //
-        audioEngine->RemoveRenderCircuit(device);
-        audioEngine->RemoveCaptureCircuit(device);
+        audioEngine->RemoveCircuits(device);
         audioEngine->CleanupBeforeDestroy();
         audioEngine->Release();
     }
@@ -688,8 +414,6 @@ Return Value:
     deviceContext->DeviceRelease = 0;
     deviceContext->ProductName[0] = 0x00;
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
-
     return status;
 }
 
@@ -723,7 +447,6 @@ USBAudioAcxDriverEvtDeviceD0Entry(
     PDEVICE_CONTEXT deviceContext;
 
     // PASSIVE_LEVEL, but you should not make this callback function pageable.
-    // PAGED_CODE();
 
     deviceContext = GetDeviceContext(device);
     ASSERT(deviceContext != nullptr);
@@ -733,7 +456,7 @@ USBAudioAcxDriverEvtDeviceD0Entry(
         deviceContext->AudioEngine->D0Entry();
     }
 
-    if (deviceContext->InterruptMessageProperty.IsValid && deviceContext->InterruptInterfaceAndPipe.Pipe != nullptr)
+    if (deviceContext->InterruptInterfaceAndPipe.Pipe != nullptr)
     {
         NTSTATUS status = WdfIoTargetStart(WdfUsbTargetPipeGetIoTarget(deviceContext->InterruptInterfaceAndPipe.Pipe));
         TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "WdfIoTargetStart %!STATUS!", status);
@@ -775,7 +498,7 @@ USBAudioAcxDriverEvtDeviceD0Exit(
         deviceContext->AudioEngine->D0Exit();
     }
 
-    if (deviceContext->InterruptMessageProperty.IsValid && deviceContext->InterruptInterfaceAndPipe.Pipe != nullptr)
+    if (deviceContext->InterruptInterfaceAndPipe.Pipe != nullptr)
     {
         WdfIoTargetStop(WdfUsbTargetPipeGetIoTarget(deviceContext->InterruptInterfaceAndPipe.Pipe), WdfIoTargetCancelSentIo);
         TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "WdfIoTargetStop");
@@ -815,8 +538,6 @@ USBAudioAcxDriverEvtDeviceD0Exit(
         }
     }
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, FLAG_POWER, "%!FUNC! Exit %!STATUS!", status);
-
     return status;
 }
 
@@ -844,7 +565,7 @@ Codec_SetPowerPolicy(
     idleSettings.IdleTimeoutType = SystemManagedIdleTimeoutWithHint;
     idleSettings.ExcludeD3Cold = deviceContext->ExcludeD3Cold;
 
-    if (deviceContext->UsbAudioConfiguration->HasInterruptDataMessageInterfaces() && deviceContext->InterruptMessageProperty.IsValid)
+    if (deviceContext->UsbAudioConfiguration->HasInterruptDataMessageInterfaces())
     {
         //
         // To receive interrupt data messages from the device, configure the device so that its power state always remains at D0.
@@ -869,8 +590,6 @@ Codec_SetPowerPolicy(
     }
 
     RETURN_NTSTATUS_IF_FAILED(WdfDeviceAssignS0IdleSettings(device, &idleSettings));
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, FLAG_POWER, "%!FUNC! Exit %!STATUS!", status);
 
     return status;
 }
@@ -907,11 +626,6 @@ RetrieveDeviceInformation(
         TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "The device is not connected at high speed.");
         return STATUS_NOT_SUPPORTED;
     }
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, " - IsDeviceSelfPowered: %!bool!", (info.Traits & WDF_USB_DEVICE_TRAIT_SELF_POWERED) ? TRUE : FALSE);
-
-    deviceContext->IsDeviceRemoteWakeable = (info.Traits & WDF_USB_DEVICE_TRAIT_REMOTE_WAKE_CAPABLE) ? true : false;
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, " - IsDeviceRemoteWakeable: %!bool!", deviceContext->IsDeviceRemoteWakeable);
 
     return STATUS_SUCCESS;
 }
@@ -922,24 +636,6 @@ NTSTATUS
 ReadAndSelectDescriptors(
     WDFDEVICE device
 )
-/*++
-
-Routine Description:
-
-    This routine configures the USB device.
-    In this routines we get the device descriptor,
-    the configuration descriptor and select the
-    configuration.
-
-Arguments:
-
-    device - Handle to a framework device
-
-Return Value:
-
-    NTSTATUS - NT status value.
-
---*/
 {
     NTSTATUS        status;
     PDEVICE_CONTEXT deviceContext;
@@ -978,18 +674,7 @@ Return Value:
 
     WdfUsbTargetDeviceGetDeviceDescriptor(deviceContext->UsbDevice, &deviceContext->UsbDeviceDescriptor);
 
-    NT_ASSERT(deviceContext->UsbDeviceDescriptor.bNumConfigurations);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "bNumConfigurations 0x%x", deviceContext->UsbDeviceDescriptor.bNumConfigurations);
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "bcdDevice		   0x%x", deviceContext->UsbDeviceDescriptor.bcdDevice);
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "iProduct		   0x%x", deviceContext->UsbDeviceDescriptor.iProduct);
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "iSerialNumber	   0x%x", deviceContext->UsbDeviceDescriptor.iSerialNumber);
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "idProduct		   0x%x", deviceContext->UsbDeviceDescriptor.idProduct);
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "idVendor           0x%x", deviceContext->UsbDeviceDescriptor.idVendor);
-
     status = ConfigureDevice(device);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
 
     return status;
 }
@@ -1000,22 +685,6 @@ NTSTATUS
 ConfigureDevice(
     WDFDEVICE device
 )
-/*++
-
-Routine Description:
-
-    This helper routine reads the configuration descriptor
-    for the device in couple of steps.
-
-Arguments:
-
-    device - Handle to a framework device
-
-Return Value:
-
-    NTSTATUS - NT status value
-
---*/
 {
     USHORT                        size = 0;
     NTSTATUS                      status;
@@ -1023,7 +692,6 @@ Return Value:
     PUSB_CONFIGURATION_DESCRIPTOR configurationDescriptor = nullptr;
     WDF_OBJECT_ATTRIBUTES         attributes;
     WDFMEMORY                     memory = nullptr;
-    PUCHAR                        offset = nullptr;
 
     PAGED_CODE();
 
@@ -1080,73 +748,15 @@ Return Value:
         return status;
     }
 
-    if (!NT_SUCCESS(status))
-    {
-        TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "%!FUNC! Descriptor validation failed with Status code %x and at the offset %p", status, offset);
-        return status;
-    }
-
     deviceContext->UsbConfigurationDescriptor = configurationDescriptor;
     deviceContext->UsbConfigurationDescriptorHandle = memory;
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
     return status;
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
-VOID USBAudioAcxDriverEvtDeviceContextCleanup(
-    WDFOBJECT wdfDevice
-)
-/*++
-
-Routine Description:
-
-    In this callback, it cleans up device context.
-
-Arguments:
-
-    wdfDevice - WDF device object
-
-Return Value:
-
-    nullptr
-
---*/
-{
-    WDFDEVICE       device;
-    PDEVICE_CONTEXT pDevContext;
-
-    //
-    // EvtCleanupCallback for WDFDEVICE is always called at PASSIVE_LEVEL
-    //
-    _IRQL_limited_to_(PASSIVE_LEVEL);
-
-    PAGED_CODE();
-
-    device = (WDFDEVICE)wdfDevice;
-
-    pDevContext = GetDeviceContext(device);
 }
 
 VOID USBAudioAcxDriverEvtPipeContextCleanup(
     IN WDFOBJECT wdfObject
 )
-/*++
-
-Routine Description:
-
-    In this callback, it cleans up pipe context.
-
-Arguments:
-
-    wdfObject - WDFUSBPIPE object
-
-Return Value:
-
-    nullptr
-
---*/
 {
     //
     // EvtCleanupCallback for WDFUSBPIPE is always called at IRQL <= DISPATCH_LEVEL
@@ -1201,7 +811,7 @@ NTSTATUS SelectConfiguration(
     auto selectConfigurationScope = wil::scope_exit([&]() {
         if (settingPairs != nullptr)
         {
-            delete settingPairs;
+            delete[] settingPairs;
             settingPairs = nullptr;
         }
     });
@@ -1210,52 +820,25 @@ NTSTATUS SelectConfiguration(
     // setting of each interface
     UCHAR numInterfaces = WdfUsbTargetDeviceGetNumInterfaces(deviceContext->UsbDevice);
 
-    NT_ASSERT(numInterfaces > 0);
-    if (numInterfaces == 1)
+    settingPairs = new (POOL_FLAG_NON_PAGED, DRIVER_TAG) WDF_USB_INTERFACE_SETTING_PAIR[numInterfaces];
+    RETURN_NTSTATUS_IF_TRUE_ACTION(settingPairs == nullptr, status = STATUS_INSUFFICIENT_RESOURCES, status);
+    RtlZeroMemory(settingPairs, sizeof(WDF_USB_INTERFACE_SETTING_PAIR) * numInterfaces);
+    for (UCHAR interfaceIndex = 0; interfaceIndex < numInterfaces; interfaceIndex++)
     {
-        WDF_USB_DEVICE_SELECT_CONFIG_PARAMS_INIT_SINGLE_INTERFACE(&configParams);
-    }
-    else
-    {
-        settingPairs = new (POOL_FLAG_NON_PAGED, DRIVER_TAG) WDF_USB_INTERFACE_SETTING_PAIR[numInterfaces];
-        RETURN_NTSTATUS_IF_TRUE_ACTION(settingPairs == nullptr, status = STATUS_INSUFFICIENT_RESOURCES, status);
-        RtlZeroMemory(settingPairs, sizeof(WDF_USB_INTERFACE_SETTING_PAIR) * numInterfaces);
-        for (UCHAR interfaceIndex = 0; interfaceIndex < numInterfaces; interfaceIndex++)
-        {
-            settingPairs[interfaceIndex].UsbInterface = WdfUsbTargetDeviceGetInterface(deviceContext->UsbDevice, interfaceIndex);
+        settingPairs[interfaceIndex].UsbInterface = WdfUsbTargetDeviceGetInterface(deviceContext->UsbDevice, interfaceIndex);
 
-            //
-            //  Select alternate setting zero on all interfaces.
-            //
-            settingPairs[interfaceIndex].SettingIndex = 0;
-        }
-        WDF_USB_DEVICE_SELECT_CONFIG_PARAMS_INIT_MULTIPLE_INTERFACES(&configParams, numInterfaces, settingPairs);
+        //
+        //  Select alternate setting zero on all interfaces.
+        //
+        settingPairs[interfaceIndex].SettingIndex = 0;
     }
+    WDF_USB_DEVICE_SELECT_CONFIG_PARAMS_INIT_MULTIPLE_INTERFACES(&configParams, numInterfaces, settingPairs);
     status = WdfUsbTargetDeviceSelectConfig(deviceContext->UsbDevice, WDF_NO_OBJECT_ATTRIBUTES, &configParams);
     RETURN_NTSTATUS_IF_FAILED_MSG(status, "WdfUsbTargetDeviceSelectConfig failed");
 
-    if (numInterfaces == 1)
-    {
-        deviceContext->SelectConfigType = WdfUsbTargetDeviceSelectConfigTypeSingleInterface;
-        deviceContext->Pairs = static_cast<PWDF_USB_INTERFACE_SETTING_PAIR>(ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(WDF_USB_INTERFACE_SETTING_PAIR), DRIVER_TAG));
-        RETURN_NTSTATUS_IF_TRUE_ACTION(deviceContext->Pairs == nullptr, status = STATUS_INSUFFICIENT_RESOURCES, status);
-        deviceContext->Pairs->UsbInterface = configParams.Types.SingleInterface.ConfiguredUsbInterface;
-        deviceContext->Pairs->SettingIndex = 0;
-        deviceContext->NumberOfConfiguredInterfaces = 1;
-    }
-    else
-    {
-        deviceContext->SelectConfigType = WdfUsbTargetDeviceSelectConfigTypeMultiInterface;
-        deviceContext->Pairs = settingPairs;
-        settingPairs = nullptr;
-        deviceContext->NumberOfConfiguredInterfaces = configParams.Types.MultiInterface.NumberOfConfiguredInterfaces;
-    }
-
-    //
-    // Since Configuration is selected in
-    // WdfUsbTargetDeviceSelectConfig,
-    // USBD_CreateConfigurationRequestEx is not necessary.
-    //
+    deviceContext->Pairs = settingPairs;
+    settingPairs = nullptr;
+    deviceContext->NumberOfConfiguredInterfaces = configParams.Types.MultiInterface.NumberOfConfiguredInterfaces;
 
     return status;
 }
@@ -1270,14 +853,14 @@ NTSTATUS SetInterruptPipeInformation(
 
     PAGED_CODE();
 
-    if (deviceContext->InterruptMessageProperty.IsValid && deviceContext->InterruptInterfaceAndPipe.Pipe == nullptr)
+    if (deviceContext->InterruptInterfaceAndPipe.Pipe == nullptr)
     {
         WDFUSBINTERFACE usbInterface = nullptr;
 
         UCHAR numInterfaces = WdfUsbTargetDeviceGetNumInterfaces(deviceContext->UsbDevice);
         for (UCHAR interfaceIndex = 0; interfaceIndex < numInterfaces; interfaceIndex++)
         {
-            if (WdfUsbInterfaceGetInterfaceNumber(deviceContext->Pairs[interfaceIndex].UsbInterface) == deviceContext->InterruptMessageProperty.InterfaceNumber)
+            if (WdfUsbInterfaceGetInterfaceNumber(deviceContext->Pairs[interfaceIndex].UsbInterface) == Layout.ControlInterface)
             {
                 usbInterface = deviceContext->Pairs[interfaceIndex].UsbInterface;
                 break;
@@ -1294,21 +877,9 @@ NTSTATUS SetInterruptPipeInformation(
 
                 WDF_USB_PIPE_INFORMATION_INIT(&pipeInfo);
                 pipe = WdfUsbInterfaceGetConfiguredPipe(usbInterface, pipeIndex, &pipeInfo);
-                TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, " - [%u] %p", pipeIndex, pipe);
-                TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "WDF_USB_PIPE_INFORMATION::Size                %u", pipeInfo.Size);
-                TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "WDF_USB_PIPE_INFORMATION::MaximumPacketSize   %u", pipeInfo.MaximumPacketSize);
-                TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "WDF_USB_PIPE_INFORMATION::EndpointAddress     0x%x", pipeInfo.EndpointAddress);
-                TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "WDF_USB_PIPE_INFORMATION::Interval            %u", pipeInfo.Interval);
-                TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "WDF_USB_PIPE_INFORMATION::SettingIndex        %u", pipeInfo.SettingIndex);
-                TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "WDF_USB_PIPE_INFORMATION::MaximumTransferSize 0x%x", pipeInfo.MaximumTransferSize);
-                TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "WDF_USB_PIPE_INFORMATION::PipeType %s", (pipeInfo.PipeType == WdfUsbPipeTypeInvalid) ? "WdfUsbPipeTypeInvalid" : (pipeInfo.PipeType == WdfUsbPipeTypeControl)   ? "WdfUsbPipeTypeControl"
-                                                                                                                                                                                            : (pipeInfo.PipeType == WdfUsbPipeTypeIsochronous) ? "WdfUsbPipeTypeIsochronous"
-                                                                                                                                                                                            : (pipeInfo.PipeType == WdfUsbPipeTypeBulk)        ? "WdfUsbPipeTypeBulk"
-                                                                                                                                                                                            : (pipeInfo.PipeType == WdfUsbPipeTypeInterrupt)   ? "WdfUsbPipeTypeInterrupt"
-                                                                                                                                                                                                                                               : "unknown");
                 if (pipe != nullptr)
                 {
-                    if (pipeInfo.EndpointAddress == deviceContext->InterruptMessageProperty.EndpointNumber)
+                    if (pipeInfo.EndpointAddress == Layout.InterruptEndpoint)
                     {
                         WdfUsbTargetPipeSetNoMaximumPacketSizeCheck(pipe);
                         deviceContext->InterruptInterfaceAndPipe.Pipe = pipe;
@@ -1320,23 +891,6 @@ NTSTATUS SetInterruptPipeInformation(
             }
         }
     }
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
-    return status;
-}
-
-NONPAGED_CODE_SEG
-_Use_decl_annotations_
-NTSTATUS SendUrbSync(
-    PDEVICE_CONTEXT deviceContext,
-    PURB            urb
-)
-{
-    NTSTATUS status = STATUS_SUCCESS;
-
-    status = WdfUsbTargetDeviceSendUrbSynchronously(deviceContext->UsbDevice, nullptr, nullptr, urb);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
 
     return status;
 }
@@ -1352,52 +906,11 @@ NTSTATUS SendUrbSyncWithTimeout(
     NTSTATUS                 status = STATUS_SUCCESS;
     WDF_REQUEST_SEND_OPTIONS sendOptions;
 
-    // PAGED_CODE();
-
     WDF_REQUEST_SEND_OPTIONS_INIT(&sendOptions, WDF_REQUEST_SEND_OPTION_TIMEOUT);
 
     WDF_REQUEST_SEND_OPTIONS_SET_TIMEOUT(&sendOptions, WDF_REL_TIMEOUT_IN_MS(msTimeout));
 
     status = WdfUsbTargetDeviceSendUrbSynchronously(deviceContext->UsbDevice, nullptr, &sendOptions, urb);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
-
-    return status;
-}
-
-PAGED_CODE_SEG
-static _Use_decl_annotations_
-NTSTATUS GetHubCount(
-    PDEVICE_CONTEXT deviceContext,
-    ULONG &         hubCount
-)
-{
-    NTSTATUS                 status = STATUS_SUCCESS;
-    WDF_MEMORY_DESCRIPTOR    memoryDescriptor{};
-    WDF_REQUEST_SEND_OPTIONS options{};
-
-    PAGED_CODE();
-
-    WDF_MEMORY_DESCRIPTOR_INIT_BUFFER(&memoryDescriptor, &hubCount, sizeof(hubCount));
-    WDF_REQUEST_SEND_OPTIONS_INIT(&options, WDF_REQUEST_SEND_OPTION_SYNCHRONOUS);
-
-    status = WdfIoTargetSendInternalIoctlSynchronously(
-        WdfDeviceGetIoTarget(deviceContext->Device),
-        nullptr,
-        IOCTL_INTERNAL_USB_GET_HUB_COUNT,
-        &memoryDescriptor,
-        nullptr,
-        &options,
-        nullptr
-    );
-
-    if (!NT_SUCCESS(status) || hubCount == 0)
-    {
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "USB hub count might not be obtained, status %!STATUS!, count %d", status, hubCount);
-        hubCount = 2;
-    }
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "USB hub count is %u", hubCount);
 
     return status;
 }
@@ -1419,10 +932,8 @@ GetCurrentFrame(
     {
         TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "WdfUsbTargetDeviceRetrieveCurrentFrameNumber failed %!STATUS!", status);
         currentFrameNumber = 0;
-        goto GetCurrentFrame_Exit;
     }
 
-GetCurrentFrame_Exit:
     return currentFrameNumber;
 }
 
@@ -1919,138 +1430,6 @@ VOID EvtUSBAudioAcxDriverGetOutputLatency(
     Ka6CloseProperty(request, status, outDataCb, "GetOutputLatency");
 }
 
-PAGED_CODE_SEG
-_Use_decl_annotations_
-VOID EvtUSBAudioAcxDriverSetAsioDevice(
-    WDFOBJECT  object,
-    WDFREQUEST request
-)
-{
-    NTSTATUS               status = STATUS_SUCCESS;
-    ULONG_PTR              outDataCb = 0;
-    ACX_REQUEST_PARAMETERS params{};
-
-    PAGED_CODE();
-
-    AudioIsochronousEngine * audioEngine = Ka6OpenProperty(object, request, AcxPropertyVerbSet, c_Ka6None, Ka6Buffer{1, g_MaxAsioDevicePathCb}, params, status);
-    if (audioEngine != nullptr)
-    {
-        WDFSTRING             asioDeviceString = nullptr;
-        UNICODE_STRING        asioDevice{};
-        WDFMEMORY             unicodeMemory = nullptr;
-        PWCHAR                unicodeStrings = nullptr;
-        const size_t          copyBytes = (params.Parameters.Property.ValueCb / sizeof(WCHAR)) * sizeof(WCHAR);
-        const size_t          unicodeStringsBytes = copyBytes + sizeof(WCHAR);
-        const size_t          copyChars = copyBytes / sizeof(WCHAR);
-        WDF_OBJECT_ATTRIBUTES attributes{};
-
-        WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
-        attributes.ParentObject = request;
-
-        //
-        // The ASIO device symbolic link name passed in is not null-terminated,
-        // so ensure it is null-terminated before treating it as a UNICODE_STRING.
-        // An odd trailing byte (partial WCHAR) is intentionally accepted and discarded.
-        // copyBytes is bounded by g_MaxAsioDevicePathCb, so no overflow occurs.
-        //
-        status = WdfMemoryCreate(&attributes, NonPagedPoolNx, DRIVER_TAG, unicodeStringsBytes, &unicodeMemory, (PVOID *)&unicodeStrings);
-        IF_FAILED_JUMP(status, Exit);
-
-        RtlZeroMemory(unicodeStrings, unicodeStringsBytes);
-        RtlCopyMemory(unicodeStrings, params.Parameters.Property.Value, copyBytes);
-
-        //
-        // Set Length / MaximumLength explicitly instead of relying on RtlInitUnicodeString.
-        // Length stops at the first embedded null (if any), keeping the previous semantics.
-        //
-        asioDevice.Buffer = unicodeStrings;
-        asioDevice.Length = static_cast<USHORT>(wcsnlen(unicodeStrings, copyChars) * sizeof(WCHAR));
-        asioDevice.MaximumLength = static_cast<USHORT>(unicodeStringsBytes);
-
-        IF_TRUE_ACTION_JUMP((asioDevice.Length == 0), status = STATUS_INVALID_PARAMETER;, Exit);
-
-        WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
-        attributes.ParentObject = request;
-
-        status = WdfStringCreate(&asioDevice, &attributes, &asioDeviceString);
-        if (NT_SUCCESS(status))
-        {
-            status = audioEngine->SetAsioDevice(asioDeviceString);
-        }
-    }
-
-Exit:
-    Ka6CloseProperty(request, status, outDataCb, "SetAsioDevice");
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
-VOID EvtUSBAudioAcxDriverGetAsioDevice(
-    WDFOBJECT  object,
-    WDFREQUEST request
-)
-{
-    NTSTATUS               status = STATUS_SUCCESS;
-    ULONG_PTR              outDataCb = 0;
-    ACX_REQUEST_PARAMETERS params{};
-
-    PAGED_CODE();
-
-    AudioIsochronousEngine * audioEngine = Ka6OpenProperty(object, request, AcxPropertyVerbGet, c_Ka6None, Ka6Buffer{0, UNICODE_STRING_MAX_BYTES - sizeof(WCHAR)}, params, status);
-    if (audioEngine != nullptr)
-    {
-        WDFSTRING             asioDeviceString = nullptr;
-        UNICODE_STRING        asioDevice{};
-        WDF_OBJECT_ATTRIBUTES attributes{};
-
-        WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
-        attributes.ParentObject = request;
-
-        status = WdfStringCreate(nullptr, &attributes, &asioDeviceString);
-        IF_FAILED_JUMP(status, Exit);
-
-        status = audioEngine->GetAsioDevice(asioDeviceString);
-        if (NT_SUCCESS(status) || (status == STATUS_OBJECT_NAME_NOT_FOUND))
-        {
-            if (NT_SUCCESS(status))
-            {
-                WdfStringGetUnicodeString(asioDeviceString, &asioDevice);
-            }
-            else
-            {
-                //
-                // If the "AsioDevice" value has not been created yet (first call), return an empty string and treat it as a normal completion.
-                //
-                RtlInitUnicodeString(&asioDevice, L"");
-                status = STATUS_SUCCESS;
-            }
-
-            const ULONG requiredCb = static_cast<ULONG>(asioDevice.Length + sizeof(WCHAR));
-            if (params.Parameters.Property.ValueCb == 0)
-            {
-                // Size query.
-                status = STATUS_BUFFER_OVERFLOW;
-            }
-            else if (params.Parameters.Property.ValueCb < requiredCb)
-            {
-                status = STATUS_BUFFER_TOO_SMALL;
-            }
-            else
-            {
-                RtlZeroMemory(params.Parameters.Property.Value, params.Parameters.Property.ValueCb);
-                if ((asioDevice.Buffer != nullptr) && (asioDevice.Length != 0))
-                {
-                    RtlCopyMemory(params.Parameters.Property.Value, asioDevice.Buffer, asioDevice.Length);
-                }
-            }
-            outDataCb = requiredCb;
-        }
-    }
-
-Exit:
-    Ka6CloseProperty(request, status, outDataCb, "GetAsioDevice");
-}
-
 NONPAGED_CODE_SEG
 _Use_decl_annotations_
 VOID USBAudioAcxDriverEvtIsoRequestCompletionRoutine(
@@ -2059,24 +1438,6 @@ VOID USBAudioAcxDriverEvtIsoRequestCompletionRoutine(
     PWDF_REQUEST_COMPLETION_PARAMS completionParams,
     WDFCONTEXT                     context
 )
-/*++
-
-Routine Description:
-
-    Completion Routine
-
-Arguments:
-
-    context - Driver supplied context
-    target - Target handle
-    request - Request handle
-    completionParams - request completion params
-
-Return Value:
-
-    VOID
-
---*/
 {
     PISOCHRONOUS_REQUEST_CONTEXT requestContext = (PISOCHRONOUS_REQUEST_CONTEXT)context;
     bool                         resent = false;
@@ -2123,23 +1484,6 @@ _Use_decl_annotations_
 void USBAudioAcxDriverEvtFileCleanup(
     WDFOBJECT fileObject
 )
-/*++
-
-Routine Description:
-
-    Cleanup process for the File Object controlled by the ASIO Driver.
-
-    When a host application using the ASIO Driver crashes, ASIO-related objects are destroyed and initialized.
-
-Arguments:
-
-    _In_ WDFOBJECT   FileObject
-
-Return Value:
-
-    void
-
---*/
 {
     NTSTATUS      status = STATUS_SUCCESS;
     PFILE_CONTEXT fileContext = GetFileContext(fileObject);
@@ -2161,7 +1505,5 @@ Return Value:
             WdfWaitLockRelease(deviceContext->Ka6ControlLock);
         }
     }
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
 }
 

@@ -6,21 +6,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    Driver.cpp
-
-Abstract:
-
-    This file contains the driver entry points and callbacks.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// This file contains the driver entry points and callbacks.
 
 #include "Driver.h"
 #include "Public.h"
@@ -58,31 +44,6 @@ DriverEntry(
     _In_ PDRIVER_OBJECT  driverObject,
     _In_ PUNICODE_STRING registryPath
 )
-/*++
-
-Routine Description:
-    DriverEntry initializes the driver and is the first routine called by the
-    system after the driver is loaded. DriverEntry specifies the other entry
-    points in the function driver, such as EvtDevice and DriverUnload.
-
-Parameters Description:
-
-    driverObject - represents the instance of the function driver that is loaded
-    into memory. DriverEntry must initialize members of driverObject before it
-    returns to the caller. driverObject is allocated by the system before the
-    driver is loaded, and it is released by the system after the system unloads
-    the function driver from memory.
-
-    registryPath - represents the driver specific path in the Registry.
-    The function driver can use the path to store driver related data between
-    reboots. The path does not store hardware instance specific data.
-
-Return Value:
-
-    STATUS_SUCCESS if successful,
-    STATUS_UNSUCCESSFUL otherwise.
-
---*/
 {
     WDF_DRIVER_CONFIG     config;
     ACX_DRIVER_CONFIG     acxConfig;
@@ -102,17 +63,8 @@ Return Value:
         {
             TraceEvents(TRACE_LEVEL_ERROR, TRACE_DRIVER, "%!FUNC! failed %!STATUS!", status);
             WPP_CLEANUP(driverObject);
-
-            if (g_RegistryPath.Buffer != nullptr)
-            {
-                ExFreePool(g_RegistryPath.Buffer);
-                RtlZeroMemory(&g_RegistryPath, sizeof(g_RegistryPath));
-            }
         }
     });
-
-    status = CopyRegistrySettingsPath(registryPath);
-    RETURN_NTSTATUS_IF_FAILED(status);
 
     //
     // Register a cleanup callback so that we can call WPP_CLEANUP when
@@ -175,12 +127,6 @@ VOID USBAudioAcxDriverEvtDriverUnload(
     {
         MmUnlockPagableImageSection(g_Ka6LockedCode);
         g_Ka6LockedCode = nullptr;
-    }
-
-    if (g_RegistryPath.Buffer != nullptr)
-    {
-        ExFreePool(g_RegistryPath.Buffer);
-        RtlZeroMemory(&g_RegistryPath, sizeof(g_RegistryPath));
     }
 
     return;

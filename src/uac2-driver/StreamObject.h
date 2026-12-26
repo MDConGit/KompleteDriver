@@ -6,21 +6,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    StreamObject.h
-
-Abstract:
-
-    Define a class to manage USB streaming.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// Define a class to manage USB streaming.
 
 #ifndef _STREAMOBJECT_H_
 #define _STREAMOBJECT_H_
@@ -60,8 +46,6 @@ typedef struct BUFFER_PROPERTY_
 // What the mixing thread knows. The first part is fixed, the second is kept from one wake-up to the next and the third is about this one.
 struct MIXING_STATE
 {
-    ULONG InputInterval;
-    ULONG OutputInterval;
     ULONG InputPacketsPerMs;
     ULONG InputPacketsPerIrp;
     ULONG OutputPacketsPerIrp;
@@ -95,6 +79,8 @@ struct MIXING_STATE
     bool               HandleAsio;
 };
 
+constexpr ULONG c_FirstPacketLatency = 20; // ms from queuing the first transfers to the first one going out
+
 class StreamObject
 {
   public:
@@ -103,9 +89,6 @@ class StreamObject
     StreamObject(
         _In_ PDEVICE_CONTEXT          deviceContext,
         _In_ AudioIsochronousEngine * audioIsochronousEngine,
-        _In_ const StreamStatuses     ioStable,
-        _In_ const StreamStatuses     ioStreaming,
-        _In_ const StreamStatuses     ioSteady,
         _In_ const ULONG              maxIrpNumber
     );
 
@@ -134,17 +117,9 @@ class StreamObject
     NTSTATUS WaitForPendingRequests();
 
     __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    void ResetNextMeasureFrames(
-        _In_ LONG inputMeasureFrames,
-        _In_ LONG outputMeasureFrames
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
     NONPAGED_CODE_SEG
     void SetStartIsoFrame(
-        _In_ ULONG currentFrame,
-        _In_ LONG  outputFrameDelay
+        _In_ ULONG currentFrame
     );
 
     __drv_maxIRQL(PASSIVE_LEVEL)
@@ -207,19 +182,7 @@ class StreamObject
         _In_ const IsoDirection direction,
         _In_ const ULONGLONG    currentTimeUs,
         _In_ const ULONGLONG    qpcPosition,
-        _Out_ ULONGLONG &       periodUs,
         _Out_ ULONGLONG &       periodQPC
-    );
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    _Success_(return == TRUE)
-    bool CalculateSampleRate(
-        _In_ const bool        isInput,
-        _In_ const ULONG       bytesPerBlock,
-        _In_ const ULONG       packetsPerSec,
-        _In_ const ULONG       length,
-        _Out_ volatile ULONG & measuredSampleRate
     );
 
     __drv_maxIRQL(DISPATCH_LEVEL)
@@ -228,9 +191,7 @@ class StreamObject
     CalculateTransferSizeAndSetURB(
         _In_ const LONG  index,
         _In_ PURB        urb,
-        _In_ const ULONG numPackets,
-        _In_ LONG *      asyncPacketsCount,
-        _In_ LONG *      syncPacketsCount
+        _In_ const ULONG numPackets
     );
 
     __drv_maxIRQL(PASSIVE_LEVEL)
@@ -253,7 +214,7 @@ class StreamObject
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     void
-    SaveStartPCUs();
+    ResetWakeUpTime();
 
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
@@ -270,12 +231,6 @@ class StreamObject
         _In_ ULONG numberOfPacketsInThisIrp,
         _In_ ULONG transferredBytesInThisIrp,
         _In_ ULONG invalidPacket
-    );
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    void UpdatePositionsIn(
-        _In_ ULONG length
     );
 
     __drv_maxIRQL(DISPATCH_LEVEL)
@@ -372,9 +327,6 @@ class StreamObject
     StreamObject * Create(
         _In_ PDEVICE_CONTEXT          deviceContext,
         _In_ AudioIsochronousEngine * audioIsochronousEngine,
-        _In_ const StreamStatuses     ioStable,
-        _In_ const StreamStatuses     ioStreaming,
-        _In_ const StreamStatuses     ioSteady,
         _In_ const ULONG              maxIrpNumber
     );
 
@@ -427,10 +379,6 @@ class StreamObject
         _In_ ULONG wakeUpDiffPCUs
     );
 
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    bool IsOverrideIgnoreEstimation();
-
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
     void GetCompletedPacket(
@@ -478,17 +426,13 @@ class StreamObject
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     bool
-    IsInputPacketAtEstimatedPosition(
-        _In_ ULONG inOffsetFrame
-    );
+    IsInputPacketAtEstimatedPosition();
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     bool
     IsOutputPacketOverlapWithEstimatePosition(
-        _In_ const ULONG outLimit,
-        _In_ const ULONG inputInterval,
-        _In_ const ULONG outputInterval
+        _In_ const ULONG outLimit
     );
 
     __drv_maxIRQL(PASSIVE_LEVEL)
@@ -591,37 +535,18 @@ class StreamObject
     volatile LONG  m_ka6IsFailed{FALSE};
     static constexpr LONG c_Ka6MaximumFailures = 64;
 
-    LONG m_recoverActive{0};
-    LONG m_requirePortReset{0};
-
     LONG m_isTerminateStream{(LONG) false};
     LONG m_isMixingEngineThreadReady{(LONG) false};
 
-    LONGLONG m_inputWritePosition{0LL};
-    LONGLONG m_inputSyncPosition{0LL};
-    LONGLONG m_inputCompletedPosition{0LL};
     ULONG    m_inputNextIsoFrame{0};
     LONG     m_inputIsoFrameDelay{0};
 
-    LONGLONG m_outputReadPosition{0LL};
-    LONGLONG m_outputSyncPosition{0LL};
     ULONG    m_outputNextIsoFrame{0};
     LONG     m_outputIsoFrameDelay{0};
     LONG     m_outputRemainder{0};
     ULONG    m_ka6FirstPackets{0}; // counted at the start only, see Ka6FastStartSamples
 
     WDFSPINLOCK m_positionSpinLock{nullptr};
-
-    LONG m_inputBytesLastOneSec{0};
-    LONG m_inputProcessedFrames{0};
-    LONG m_inputNextMeasureFrames{0};
-
-    LONG m_outputBytesLastOneSec{0};
-    LONG m_outputProcessedFrames{0};
-    LONG m_outputNextMeasureFrames{0};
-
-    LONG m_outputRequireZeroFill{0};
-
 
     // m_xxCompletedPacket is protected by SpinLock because it is operated within the DPC.
 
@@ -646,23 +571,18 @@ class StreamObject
     typedef struct _ISO_REQUEST_COMPLETION_TIME
     {
         ULONGLONG LastTimeUs{0ULL};
-        ULONGLONG LastPeriodUs{0ULL};
         ULONGLONG LastQPCPosition{0ULL};
-        ULONGLONG LastPeriodQPCPosition{0ULL};
     } ISO_REQUEST_COMPLETION_TIME;
 
     ISO_REQUEST_COMPLETION_TIME m_inputIsoRequestCompletionTime;
     ISO_REQUEST_COMPLETION_TIME m_outputIsoRequestCompletionTime;
 
-    ULONGLONG m_startPCUs{0ULL};
-    ULONGLONG m_elapsedPCUs{0ULL};
     ULONGLONG m_wakeUpDiffPCUs{0ULL};
     ULONGLONG m_lastWakePCUs{0ULL};
 
     ULONG m_usbBusTimeEstimated{0};
     ULONG m_usbBusTimePrev{0};
 
-    ULONG m_syncElapsedTimeUs{0};
     ULONG m_asioElapsedTimeUs{0};
 
     LONG m_compensateSamples{0};
@@ -677,6 +597,8 @@ class StreamObject
     ULONG    m_ka6DriftCount{0};
     ULONG    m_ka6DriftWindows{0};
     ULONG    m_ka6RateSeconds{0};
+    ULONG m_ka6RateSamples{0};
+    ULONG m_ka6RateTransfers{0};
 
     ULONG m_inputLastProcessedIrpIndex{0};
     ULONG m_outputLastProcessedIrpIndex{0};
@@ -686,9 +608,6 @@ class StreamObject
 
     LONG m_referenceCounter{0};
 
-    const StreamStatuses c_ioStable;
-    const StreamStatuses c_ioStreaming;
-    const StreamStatuses c_ioSteady;
     const ULONG          c_maxIrpNumber;
 };
 

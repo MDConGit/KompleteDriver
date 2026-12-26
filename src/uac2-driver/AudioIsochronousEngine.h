@@ -6,21 +6,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    AudioIsochronousEngine.h
-
-Abstract:
-
-    Define a class to manage audio streaming.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// Define a class to manage audio streaming.
 
 #ifndef _AUDIOISOCHRONOUSENGINE_H_
 #define _AUDIOISOCHRONOUSENGINE_H_
@@ -31,6 +17,7 @@ Environment:
 #include "public.h"
 #include "UAC_User.h"
 #include "USBAudio.h"
+#include "DeviceLayout.h"
 
 class USBAudioStreamInterfaceGroup;
 
@@ -122,118 +109,19 @@ class AudioIsochronousEngine
         _In_ TransferObject *               transferObject
     );
 
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    void
-    SetMeasuredSampleRate(
-        _In_ bool  isInput,
-        _In_ ULONG measuredSampleRate
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    void
-    SetAsioBufferPeriod(
-        _In_ ULONG bufferPeriod
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    void
-    SetAsioDriverVersion(
-        _In_ ULONG asioDriverVersion
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS GetChannelName(
-        _In_ bool         isInput,
-        _In_ ULONG        channel,
-        _Out_ WDFMEMORY & memory,
-        _Out_ PWSTR &     channelName
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS GetStereoChannelName(
-        _In_ bool         isInput,
-        _In_ ULONG        channel,
-        _Out_ WDFMEMORY & memory,
-        _Out_ PWSTR &     channelName
-    );
-
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     NTSTATUS
-    GetCurrentDataFormat(
-        _In_ bool             isInput,
-        _Out_ ACXDATAFORMAT & dataFormat
-    );
-
-    // Render Circuit
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    AddStaticRender(
-        _In_ WDFDEVICE    device,
-        _In_ const GUID * componentGuid,
-        _In_ ULONG        index
+    AddCircuit(
+        _In_ WDFDEVICE device,
+        _In_ bool      isInput
     );
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    NTSTATUS
-    AddRenderCircuit(
+    void RemoveCircuits(
         _In_ WDFDEVICE device
     );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    RemoveRenderCircuit(
-        _In_ WDFDEVICE device
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    SetRenderCircuit(
-        _In_ ACXCIRCUIT renderCircuit
-    );
-
-    // Capture Circuit
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    AddStaticCapture(
-        _In_ WDFDEVICE    device,
-        _In_ const GUID * componentGuid,
-        _In_ const GUID * micCustomName,
-        _In_ ULONG        index
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    AddCaptureCircuit(
-        _In_ WDFDEVICE device
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    RemoveCaptureCircuit(
-        _In_ WDFDEVICE device
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS
-    SetCaptureCircuit(
-        _In_ ACXCIRCUIT captureCircuit
-    );
-
-    // Circuit Commoon
 
     // Power management
     __drv_maxIRQL(DISPATCH_LEVEL)
@@ -258,8 +146,7 @@ class AudioIsochronousEngine
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    NTSTATUS
-    StreamReleaseHardware(
+    void StreamReleaseHardware(
         _In_ bool            isInput,
         _In_ ULONG           deviceIndex,
         _In_ CStreamEngine * streamEngine
@@ -335,8 +222,7 @@ class AudioIsochronousEngine
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    NTSTATUS
-    StreamResetCurrentPacket(
+    void StreamResetCurrentPacket(
         _In_ bool  isInput,
         _In_ ULONG deviceIndex
     );
@@ -526,22 +412,6 @@ class AudioIsochronousEngine
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    _Success_(NT_SUCCESS(return))
-    NTSTATUS
-    SetAsioDevice(
-        _In_ const WDFSTRING asioDeviceString
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    _Success_(NT_SUCCESS(return))
-    NTSTATUS
-    GetAsioDevice(
-        _Inout_ WDFSTRING & asioDeviceString
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
     NTSTATUS
     FileCleanup(
         _In_ WDFFILEOBJECT fileObject
@@ -609,25 +479,10 @@ class AudioIsochronousEngine
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
     _Requires_lock_held_(m_streamEngineWaitLock)
-    CStreamEngine * GetRenderStreamEngine(
-        _In_range_(0, m_numOfOutputDevices - 1) ULONG deviceIndex
+    CStreamEngine * GetStreamEngine(
+        _In_ bool  isInput,
+        _In_ ULONG deviceIndex
     ) const noexcept;
-
-    // Caller must hold m_streamEngineWaitLock while calling this method and while dereferencing the returned pointer.
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    _Requires_lock_held_(m_streamEngineWaitLock)
-    CStreamEngine * GetCaptureStreamEngine(
-        _In_range_(0, m_numOfInputDevices - 1) ULONG deviceIndex
-    ) const noexcept;
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    const ULONG GetNumOfInputDevices();
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    const ULONG GetNumOfOutputDevices();
 
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
@@ -659,6 +514,20 @@ class AudioIsochronousEngine
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     void BuildChannelMap();
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    void ReadChannelName(
+        _In_ UCHAR firstName,
+        _In_ ULONG channel,
+        _Inout_ WCHAR (&name)[UAC_MAX_CHANNEL_NAME_LENGTH]
+    );
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    NTSTATUS SelectPipe(
+        _In_ IsoDirection direction
+    );
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
@@ -699,13 +568,6 @@ class AudioIsochronousEngine
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    NTSTATUS
-    InitializePipeContextForHighSpeedDevice(
-        _In_ WDFUSBPIPE pipe
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
     _Requires_lock_held_(m_streamWaitLock)
     NTSTATUS ReleaseAsioResources();
 
@@ -716,18 +578,13 @@ class AudioIsochronousEngine
     NTSTATUS ActivateAudioInterfaceWithStreamStopped(
         _In_ ULONG desiredSampleRate
     );
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS NotifyAllPinsDataFormatChange(
-        _In_ bool          isInput,
-        _In_ ACXDATAFORMAT dataFormatBeforeChange,
-        _In_ ACXDATAFORMAT dataFormatAfterChange
-    );
 
+    // Tells Windows about the sample rate, if it is no longer previousRate. The pin that asked for the change knows already.
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    bool IsValidInternalParameters(
-        _In_ const INTERNAL_PARAMETERS & internalParameters
+    NTSTATUS NotifySampleRate(
+        _In_ ULONG      previousRate,
+        _In_opt_ ACXPIN requestingPin = nullptr
     );
 
     __drv_maxIRQL(PASSIVE_LEVEL)
@@ -749,68 +606,26 @@ class AudioIsochronousEngine
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    NTSTATUS UpdateFramesPerIrp(
+    void UpdateFramesPerIrp(
         _In_ ULONG bufferPeriod,
         _In_ bool  isAsio
     );
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    NTSTATUS UpdateBufferOperationOffset(
-        _In_ ULONG bufferPeriod
+    void LoadSettings(
+        _Out_ ULONG & sampleRate
     );
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    NTSTATUS LoadInternalParametersFromDeviceRegistry();
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS SaveInternalParametersToDeviceRegistry();
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS SaveAsioDeviceToRegistry(
-        _In_ const WDFSTRING asioDeviceString
-    );
+    void SaveSettings();
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     _Success_(NT_SUCCESS(return))
-    NTSTATUS LoadAsioDeviceFromRegistry(
-        _Inout_ WDFSTRING & asioDeviceString
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    NTSTATUS SaveSampleRateToRegistry(
-        _In_ WDFDEVICE device,
-        _In_ ULONG     sampleRate
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    _Success_(NT_SUCCESS(return))
-    NTSTATUS LoadSampleRateFromRegistry(
-        _In_ WDFDEVICE device,
-        _Out_ ULONG &  sampleRate
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    _Success_(NT_SUCCESS(return))
-    NTSTATUS OpenSubRegistryKey(
-        _In_ WDFKEY    registryKey,
-        _Out_ WDFKEY & subRegistryKey
-    );
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    _Success_(NT_SUCCESS(return))
-    NTSTATUS MakeRegistoryIndexKey(
-        _In_ ULONG              index,
-        _Out_ UNICODE_STRING *  keyName,
-        _Out_writes_(4) WCHAR * stringBuffer
+    NTSTATUS OpenSettingsKey(
+        _Out_ WDFKEY & settingsKey
     );
 
     PDEVICE_CONTEXT                m_deviceContext{nullptr};
@@ -828,12 +643,7 @@ class AudioIsochronousEngine
     SELECTED_INTERFACE_AND_PIPE    m_outputInterfaceAndPipe{};
     NTSTATUS                       m_lastActivationStatus{STATUS_UNSUCCESSFUL};
     UAC_USB_LATENCY                m_usbLatency{};
-    CStreamEngine **               m_renderStreamEngine{nullptr};
-    CStreamEngine **               m_captureStreamEngine{nullptr};
-    WDFMEMORY                      m_renderStreamEngineMemory{};
-    WDFMEMORY                      m_captureStreamEngineMemory{};
-    ULONG                          m_numOfInputDevices{0};
-    ULONG                          m_numOfOutputDevices{0};
+    CStreamEngine *                m_streamEngines[2][Layout.StereoPairs]{}; // [false] playback, [true] recording
     WDFWAITLOCK                    m_asioWaitLock{nullptr};
     WDFWAITLOCK                    m_streamWaitLock{nullptr};
     WDFWAITLOCK                    m_streamEngineWaitLock{nullptr};

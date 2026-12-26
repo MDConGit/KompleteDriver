@@ -250,7 +250,7 @@ NTSTATUS Ka6GetSelectedClock(PDEVICE_CONTEXT deviceContext, ULONG & source)
     PAGED_CODE();
 
     source = KA6_CLOCK_INTERNAL;
-    RETURN_NTSTATUS_IF_FAILED(ControlRequestGetClockSelector(deviceContext, Layout.ControlInterface, Layout.ClockSelector, selector));
+    RETURN_NTSTATUS_IF_FAILED(ControlRequestGetClockSelector(deviceContext, Layout.ClockSelector, selector));
     source = (selector > 1) ? KA6_CLOCK_SPDIF : KA6_CLOCK_INTERNAL;
     return STATUS_SUCCESS;
 }
@@ -261,7 +261,7 @@ NTSTATUS Ka6SelectClock(PDEVICE_CONTEXT deviceContext, ULONG source)
 {
     PAGED_CODE();
 
-    return ControlRequestSetClockSelector(deviceContext, Layout.ControlInterface, Layout.ClockSelector, static_cast<UCHAR>(source + 1));
+    return ControlRequestSetClockSelector(deviceContext, Layout.ClockSelector, static_cast<UCHAR>(source + 1));
 }
 
 PAGED_CODE_SEG
@@ -275,7 +275,7 @@ bool Ka6WaitForExternalClock(PDEVICE_CONTEXT deviceContext, ULONG timeoutMs)
     for (ULONG waitedMs = 0;; waitedMs += intervalMs)
     {
         bool isValid = false;
-        if (!NT_SUCCESS(ControlRequestGetClockValid(deviceContext, Layout.ControlInterface, Layout.ClockSourceExternal, isValid)))
+        if (!NT_SUCCESS(ControlRequestGetClockValid(deviceContext, Layout.ClockSourceExternal, isValid)))
         {
             isValid = false; // may work once the device has settled
         }
@@ -337,15 +337,15 @@ static NTSTATUS Ka6GetDirectMonitor(_In_ PDEVICE_CONTEXT deviceContext, _Out_ PK
 
     RtlZeroMemory(monitor, sizeof(*monitor));
 
-    RETURN_NTSTATUS_IF_FAILED(ControlRequestGetMute(deviceContext, Layout.ControlInterface, Ka6MonitorFeatureUnit, Ka6MonitorChannelMaster, masterMute));
+    RETURN_NTSTATUS_IF_FAILED(ControlRequestGetMute(deviceContext, Ka6MonitorFeatureUnit, Ka6MonitorChannelMaster, masterMute));
 
     if (!masterMute)
     {
         bool output12Mute = true;
         bool output34Mute = true;
 
-        RETURN_NTSTATUS_IF_FAILED(ControlRequestGetMute(deviceContext, Layout.ControlInterface, Ka6MonitorFeatureUnit, Ka6MonitorChannelOutput12, output12Mute));
-        RETURN_NTSTATUS_IF_FAILED(ControlRequestGetMute(deviceContext, Layout.ControlInterface, Ka6MonitorFeatureUnit, Ka6MonitorChannelOutput34, output34Mute));
+        RETURN_NTSTATUS_IF_FAILED(ControlRequestGetMute(deviceContext, Ka6MonitorFeatureUnit, Ka6MonitorChannelOutput12, output12Mute));
+        RETURN_NTSTATUS_IF_FAILED(ControlRequestGetMute(deviceContext, Ka6MonitorFeatureUnit, Ka6MonitorChannelOutput34, output34Mute));
 
         monitor->Enabled = 1;
         deviceContext->Ka6MonitorOutput12 = output12Mute ? 0 : 1;
@@ -368,20 +368,20 @@ static NTSTATUS Ka6SetDirectMonitor(_In_ PDEVICE_CONTEXT deviceContext, _In_ con
     if (!monitor.Enabled)
     {
         bool masterMute = false;
-        RETURN_NTSTATUS_IF_FAILED(ControlRequestGetMute(deviceContext, Layout.ControlInterface, Ka6MonitorFeatureUnit, Ka6MonitorChannelMaster, masterMute));
+        RETURN_NTSTATUS_IF_FAILED(ControlRequestGetMute(deviceContext, Ka6MonitorFeatureUnit, Ka6MonitorChannelMaster, masterMute));
         if (!masterMute)
         {
-            RETURN_NTSTATUS_IF_FAILED(ControlRequestSetMute(deviceContext, Layout.ControlInterface, Ka6MonitorFeatureUnit, Ka6MonitorChannelMaster, true));
+            RETURN_NTSTATUS_IF_FAILED(ControlRequestSetMute(deviceContext, Ka6MonitorFeatureUnit, Ka6MonitorChannelMaster, true));
         }
     }
     else if (monitor.Output12 || monitor.Output34)
     {
-        RETURN_NTSTATUS_IF_FAILED(ControlRequestSetMute(deviceContext, Layout.ControlInterface, Ka6MonitorFeatureUnit, Ka6MonitorChannelOutput12, !monitor.Output12));
-        RETURN_NTSTATUS_IF_FAILED(ControlRequestSetMute(deviceContext, Layout.ControlInterface, Ka6MonitorFeatureUnit, Ka6MonitorChannelOutput34, !monitor.Output34));
+        RETURN_NTSTATUS_IF_FAILED(ControlRequestSetMute(deviceContext, Ka6MonitorFeatureUnit, Ka6MonitorChannelOutput12, !monitor.Output12));
+        RETURN_NTSTATUS_IF_FAILED(ControlRequestSetMute(deviceContext, Ka6MonitorFeatureUnit, Ka6MonitorChannelOutput34, !monitor.Output34));
     }
     else
     {
-        RETURN_NTSTATUS_IF_FAILED(ControlRequestSetMute(deviceContext, Layout.ControlInterface, Ka6MonitorFeatureUnit, Ka6MonitorChannelMaster, false));
+        RETURN_NTSTATUS_IF_FAILED(ControlRequestSetMute(deviceContext, Ka6MonitorFeatureUnit, Ka6MonitorChannelMaster, false));
     }
 
     deviceContext->Ka6MonitorOutput12 = monitor.Output12;
@@ -439,8 +439,6 @@ VOID Ka6EvtDirectMonitorProcessRequest(
     }
 
     WdfRequestCompleteWithInformation(request, status, outDataCb);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
 }
 
 PAGED_CODE_SEG
@@ -530,7 +528,7 @@ VOID Ka6EvtStreamStatsProcessRequest(
 
 PAGED_CODE_SEG
 _Use_decl_annotations_
-bool Ka6GetSendSettings(PDEVICE_CONTEXT deviceContext, ULONG bufferPeriod, bool isAsio, PKA6_SEND_SETTINGS settings)
+void Ka6GetSendSettings(PDEVICE_CONTEXT deviceContext, ULONG bufferPeriod, bool isAsio, PKA6_SEND_SETTINGS settings)
 {
     PAGED_CODE();
 
@@ -574,7 +572,6 @@ bool Ka6GetSendSettings(PDEVICE_CONTEXT deviceContext, ULONG bufferPeriod, bool 
     {
         settings->Tuning = {4, 4, 12000};
     }
-    return true;
 }
 
 NONPAGED_CODE_SEG

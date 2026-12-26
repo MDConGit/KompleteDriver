@@ -6,21 +6,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    CircuitHelper.cpp
-
-Abstract:
-
-   This module contains helper functions for circuits.
-
-Environment:
-
-    Kernel mode
-
---*/
+// This module contains helper functions for circuits.
 #include <initguid.h>
 #include "Private.h"
 #include "Public.h"
@@ -32,7 +18,6 @@ Environment:
 #include "CircuitHelper.tmh"
 #endif
 
-const ULONG _DSP_STREAM_PROPERTY_UI4_VALUE = 1;
 const ULONG c_SampleRateList[] = {
     11025, 22050, 32000, 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000
 };
@@ -54,71 +39,16 @@ NTSTATUS AllocateFormat(
     _Out_ ACXDATAFORMAT *                    Format
 )
 {
-    PAGED_CODE();
-
-    NTSTATUS status = STATUS_SUCCESS;
-
-    RETURN_NTSTATUS_IF_TRUE(WaveFormat == nullptr, STATUS_INVALID_PARAMETER);
-
     WDF_OBJECT_ATTRIBUTES attributes;
-    WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
-
     ACX_DATAFORMAT_CONFIG formatCfg;
-    ACX_DATAFORMAT_CONFIG_INIT_KS(&formatCfg, WaveFormat);
-    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attributes, FORMAT_CONTEXT);
+
+    PAGED_CODE();
+
+    WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
     attributes.ParentObject = Circuit;
+    ACX_DATAFORMAT_CONFIG_INIT_KS(&formatCfg, WaveFormat);
 
-    //
-    // Creates an ACXDATAFORMAT handle for the given wave format.
-    //
-    RETURN_NTSTATUS_IF_FAILED(AcxDataFormatCreate(Device, &attributes, &formatCfg, Format));
-
-    ASSERT((*Format) != nullptr);
-    FORMAT_CONTEXT * formatContext;
-    formatContext = GetFormatContext(*Format);
-    ASSERT(formatContext);
-    UNREFERENCED_PARAMETER(formatContext);
-
-    return status;
-}
-
-struct AFX_FIND_KSATTRIBUTE_BY_ID
-{
-    const _GUID * Id;
-    ULONG         Size;
-    PKSATTRIBUTE  Attribute;
-};
-
-PAGED_CODE_SEG
-NTSTATUS
-EvtJackRetrievePresence(
-    _In_ ACXJACK  Jack,
-    _In_ PBOOLEAN IsConnected
-)
-{
-    PAGED_CODE();
-
-    PJACK_CONTEXT jackContext = GetJackContext(Jack);
-
-    *IsConnected = jackContext->IsConnected;
-
-    return STATUS_SUCCESS;
-}
-
-PAGED_CODE_SEG
-ULONG GetSampleRateFromIndex(_In_ ULONG Index)
-{
-    PAGED_CODE();
-
-    ASSERT(Index < c_SampleRateCount);
-    if (Index < c_SampleRateCount)
-    {
-        return c_SampleRateList[Index];
-    }
-    else
-    {
-        return 0; // Returns 0 to indicate an error.
-    }
+    return AcxDataFormatCreate(Device, &attributes, &formatCfg, Format);
 }
 
 PAGED_CODE_SEG
@@ -139,24 +69,6 @@ ULONG GetSampleRateMask(
     }
 
     return sampleRateMask;
-}
-
-PAGED_CODE_SEG
-const GUID * ConvertTerminalType(
-    _In_ USHORT TerminalType
-)
-{
-    PAGED_CODE();
-
-    switch (TerminalType)
-    {
-    case NS_USBAudio0200::MICROPHONE:
-        return &KSNODETYPE_MICROPHONE;
-    case NS_USBAudio0200::SPEAKER:
-        return &KSNODETYPE_SPEAKER;
-    default:
-        return &KSNODETYPE_LINE_CONNECTOR;
-    }
 }
 
 PAGED_CODE_SEG
@@ -189,245 +101,41 @@ void Ka6BuildWaveFormat(
 }
 
 PAGED_CODE_SEG
-NTSTATUS DuplicateAcxDataFormat(
-    _In_ WDFDEVICE        Device,
-    _In_ WDFOBJECT        ParentObject,
-    _Out_ ACXDATAFORMAT & Destination,
-    _In_ ACXDATAFORMAT    Source
+NTSTATUS Ka6NotifySampleRate(
+    _In_ ACXPIN Pin,
+    _In_ ULONG  SampleRate
 )
 {
-    WDF_OBJECT_ATTRIBUTES attributes;
+    ACXDATAFORMAT                listFormat = nullptr;
+    ACXDATAFORMAT                newFormat = nullptr;
+    ACX_DATAFORMAT_LIST_ITERATOR iterator;
 
     PAGED_CODE();
 
-    ACX_DATAFORMAT_CONFIG dataFormatConfig;
-    ACX_DATAFORMAT_CONFIG_INIT(&dataFormatConfig);
-
-    dataFormatConfig.Type = AcxDataFormatKsFormat;
-    dataFormatConfig.u.KsFormat = (PKSDATAFORMAT)AcxDataFormatGetKsDataFormat(Source);
-    WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
-    attributes.ParentObject = ParentObject;
-    return AcxDataFormatCreate(Device, &attributes, &dataFormatConfig, &Destination);
-}
-
-PAGED_CODE_SEG
-NTSTATUS SplitAcxDataFormatByDeviceChannels(
-    _In_ WDFDEVICE        Device,
-    _In_ ACXCIRCUIT       Circuit,
-    _In_ ULONG            NumOfChannelsPerDevice,
-    _Out_ ACXDATAFORMAT & Destination,
-    _In_ ACXDATAFORMAT    Source
-)
-{
-    KSDATAFORMAT_WAVEFORMATEXTENSIBLE pcmWaveFormatExtensible{};
-
-    PAGED_CODE();
-
-    UCHAR bytesPerSample = (UCHAR)(AcxDataFormatGetBitsPerSample(Source) / 8);
-    UCHAR validBits = (UCHAR)AcxDataFormatGetValidBitsPerSample(Source);
-    ULONG sampleRate = AcxDataFormatGetSampleRate(Source);
-
-    pcmWaveFormatExtensible.DataFormat.FormatSize = sizeof(KSDATAFORMAT_WAVEFORMATEXTENSIBLE);
-    pcmWaveFormatExtensible.DataFormat.MajorFormat = KSDATAFORMAT_TYPE_AUDIO;
-    pcmWaveFormatExtensible.DataFormat.SubFormat = AcxDataFormatGetSubFormat(Source);
-    pcmWaveFormatExtensible.DataFormat.Specifier = KSDATAFORMAT_SPECIFIER_WAVEFORMATEX;
-
-    //
-    // The KA6 has nothing but PCM.
-    //
-    ASSERT(IsEqualGUIDAligned(pcmWaveFormatExtensible.DataFormat.SubFormat, KSDATAFORMAT_SUBTYPE_PCM));
-
-    pcmWaveFormatExtensible.WaveFormatExt.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
-    pcmWaveFormatExtensible.WaveFormatExt.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
-    pcmWaveFormatExtensible.WaveFormatExt.dwChannelMask = (NumOfChannelsPerDevice == 1 ? KSAUDIO_SPEAKER_MONO : KSAUDIO_SPEAKER_STEREO);
-    pcmWaveFormatExtensible.WaveFormatExt.SubFormat = AcxDataFormatGetSubFormat(Source);
-
-    pcmWaveFormatExtensible.DataFormat.SampleSize = NumOfChannelsPerDevice * bytesPerSample;
-    pcmWaveFormatExtensible.WaveFormatExt.Format.nChannels = static_cast<WORD>(NumOfChannelsPerDevice);
-    pcmWaveFormatExtensible.WaveFormatExt.Format.nSamplesPerSec = sampleRate;
-    pcmWaveFormatExtensible.WaveFormatExt.Format.nAvgBytesPerSec = NumOfChannelsPerDevice * bytesPerSample * sampleRate;
-    pcmWaveFormatExtensible.WaveFormatExt.Format.nBlockAlign = static_cast<WORD>(NumOfChannelsPerDevice * bytesPerSample);
-    pcmWaveFormatExtensible.WaveFormatExt.Format.wBitsPerSample = static_cast<WORD>(bytesPerSample * 8);
-    pcmWaveFormatExtensible.WaveFormatExt.Samples.wValidBitsPerSample = validBits;
-
-    RETURN_NTSTATUS_IF_FAILED(AllocateFormat(&pcmWaveFormatExtensible, Circuit, Device, &Destination));
-
-    return STATUS_SUCCESS;
-}
-
-PAGED_CODE_SEG
-NTSTATUS
-NotifyDataFormatChange(
-    _In_ WDFDEVICE     Device,
-    _In_ ACXCIRCUIT    Circuit,
-    _In_ ACXPIN        Pin,
-    _In_ ACXDATAFORMAT OriginalDataFormat
-)
-{
-    NTSTATUS      status = STATUS_SUCCESS;
-    ACXDATAFORMAT desiredDataFormat = nullptr;
-
-    PAGED_CODE();
-
-    auto deleteDataFormatsScope = wil::scope_exit([&]() {
-        if (desiredDataFormat != nullptr)
-        {
-            WdfObjectDelete(desiredDataFormat);
-            desiredDataFormat = nullptr;
-        }
-    });
-
-    CODEC_PIN_CONTEXT * pinContext = GetCodecPinContext(Pin);
-    ASSERT(pinContext != nullptr);
-
-    status = SplitAcxDataFormatByDeviceChannels(Device, Circuit, pinContext->NumOfChannelsPerDevice, desiredDataFormat, OriginalDataFormat);
-    RETURN_NTSTATUS_IF_FAILED(status);
-
-    // Start by getting the list of formats for the raw mode
-    ACXDATAFORMATLIST formatList;
-    formatList = AcxPinGetRawDataFormatList(Pin);
+    ACXDATAFORMATLIST formatList = AcxPinGetRawDataFormatList(Pin);
     RETURN_NTSTATUS_IF_TRUE(formatList == nullptr, STATUS_INSUFFICIENT_RESOURCES);
 
-    // Find the format we were given in that list.
-    status = STATUS_NO_MATCH;
-
-    ACX_DATAFORMAT_LIST_ITERATOR formatListIter;
-    ACX_DATAFORMAT_LIST_ITERATOR_INIT(&formatListIter);
-    AcxDataFormatListBeginIteration(formatList, &formatListIter);
-
-    ACXDATAFORMAT listFormat;
-    while (NT_SUCCESS(AcxDataFormatListRetrieveNextFormat(formatList, &formatListIter, &listFormat)))
+    // A pin has one format for each sample rate.
+    ACX_DATAFORMAT_LIST_ITERATOR_INIT(&iterator);
+    AcxDataFormatListBeginIteration(formatList, &iterator);
+    while ((newFormat == nullptr) && NT_SUCCESS(AcxDataFormatListRetrieveNextFormat(formatList, &iterator, &listFormat)))
     {
-        if (AcxDataFormatIsEqual(listFormat, desiredDataFormat))
+        if (AcxDataFormatGetSampleRate(listFormat) == SampleRate)
         {
-            // Assign the format as the default format.
-            // Note there is an existing ACX issue with default format assignment - assigning the default
-            // will only work if the format is already in the list (or is the first format added to the list).
-            status = AcxDataFormatListAssignDefaultDataFormat(formatList, listFormat);
-
-            break;
+            newFormat = listFormat;
         }
     }
-    AcxDataFormatListEndIteration(formatList, &formatListIter);
+    AcxDataFormatListEndIteration(formatList, &iterator);
 
-    if (status == STATUS_NO_MATCH)
+    if (newFormat == nullptr)
     {
         // Not expected. The default format is only a hint, so do not fail the caller.
-        TraceEvents(TRACE_LEVEL_WARNING, TRACE_CIRCUIT, "%!FUNC! no matching format in the pin's raw format list");
-        status = STATUS_SUCCESS;
+        TraceEvents(TRACE_LEVEL_WARNING, TRACE_CIRCUIT, "%!FUNC! no format for %u Hz", SampleRate);
+        return STATUS_SUCCESS;
     }
-    else if (NT_SUCCESS(status))
-    {
-        status = AcxPinNotifyDataFormatChange(Pin);
-    }
+    RETURN_NTSTATUS_IF_FAILED(AcxDataFormatListAssignDefaultDataFormat(formatList, newFormat));
 
-    return status;
-}
-
-PAGED_CODE_SEG
-const char * GetKsDataFormatSubTypeString(
-    _In_ GUID ksDataFormatSubType
-)
-{
-    PAGED_CODE();
-
-    if (IsEqualGUIDAligned(ksDataFormatSubType, KSDATAFORMAT_SUBTYPE_PCM))
-    {
-        return "KSDATAFORMAT_SUBTYPE_PCM";
-    }
-    return "KSDATAFORMAT_SUBTYPE unknown";
-}
-
-PAGED_CODE_SEG
-void TraceAcxDataFormat(
-    _In_ UCHAR         DebugPrintLevel,
-    _In_ ACXDATAFORMAT DataFormat
-)
-{
-    PAGED_CODE();
-
-    PWAVEFORMATEX                  waveFormatEx = static_cast<PWAVEFORMATEX>(AcxDataFormatGetWaveFormatEx(DataFormat));
-    PWAVEFORMATEXTENSIBLE          waveFormatExtensible = static_cast<PWAVEFORMATEXTENSIBLE>(AcxDataFormatGetWaveFormatExtensible(DataFormat));
-
-    if (waveFormatExtensible)
-    {
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEX::wFormatTag      0x%x", waveFormatExtensible->Format.wFormatTag);
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEX::nChannels       %u", waveFormatExtensible->Format.nChannels);
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEX::nSamplesPerSec  %u", waveFormatExtensible->Format.nSamplesPerSec);
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEX::nAvgBytesPerSec %u", waveFormatExtensible->Format.nAvgBytesPerSec);
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEX::nBlockAlign     %u", waveFormatExtensible->Format.nBlockAlign);
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEX::wBitsPerSample  %u", waveFormatExtensible->Format.wBitsPerSample);
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEX::cbSize          %u", waveFormatExtensible->Format.cbSize);
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEXTENSIBLE::Samples.wValidBitsPerSample %u", waveFormatExtensible->Samples.wValidBitsPerSample);
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEXTENSIBLE::dwChannelMask               %u", waveFormatExtensible->dwChannelMask);
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEXTENSIBLE::SubFormat                   %s", GetKsDataFormatSubTypeString(waveFormatExtensible->SubFormat));
-    }
-    else if (waveFormatEx)
-    {
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEX::wFormatTag      0x%x", waveFormatEx->wFormatTag);
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEX::nChannels       %u", waveFormatEx->nChannels);
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEX::nSamplesPerSec  %u", waveFormatEx->nSamplesPerSec);
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEX::nAvgBytesPerSec %u", waveFormatEx->nAvgBytesPerSec);
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEX::nBlockAlign     %u", waveFormatEx->nBlockAlign);
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEX::wBitsPerSample  %u", waveFormatEx->wBitsPerSample);
-        TraceEvents(DebugPrintLevel, TRACE_DEVICE, " - WAVEFORMATEX::cbSize          %u", waveFormatEx->cbSize);
-    }
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS AddPropertyToCircuitInterface(
-    ACXCIRCUIT              Circuit,
-    ULONG                   PropertyCount,
-    const DSP_DEVPROPERTY * Properties
-)
-{
-    PAGED_CODE();
-
-    UNICODE_STRING acxLink{};
-    UNICODE_STRING audioLink{};
-    WDFSTRING      wdfLink = AcxCircuitGetSymbolicLinkName(Circuit);
-    bool           freeStr = false;
-
-    auto exit = wil::scope_exit(
-        [&]() {
-            if (freeStr)
-            {
-                RtlFreeUnicodeString(&audioLink);
-                freeStr = false;
-            }
-        }
-    );
-
-    // Get the underline unicode string.
-    WdfStringGetUnicodeString(wdfLink, &acxLink);
-
-    // Make sure there is a string.
-    if (!acxLink.Length || !acxLink.Buffer)
-    {
-        RETURN_NTSTATUS_IF_FAILED(STATUS_INVALID_DEVICE_STATE);
-    }
-
-    // Get the audio interface.
-    RETURN_NTSTATUS_IF_FAILED(IoGetDeviceInterfaceAlias(&acxLink, &KSCATEGORY_AUDIO, &audioLink));
-
-    freeStr = true;
-
-    // Set specified properties on the audio interface for the ACXCIRCUIT.
-    for (ULONG i = 0; i < PropertyCount; ++i)
-    {
-        RETURN_NTSTATUS_IF_FAILED(IoSetDeviceInterfacePropertyData(
-            &audioLink,
-            Properties[i].PropertyKey,
-            LOCALE_NEUTRAL,
-            PLUGPLAY_PROPERTY_PERSISTENT,
-            Properties[i].Type,
-            Properties[i].BufferSize,
-            Properties[i].Buffer
-        ));
-    }
-
-    return STATUS_SUCCESS;
+    return AcxPinNotifyDataFormatChange(Pin);
 }
 
 _Use_decl_annotations_
@@ -452,55 +160,16 @@ NTSTATUS Ka6AdvertiseBlocks(
     constraints.Default.ProcessingMode = AUDIO_SIGNALPROCESSINGMODE_DEFAULT;
     constraints.Default.ProcessingPacketDurationInHns = smallest;
 
-    const DSP_DEVPROPERTY property{&DEVPKEY_KsAudio_PacketSize_Constraints2, DEVPROP_TYPE_BINARY, sizeof(constraints), &constraints};
-    return AddPropertyToCircuitInterface(Circuit, 1, &property);
+    // Windows reads this from the circuit's audio interface.
+    UNICODE_STRING circuitLink{};
+    UNICODE_STRING audioLink{};
+    WdfStringGetUnicodeString(AcxCircuitGetSymbolicLinkName(Circuit), &circuitLink);
+    RETURN_NTSTATUS_IF_TRUE((circuitLink.Length == 0) || (circuitLink.Buffer == nullptr), STATUS_INVALID_DEVICE_STATE);
+    RETURN_NTSTATUS_IF_FAILED(IoGetDeviceInterfaceAlias(&circuitLink, &KSCATEGORY_AUDIO, &audioLink));
+
+    const NTSTATUS status = IoSetDeviceInterfacePropertyData(&audioLink, &DEVPKEY_KsAudio_PacketSize_Constraints2, LOCALE_NEUTRAL, PLUGPLAY_PROPERTY_PERSISTENT, DEVPROP_TYPE_BINARY, sizeof(constraints), &constraints);
+    RtlFreeUnicodeString(&audioLink);
+
+    return status;
 }
 
-PAGED_CODE_SEG
-WORD GetFormatTagFromAcxDataFormat(
-    _In_ ACXDATAFORMAT DataFormat
-)
-{
-    PAGED_CODE();
-    PWAVEFORMATEX waveFormatEx = (PWAVEFORMATEX)AcxDataFormatGetWaveFormatEx(DataFormat);
-    return waveFormatEx->wFormatTag;
-}
-
-PAGED_CODE_SEG
-NTSTATUS ConvertWaveFormatExToWaveFormatExtensible(
-    _In_ WDFDEVICE        Device,
-    _In_ ACXCIRCUIT       Circuit,
-    _In_ ACXDATAFORMAT    DataFormatEx,
-    _Out_ ACXDATAFORMAT & DataFormatExtensible
-)
-{
-    PAGED_CODE();
-
-    if (GetFormatTagFromAcxDataFormat(DataFormatEx) == WAVE_FORMAT_EXTENSIBLE)
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    KSDATAFORMAT_WAVEFORMATEXTENSIBLE ksDataFormatExtensible;
-    RtlZeroMemory(&ksDataFormatExtensible, sizeof(KSDATAFORMAT_WAVEFORMATEXTENSIBLE));
-
-    PKSDATAFORMAT_WAVEFORMATEX ksDataFormatEx = (PKSDATAFORMAT_WAVEFORMATEX)AcxDataFormatGetKsDataFormat(DataFormatEx);
-    RtlCopyMemory(&ksDataFormatExtensible, ksDataFormatEx, sizeof(KSDATAFORMAT_WAVEFORMATEX));
-
-    ksDataFormatExtensible.WaveFormatExt.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
-    ksDataFormatExtensible.WaveFormatExt.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
-    ksDataFormatExtensible.WaveFormatExt.Samples.wValidBitsPerSample = ksDataFormatEx->WaveFormatEx.wBitsPerSample;
-
-    if (ksDataFormatEx->WaveFormatEx.nChannels < 2)
-    {
-        ksDataFormatExtensible.WaveFormatExt.dwChannelMask = KSAUDIO_SPEAKER_MONO;
-    }
-    else
-    {
-        ksDataFormatExtensible.WaveFormatExt.dwChannelMask = KSAUDIO_SPEAKER_STEREO;
-    }
-
-    INIT_WAVEFORMATEX_GUID(&ksDataFormatExtensible.WaveFormatExt.SubFormat, ksDataFormatEx->WaveFormatEx.wFormatTag);
-
-    return AllocateFormat(&ksDataFormatExtensible, Circuit, Device, &DataFormatExtensible);
-}

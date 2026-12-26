@@ -6,21 +6,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    Common.h
-
-Abstract:
-
-    Header file of common macros used within kernel.
-
-Environment:
-
-    Kernel mode
-
---*/
+// Header file of common macros used within kernel.
 
 #ifndef _COMMON_H_
 #define _COMMON_H_

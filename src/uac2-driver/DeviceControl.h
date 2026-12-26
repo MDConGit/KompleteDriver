@@ -6,21 +6,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    DeviceControl.h
-
-Abstract:
-
-    Defines control transfers for USB device.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// Defines control transfers for USB device.
 
 #ifndef _DEVICE_CONTROL_H_
 #define _DEVICE_CONTROL_H_
@@ -43,34 +29,30 @@ __drv_maxIRQL(PASSIVE_LEVEL)
 PAGED_CODE_SEG
 NTSTATUS ControlRequestGetSampleFrequency(
     _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ UCHAR           interfaceNumber,
-    _In_ UCHAR           entityID,
-    _In_ ULONG &         sampleRate
+    _In_ UCHAR           clockSourceID,
+    _Out_ ULONG &        sampleRate
 );
 
 __drv_maxIRQL(PASSIVE_LEVEL)
 PAGED_CODE_SEG
 NTSTATUS ControlRequestSetSampleFrequency(
     _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ UCHAR           interfaceNumber,
-    _In_ UCHAR           entityID,
-    _In_ ULONG           desiredSampleRate
+    _In_ UCHAR           clockSourceID,
+    _In_ ULONG           sampleRate
 );
 
 __drv_maxIRQL(PASSIVE_LEVEL)
 PAGED_CODE_SEG
 NTSTATUS ControlRequestGetClockSelector(
     _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ UCHAR           interfaceNumber,
-    _In_ UCHAR           entityID,
-    _In_ UCHAR &         clockSelectorIndex
+    _In_ UCHAR           clockSelectorID,
+    _Out_ UCHAR &        clockSelectorIndex
 );
 
 __drv_maxIRQL(PASSIVE_LEVEL)
 PAGED_CODE_SEG
 NTSTATUS ControlRequestGetClockValid(
     _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ UCHAR           interfaceNumber,
     _In_ UCHAR           clockSourceID,
     _Out_ bool &         isValid
 );
@@ -79,8 +61,7 @@ __drv_maxIRQL(PASSIVE_LEVEL)
 PAGED_CODE_SEG
 NTSTATUS ControlRequestSetClockSelector(
     _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ UCHAR           interfaceNumber,
-    _In_ UCHAR           entityID,
+    _In_ UCHAR           clockSelectorID,
     _In_ UCHAR           clockSelectorIndex
 );
 
@@ -88,18 +69,16 @@ __drv_maxIRQL(PASSIVE_LEVEL)
 PAGED_CODE_SEG
 NTSTATUS ControlRequestGetMute(
     _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ UCHAR           interfaceNumber,
-    _In_ UCHAR           entityID,
+    _In_ UCHAR           featureUnitID,
     _In_ UCHAR           channel,
-    _In_ bool &          mute
+    _Out_ bool &         mute
 );
 
 __drv_maxIRQL(PASSIVE_LEVEL)
 PAGED_CODE_SEG
 NTSTATUS ControlRequestSetMute(
     _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ UCHAR           interfaceNumber,
-    _In_ UCHAR           entityID,
+    _In_ UCHAR           featureUnitID,
     _In_ UCHAR           channel,
     _In_ bool            mute
 );

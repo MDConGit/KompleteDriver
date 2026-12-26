@@ -5,21 +5,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    UsbDevice.cpp
-
-Abstract:
-
-    This file communicates with device drivers that support USB devices.
-
-Environment:
-
-    ASIO Driver
-
---*/
+// This file communicates with device drivers that support USB devices.
 
 #include "framework.h"
 #include <new>

@@ -6,24 +6,10 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    Private.h
-
-Abstract:
-
-    Contains structure definitions and function prototypes private to
-    the driver.
-
-    Implemented with reference to Windows-driver-samples/audio/Acx/Samples/Common/Private.h
-
-Environment:
-
-    Kernel
-
---*/
+// Contains structure definitions and function prototypes private to
+// the driver.
+//
+// Implemented with reference to Windows-driver-samples/audio/Acx/Samples/Common/Private.h
 
 #ifndef _PRIVATE_H_
 #define _PRIVATE_H_
@@ -64,8 +50,6 @@ EXTERN_C_START
 #define NONPAGED_CODE_SEG __declspec(code_seg("NOPAGE"))
 #endif
 
-
-
 // Diverted from Acx/Samples/AudioCodec/Driver/DriverSettings.h  Start
 // Newly generated GUID
 
@@ -73,44 +57,20 @@ EXTERN_C_START
 // {71476E6A-CCC7-44BB-9F33-B15CF4AD5628}
 DEFINE_GUID(CODEC_CAPTURE_COMPONENT_GUID, 0x71476e6a, 0xccc7, 0x44bb, 0x9f, 0x33, 0xb1, 0x5c, 0xf4, 0xad, 0x56, 0x28);
 
-// Defines a custom name for the capture circuit bridge pin:
-// {AAFFD2FF-0130-4B3C-9D97-149E076033D3}
-DEFINE_GUID(MIC_CUSTOM_NAME, 0xaaffd2ff, 0x130, 0x4b3c, 0x9d, 0x97, 0x14, 0x9e, 0x7, 0x60, 0x33, 0xd3);
-
 // Defining the component ID for the render circuit. This ID uniquely identifies the circuit instance (vendor specific):
 // {D9C140C2-AB01-4E83-9EAA-06C40F8CABEB}
 DEFINE_GUID(CODEC_RENDER_COMPONENT_GUID, 0xd9c140c2, 0xab01, 0x4e83, 0x9e, 0xaa, 0x6, 0xc4, 0xf, 0x8c, 0xab, 0xeb);
 
-// This is always the definition for the system container guid:
-// {A11C91BC-6C56-44A4-832D-406BEE24DADE}
-DEFINE_GUID(SYSTEM_CONTAINER_GUID, 0xa11c91bc, 0x6c56, 0x44a4, 0x83, 0x2d, 0x40, 0x6b, 0xee, 0x24, 0xda, 0xde);
-
-// Driver developers should update this guid if the container is a device rather than a
-// system. Otherwise, this GUID should stay the same:
-// {99A15CBB-8ECF-4ED5-A3A1-D29926A1E03E}
-DEFINE_GUID(DEVICE_CONTAINER_GUID, 0x99a15cbb, 0x8ecf, 0x4ed5, 0xa3, 0xa1, 0xd2, 0x99, 0x26, 0xa1, 0xe0, 0x3e);
+// Windows keeps the settings of a sound device under these names. The number was one per interface; the KA6 is always 0.
+#define CIRCUITNAMELENGTH             128
+#define CAPTURECIRCUITNAME            L"CaptureDevice%03x"
+#define CAPTURECIRCUITNAME_SAMPLERATE L"CaptureDevice%03x_%d"
+#define RENDERCIRCUITNAME             L"RenderDevice%03x"
+#define RENDERCIRCUITNAME_SAMPLERATE  L"RenderDevice%03x_%d"
 
 // USBAudio2-ACX driver tag:
 #define DRIVER_TAG         (ULONG)'DaAU'
 #define DRIVER_POOL_TAG    (ULONG)'PaAU'
-
-// The idle timeout in msec for power policy structure:
-
-// The WPP control GUID defined in Trace.h should also be updated to be unique.
-
-#define CIRCUITNAMELENGTH  128
-
-// This string must match the string defined in AudioCodec.inf for the microphone name:
-#define CAPTURECIRCUITNAME L"CaptureDevice%03x"
-DECLARE_CONST_UNICODE_STRING(captureCircuitName, CAPTURECIRCUITNAME);
-
-#define CAPTURECIRCUITNAME_SAMPLERATE L"CaptureDevice%03x_%d"
-
-// This string must match the string defined in AudioCodec.inf for the speaker name:
-#define RENDERCIRCUITNAME             L"RenderDevice%03x"
-DECLARE_CONST_UNICODE_STRING(renderCircuitName, RENDERCIRCUITNAME);
-
-#define RENDERCIRCUITNAME_SAMPLERATE L"RenderDevice%03x_%d"
 
 // Diverted from Acx/Samples/AudioCodec/Driver/DriverSettings.h  End
 
@@ -124,21 +84,6 @@ DRIVER_INITIALIZE DriverEntry;
 // Driver wide definitions
 //
 
-// Copied from cfgmgr32.h
-#if !defined(MAX_DEVICE_ID_LEN)
-#define MAX_DEVICE_ID_LEN 200
-#endif
-
-// Number of millisecs per sec.
-
-// Number of hundred nanosecs per sec.
-
-
-#undef MIN
-#undef MAX
-#define MIN(a, b) ((a) > (b) ? (b) : (a))
-#define MAX(a, b) ((a) > (b) ? (a) : (b))
-
 #ifndef BOOL
 typedef int BOOL;
 #endif
@@ -147,123 +92,16 @@ typedef int BOOL;
 #define SIZEOF_ARRAY(ar) (sizeof(ar) / sizeof((ar)[0]))
 #endif // !defined(SIZEOF_ARRAY)
 
-#ifndef RGB
-#define RGB(r, g, b) (DWORD)(r << 16 | g << 8 | b)
-#endif
-
-
 class AudioIsochronousEngine;
-
-//
-// Ks support.
-//
-#define KSPROPERTY_TYPE_ALL KSPROPERTY_TYPE_BASICSUPPORT | \
-                                KSPROPERTY_TYPE_GET |      \
-                                KSPROPERTY_TYPE_SET
-
-//
-// Define struct to hold signal processing mode and corresponding
-// list of supported formats.
-//
-typedef struct
-{
-    GUID                                SignalProcessingMode;
-    KSDATAFORMAT_WAVEFORMATEXTENSIBLE * FormatList;
-    ULONG                               FormatListCount;
-} SUPPORTED_FORMATS_LIST;
-
-//
-// Define CAPTURE device context.
-//
-typedef struct _CAPTURE_DEVICE_CONTEXT
-{
-    ACXCIRCUIT Circuit;
-    BOOLEAN    FirstTimePrepareHardware;
-} CAPTURE_DEVICE_CONTEXT, *PCAPTURE_DEVICE_CONTEXT;
-
-WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(CAPTURE_DEVICE_CONTEXT, GetCaptureDeviceContext)
-
-//
-// Define RENDER device context.
-//
-typedef struct _RENDER_DEVICE_CONTEXT
-{
-    ACXCIRCUIT Circuit;
-    BOOLEAN    FirstTimePrepareHardware;
-} RENDER_DEVICE_CONTEXT, *PRENDER_DEVICE_CONTEXT;
-
-WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(RENDER_DEVICE_CONTEXT, GetRenderDeviceContext)
-
-//
-// Define format context.
-//
-typedef struct _FORMAT_CONTEXT
-{
-    BOOLEAN Dummy;
-} FORMAT_CONTEXT, *PFORMAT_CONTEXT;
-
-WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(FORMAT_CONTEXT, GetFormatContext)
-
-//
-// Define jack context.
-//
-typedef struct _JACK_CONTEXT
-{
-    BOOLEAN IsConnected;
-} JACK_CONTEXT, *PJACK_CONTEXT;
-
-WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(JACK_CONTEXT, GetJackContext)
-
-//
-// Define audio engine context.
-//
-typedef struct _ENGINE_CONTEXT
-{
-    ACXDATAFORMAT MixFormat;
-} ENGINE_CONTEXT, *PENGINE_CONTEXT;
-
-WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(ENGINE_CONTEXT, GetEngineContext)
-
-//
-// Define stream audio engine context.
-//
-typedef struct _STREAMAUDIOENGINE_CONTEXT
-{
-    BOOLEAN Dummy;
-} STREAMAUDIOENGINE_CONTEXT, *PSTREAMAUDIOENGINE_CONTEXT;
-
-WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(STREAMAUDIOENGINE_CONTEXT, GetStreamAudioEngineContext)
-
-//
-// Define keyword spotter context
-//
-typedef struct _KEYWORDSPOTTER_CONTEXT
-{
-    ACXPNPEVENT Event;
-    PVOID       KeywordDetector;
-} KEYWORDSPOTTER_CONTEXT, *PKEYWORDSPOTTER_CONTEXT;
-
-WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(KEYWORDSPOTTER_CONTEXT, GetKeywordSpotterContext)
-
-//
-// Define pnp event context.
-//
-typedef struct _PNPEVENT_CONTEXT
-{
-    BOOLEAN Dummy;
-} PNPEVENT_CONTEXT, *PPNPEVENT_CONTEXT;
-
-WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(PNPEVENT_CONTEXT, GetPnpEventContext)
 
 //
 // Define stream engine context.
 //
+class CStreamEngine;
+
 typedef struct _STREAMENGINE_CONTEXT
 {
-    PVOID StreamEngine;
-    ULONG DeviceIndex;
-    ULONG Channel;
-    ULONG NumOfChannelsPerDevice;
+    CStreamEngine * StreamEngine;
 } STREAMENGINE_CONTEXT, *PSTREAMENGINE_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(STREAMENGINE_CONTEXT, GetStreamEngineContext)
@@ -271,252 +109,37 @@ WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(STREAMENGINE_CONTEXT, GetStreamEngineContext)
 /////////////////////////////////////////////////////////////
 // Codec driver definitions
 //
-class CStreamEngine;
-
-typedef enum _CODEC_PIN_TYPE
-{
-    CodecPinTypeHost,
-    CodecPinTypeOffload,
-    CodecPinTypeLoopback,
-    CodecPinTypeKeyword,
-    CodecPinTypeDevice
-} CODEC_PIN_TYPE, *PCODEC_PIN_TYPE;
-
 typedef struct _CODEC_PIN_CONTEXT
 {
-    bool                     IsInput;
-    WDFDEVICE                Device;
-    CODEC_PIN_TYPE           CodecPinType;
-    ULONG                    DeviceIndex;
-    ULONG                    Channel;
-    ULONG                    NumOfChannelsPerDevice;
-    UCHAR                    ChannelNames;
-    UCHAR                    TerminalID;
-    ACXJACK                  jack;
+    ULONG                    DeviceIndex;      // which stereo pair
+    UCHAR                    FirstChannelName; // string index in the device
     AudioIsochronousEngine * AudioIsochronousEngine;
 } CODEC_PIN_CONTEXT, *PCODEC_PIN_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(CODEC_PIN_CONTEXT, GetCodecPinContext)
 
-///////////////////////////////////////////////////////////
-// Dsp driver definitions
-//
+// The pins of each stereo pair, in both circuits.
 typedef enum
 {
-    CaptureHostPin = 0,
-    CaptureBridgePin = 1,
-    CaptureKWSPin = 2,
-    CapturePinCount = 3
-} CAPTURE_PIN_TYPE;
+    CodecHostPin = 0,
+    CodecBridgePin = 1,
+    CodecPinCount = 2
+} CODEC_PINS;
 
-typedef enum
-{
-    RenderHostPin = 0,
-    RenderOffloadPin = 1,
-    RenderLoopbackPin = 2,
-    RenderBridgePin = 3,
-    RenderPinCount = 4
-} RENDER_PIN_TYPE;
-
-typedef struct _DSP_PIN_CONTEXT
-{
-    ACXTARGETCIRCUIT TargetCircuit;
-    ULONG            TargetPinId;
-    RENDER_PIN_TYPE  RenderPinType;
-    CAPTURE_PIN_TYPE CapturePinType;
-
-    // The stream bridge below will only be valid for the Capture circuit Bridge Pin
-
-    // Host stream bridge will be used to ensure host stream creations are passed
-    // to the downlevel circuits. Since the HostStreamBridge won't have InModes set,
-    // the ACX framework will not add streams automatically. We will add streams for
-    // non KWS pin.
-    ACXSTREAMBRIDGE HostStreamBridge;
-} DSP_PIN_CONTEXT, *PDSP_PIN_CONTEXT;
-
-WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(DSP_PIN_CONTEXT, GetDspPinContext)
-
-/////////////////////////////////////////////////////////////
-// Multicircuit Dsp driver definitions
-//
-// Codec Render (speaker) definitions
-//
-
-//
-// Define render circuit context.
-//
-typedef enum
-{
-    CodecRenderHostPin = 0,
-    CodecRenderBridgePin = 1,
-    CodecRenderPinCount = 2
-} CODEC_RENDER_PINS;
-
-// Common callbackes.
-NONPAGED_CODE_SEG
-EVT_WDF_DEVICE_CONTEXT_CLEANUP Codec_EvtPinContextCleanup;
-
-PAGED_CODE_SEG
-NTSTATUS
-Codec_AllocateSupportedFormats(
-    _In_ AudioIsochronousEngine *    AudioIsochronousEngine,
-    _In_ WDFDEVICE                   Device,
-    _In_ ACXPIN                      Pin,
-    _In_ ACXCIRCUIT                  Circuit,
-    _In_ const ULONG                 SupportedSampleRate,
-    _In_ const ULONG                 Channels
-);
-
-// Render callbacks.
-
-PAGED_CODE_SEG
-EVT_ACX_CIRCUIT_CREATE_STREAM CodecR_EvtCircuitCreateStream;
-PAGED_CODE_SEG
-EVT_ACX_CIRCUIT_POWER_UP CodecR_EvtCircuitPowerUp;
-PAGED_CODE_SEG
-EVT_ACX_CIRCUIT_POWER_DOWN CodecR_EvtCircuitPowerDown;
-PAGED_CODE_SEG
-EVT_ACX_STREAM_SET_RENDER_PACKET CodecR_EvtStreamSetRenderPacket;
-PAGED_CODE_SEG
-EVT_ACX_PIN_RETRIEVE_NAME CodecR_EvtAcxPinRetrieveName;
-
-PAGED_CODE_SEG
-NTSTATUS
-CodecR_CreateRenderCircuit(
-    _In_ WDFDEVICE                Device,
-    _In_ const GUID *             ComponentGuid,
-    _In_ const UNICODE_STRING *   CircuitName,
-    _In_ AudioIsochronousEngine * AudioIsochronousEngine,
-    _In_ const ULONG              SupportedSampleRate,
-    _Out_ ACXCIRCUIT *            Circuit
-);
-/////////////////////////////////////////////////////////
-//
-// Codec Capture (microphone) definitions
-//
-
-//
-// Define capture circuit context.
-//
-
-typedef enum
-{
-    CodecCaptureHostPin = 0,
-    CodecCaptureBridgePin = 1,
-    CodecCapturePinCount = 2
-} CODEC_CAPTURE_PINS;
-
-// Capture callbacks.
-
-PAGED_CODE_SEG
-EVT_ACX_CIRCUIT_CREATE_STREAM CodecC_EvtCircuitCreateStream;
-
-PAGED_CODE_SEG
-EVT_ACX_CIRCUIT_POWER_UP CodecC_EvtCircuitPowerUp;
-
-PAGED_CODE_SEG
-EVT_ACX_CIRCUIT_POWER_DOWN CodecC_EvtCircuitPowerDown;
-
-PAGED_CODE_SEG
-EVT_ACX_STREAM_GET_CAPTURE_PACKET CodecC_EvtStreamGetCapturePacket;
-
-PAGED_CODE_SEG
-EVT_ACX_PIN_RETRIEVE_NAME CodecC_EvtAcxPinRetrieveName;
-
-PAGED_CODE_SEG
-NTSTATUS
-CodecC_CreateCaptureCircuit(
-    _In_ WDFDEVICE                Device,
-    _In_ const GUID *             ComponentGuid,
-    _In_ const GUID *             MicCustomName,
-    _In_ const UNICODE_STRING *   CircuitName,
-    _In_ AudioIsochronousEngine * AudioIsochronousEngine,
-    _In_ const ULONG              SupportedSampleRate,
-    _Out_ ACXCIRCUIT *            Circuit
-);
-
-PAGED_CODE_SEG
-_Success_(NT_SUCCESS(return))
-NTSTATUS Codec_CreateStream(
-    _In_ bool            isInput,
-    _In_ WDFDEVICE       Device,
-    _In_ ACXCIRCUIT      Circuit,
-    _In_ ACXPIN          Pin,
-    _In_ PACXSTREAM_INIT StreamInit,
-    _In_ ACXDATAFORMAT   StreamFormat
-);
-
-__drv_maxIRQL(PASSIVE_LEVEL)
-PAGED_CODE_SEG
-NTSTATUS Codec_CreateRenderPin(
-    _In_ AudioIsochronousEngine * AudioIsochronousEngine,
-    _In_ WDFDEVICE                Device,
-    _In_ ACXCIRCUIT               Circuit,
-    _Inout_ ACXPIN &              Pin,
-    _In_ ULONG                    Id,
-    _In_ ULONG                    DeviceIndex,
-    _In_ ULONG                    Channel,
-    _In_ ULONG                    ChannelsCount
-);
-
-PAGED_CODE_SEG
-_Success_(NT_SUCCESS(return))
-NTSTATUS Codec_CreateBridgePin(
-    _In_ AudioIsochronousEngine * AudioIsochronousEngine,
-    _In_ WDFDEVICE                Device,
-    _In_ ACXCIRCUIT               Circuit,
-    _Inout_ ACXPIN &              Pin,
-    _In_ ULONG                    Id,
-    _In_ ULONG                    DeviceIndex,
-    _In_ ULONG                    Channel,
-    _In_ ULONG                    ChannelsCount,
-    _In_ USHORT                   TerminalType,
-    _In_ UCHAR                    TerminalID
-);
-
-PAGED_CODE_SEG
-_Success_(NT_SUCCESS(return))
-NTSTATUS Codec_CreateCaptureStreamingPin(
-    _In_ AudioIsochronousEngine * AudioIsochronousEngine,
-    _In_ WDFDEVICE                Device,
-    _In_ ACXCIRCUIT               Circuit,
-    _Inout_ ACXPIN &              Pin,
-    _In_ ULONG                    Id,
-    _In_ ULONG                    DeviceIndex,
-    _In_ ULONG                    Channel,
-    _In_ ULONG                    ChannelsCount
-);
-
-PAGED_CODE_SEG
-_Success_(NT_SUCCESS(return))
-NTSTATUS Codec_CreateCaptureEndpointPin(
-    _In_ AudioIsochronousEngine * AudioIsochronousEngine,
-    _In_ WDFDEVICE                Device,
-    _In_ ACXCIRCUIT               Circuit,
-    _Inout_ ACXPIN &              Pin,
-    _In_ ULONG                    Id,
-    _In_ ULONG                    DeviceIndex,
-    _In_ ULONG                    Channel,
-    _In_ ULONG                    ChannelsCount,
-    _In_ USHORT                   TerminalType,
-    _In_ UCHAR                    TerminalID
-);
-
-/////////////////////////////////////////////////////////
-//
-// Codec Capture/Render common definitions
-//
 typedef struct _CODEC_CIRCUIT_CONTEXT
 {
-    ULONG                    NumOfDevices;
     AudioIsochronousEngine * AudioIsochronousEngine;
 } CODEC_CIRCUIT_CONTEXT, *PCODEC_CIRCUIT_CONTEXT;
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(CODEC_CIRCUIT_CONTEXT, GetCircuitContext)
 
+__drv_maxIRQL(PASSIVE_LEVEL)
 PAGED_CODE_SEG
-_Success_(NT_SUCCESS(return))
-NTSTATUS Codec_AddAudioDummyJackToBridgePin(
-    _In_ ACXPIN Pin
+NTSTATUS Codec_CreateCircuit(
+    _In_ bool                     isInput,
+    _In_ WDFDEVICE                device,
+    _In_ const UNICODE_STRING *   circuitName,
+    _In_ AudioIsochronousEngine * audioIsochronousEngine,
+    _Out_ ACXCIRCUIT &            circuit
 );
 
 /* make internal prototypes usable from C++ */
@@ -524,14 +147,8 @@ NTSTATUS Codec_AddAudioDummyJackToBridgePin(
 EXTERN_C_END
 #endif
 
-// Used to store the registry settings path for the driver:
-extern UNICODE_STRING g_RegistryPath;
-
 // List of sample rates supported by this driver
 extern const ULONG c_SampleRateList[];
 extern const ULONG c_SampleRateCount;
-
-extern ACX_PROPERTY_ITEM s_CircuitPropertyItems[];
-extern const ULONG       s_CircuitPropertyCount;
 
 #endif // _PRIVATE_H_

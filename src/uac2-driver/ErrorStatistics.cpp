@@ -5,21 +5,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    ErrorStatistics.h
-
-Abstract:
-
-    Implement a class for error statistics.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// Implement a class for error statistics.
 
 #include "Driver.h"
 #include "Device.h"
@@ -114,15 +100,14 @@ void ErrorStatistics::Report()
 {
     PAGED_CODE();
 
-    TraceEvents(TRACE_LEVEL_WARNING, TRACE_DEVICE, " ErrorStatistics 0x%x, 0x%x, 0x%x", m_deviceStatus, m_totalDriverError, m_totalBusError);
+    TraceEvents(TRACE_LEVEL_WARNING, TRACE_DEVICE, " ErrorStatistics 0x%x, 0x%x", m_deviceStatus, m_totalDriverError);
 
     for (ULONG index = 0; index < UAC_MAX_DETECTED_ERROR; index++)
     {
         if ((m_driverError[index] != 0) ||
-            (m_driverErrorOption[index] != 0) ||
-            (m_busError[index] != 0))
+            (m_driverErrorOption[index] != 0))
         {
-            TraceEvents(TRACE_LEVEL_WARNING, TRACE_DEVICE, " - [%d], 0x%x, 0x%x, 0x%x, %s", index, m_driverError[index], m_driverErrorOption[index], m_busError[index], GetStatusString(index));
+            TraceEvents(TRACE_LEVEL_WARNING, TRACE_DEVICE, " - [%d], 0x%x, 0x%x, %s", index, m_driverError[index], m_driverErrorOption[index], GetStatusString(index));
         }
     }
 }

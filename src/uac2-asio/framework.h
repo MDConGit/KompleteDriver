@@ -6,21 +6,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    framework.h
-
-Abstract:
-
-    TBD
-
-Environment:
-
-    TBD
-
---*/
+// TBD
 
 #pragma once
 

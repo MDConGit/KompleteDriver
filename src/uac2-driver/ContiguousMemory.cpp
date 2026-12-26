@@ -6,21 +6,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    ContiguousMemory.cpp
-
-Abstract:
-
-    Implements a class that manages contiguous memory.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// Implements a class that manages contiguous memory.
 
 #include "Driver.h"
 #include "Device.h"
@@ -68,27 +54,6 @@ ContiguousMemory::~ContiguousMemory()
 _Use_decl_annotations_
 PAGED_CODE_SEG
 NTSTATUS
-/*++
-
-Routine Description:
-
-    Allocates contiguous memory for use in isochronous transfers. The optimal
-    size of this area is calculated based on the contents of the USB Audio
-    configuration.
-
-Arguments:
-
-    usbAudioStreamInterfaceGroup - USB Audio Stream Interface Group class
-
-    maxClassicFramesPerIrp -
-
-    framesPerMs -
-
-Return Value:
-
-    NTSTATUS - NT status value
-
---*/
 ContiguousMemory::Allocate(
     USBAudioStreamInterfaceGroup * usbAudioStreamInterfaceGroup,
     ULONG                          maxClassicFramesPerIrp,
@@ -114,7 +79,6 @@ ContiguousMemory::Allocate(
             return STATUS_UNSUCCESSFUL;
         }
 
-        // >>comment-001<<
         m_contiguousMemorySize[direction] = maxPacketSize * maxClassicFramesPerIrp * framesPerMs;
 
         for (ULONG index = 0; index < c_maxIrpNumber; ++index)
@@ -125,8 +89,6 @@ ContiguousMemory::Allocate(
             {
                 return STATUS_INSUFFICIENT_RESOURCES;
             }
-
-            TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "[%s][%d] = %p", GetDirectionString((IsoDirection)direction), index, m_contiguousMemory[direction][index]);
 
             RtlZeroMemory(m_contiguousMemory[direction][index], m_contiguousMemorySize[direction]);
         }

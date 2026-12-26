@@ -6,21 +6,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    AsioBufferObject.h
-
-Abstract:
-
-    Implement a class for controlling ASIO objects.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// Implement a class for controlling ASIO objects.
 
 #include "Driver.h"
 #include "Device.h"
@@ -139,8 +125,6 @@ AsioBufferObject::LockAndGetSystemAddress(
         return status;
     }
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_ASIO, "%!FUNC! Exit %!STATUS!", status);
-
     return status;
 }
 
@@ -165,6 +149,25 @@ void AsioBufferObject::UnlockAndFreeSystemAddress(
         mdl = nullptr;
     }
     systemAddress = nullptr;
+}
+
+// Takes a reference to an event that the application made.
+PAGED_CODE_SEG
+static NTSTATUS Ka6ReferenceEvent(
+    _In_ HANDLE       handle,
+    _Inout_ PKEVENT & event
+)
+{
+    PVOID object = nullptr;
+
+    PAGED_CODE();
+
+    const NTSTATUS status = ObReferenceObjectByHandle(handle, EVENT_MODIFY_STATE, *ExEventObjectType, UserMode, &object, nullptr);
+    if (NT_SUCCESS(status))
+    {
+        event = static_cast<PKEVENT>(object);
+    }
+    return status;
 }
 
 _Use_decl_annotations_
@@ -295,98 +298,11 @@ AsioBufferObject::SetBuffer(
     RtlZeroMemory(m_playBuffer, m_playBufferSize);
     RtlZeroMemory(m_recBuffer, m_recBufferSize);
 
-    PKEVENT tempNotificationEvent = nullptr;
-#ifdef _WIN64
-    if (is32bitProcess)
-    {
-        status = ObReferenceObjectByHandle(
-            playBufferHeader.NotificationEvent.p32,
-            EVENT_MODIFY_STATE,
-            *ExEventObjectType,
-            UserMode,
-            (PVOID *)&tempNotificationEvent,
-            nullptr
-        );
-    }
-    else
-    {
-        status = ObReferenceObjectByHandle(
-            playBufferHeader.NotificationEvent.p64,
-            EVENT_MODIFY_STATE,
-            *ExEventObjectType,
-            UserMode,
-            (PVOID *)&tempNotificationEvent,
-            nullptr
-        );
-    }
-#else // _WIN64
-    status = ObReferenceObjectByHandle(
-        playBufferHeader.NotificationEvent,
-        EVENT_MODIFY_STATE,
-        *ExEventObjectType,
-        UserMode,
-        (PVOID *)&tempNotificationEvent,
-        nullptr
-    );
-#endif
-    if (NT_SUCCESS(status))
-    {
-        m_userNotificationEvent = tempNotificationEvent;
-    }
-    else
-    {
-        TraceEvents(TRACE_LEVEL_ERROR, TRACE_ASIO, "failed to reference notification event handle");
-        RETURN_NTSTATUS_IF_FAILED(status);
-    }
+    status = Ka6ReferenceEvent(is32bitProcess ? static_cast<HANDLE>(playBufferHeader.NotificationEvent.p32) : playBufferHeader.NotificationEvent.p64, m_userNotificationEvent);
+    RETURN_NTSTATUS_IF_FAILED_MSG(status, "failed to reference notification event handle");
 
-    PKEVENT tempOutputReadyEvent = nullptr;
-#ifdef _WIN64
-    if (is32bitProcess)
-    {
-        status = ObReferenceObjectByHandle(
-            playBufferHeader.OutputReadyEvent.p32,
-            EVENT_MODIFY_STATE,
-            *ExEventObjectType,
-            UserMode,
-            (PVOID *)&tempOutputReadyEvent,
-            nullptr
-        );
-    }
-    else
-    {
-        status = ObReferenceObjectByHandle(
-            playBufferHeader.OutputReadyEvent.p64,
-            EVENT_MODIFY_STATE,
-            *ExEventObjectType,
-            UserMode,
-            (PVOID *)&tempOutputReadyEvent,
-            nullptr
-        );
-    }
-#else // _WIN64
-    status = ObReferenceObjectByHandle(
-        playBufferHeader.OutputReadyEvent,
-        EVENT_MODIFY_STATE,
-        *ExEventObjectType,
-        UserMode,
-        (PVOID *)&tempOutputReadyEvent,
-        nullptr
-    );
-#endif
-    if (NT_SUCCESS(status))
-    {
-        m_outputReadyEvent = tempOutputReadyEvent;
-    }
-    else
-    {
-        TraceEvents(TRACE_LEVEL_ERROR, TRACE_ASIO, "failed to reference output ready event handle");
-        RETURN_NTSTATUS_IF_FAILED(status);
-    }
-
-    status = STATUS_SUCCESS;
-
-    m_audioIsochronousEngine->SetAsioBufferPeriod(m_bufferPeriod);
-    m_audioIsochronousEngine->SetAsioDriverVersion(playBufferHeader.AsioDriverVersion);
+    status = Ka6ReferenceEvent(is32bitProcess ? static_cast<HANDLE>(playBufferHeader.OutputReadyEvent.p32) : playBufferHeader.OutputReadyEvent.p64, m_outputReadyEvent);
+    RETURN_NTSTATUS_IF_FAILED_MSG(status, "failed to reference output ready event handle");
 
     return status;
 }
@@ -555,8 +471,8 @@ AsioBufferObject::CopyFromAsioToOutputData(
 
     LONGLONG asioPosition = m_readPosition;
     m_readPosition += samples;
-    const ULONG asioReadStartIndex = (ULONG)((asioPosition + m_audioIsochronousEngine->GetAudioStreamPropertySet().InternalParameters.PreSendFrames) % (m_bufferLength));
-    const ULONG asioReadEndIndex = (ULONG)((asioPosition + samples + m_audioIsochronousEngine->GetAudioStreamPropertySet().InternalParameters.PreSendFrames) % (m_bufferLength));
+    const ULONG asioReadStartIndex = (ULONG)((asioPosition) % (m_bufferLength));
+    const ULONG asioReadEndIndex = (ULONG)((asioPosition + samples) % (m_bufferLength));
     const ULONG asioSampleSize = m_bytesPerSample;
 
     //

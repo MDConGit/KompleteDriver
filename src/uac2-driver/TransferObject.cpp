@@ -5,21 +5,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    TransferObject.cpp
-
-Abstract:
-
-    Implement a class to manage a single USB transfer.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// Implement a class to manage a single USB transfer.
 
 #include "Driver.h"
 #include "Device.h"
@@ -380,7 +366,7 @@ TransferObject::SetUrbIsochronousParameters(
         ULONG                             totalProcessedBytes = 0;
 
         m_urb->UrbIsochronousTransfer.TransferFlags = USBD_TRANSFER_DIRECTION_OUT | (asap ? USBD_START_ISO_TRANSFER_ASAP : 0);
-        m_urb->UrbIsochronousTransfer.TransferBufferLength = m_streamObject->CalculateTransferSizeAndSetURB(m_index, m_urb, m_numIsoPackets, &m_asyncPacketsCount, &m_syncPacketsCount);
+        m_urb->UrbIsochronousTransfer.TransferBufferLength = m_streamObject->CalculateTransferSizeAndSetURB(m_index, m_urb, m_numIsoPackets);
 
         for (ULONG i = 0; i < m_numIsoPackets; ++i)
         {
@@ -649,8 +635,6 @@ TransferObject::CancelRequest()
         }
     }
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
-
     return status;
 }
 
@@ -754,13 +738,6 @@ TransferObject::UpdateTransferredBytesInThisIrp(ULONG & transferredBytesInThisIr
                             TraceEvents(TRACE_LEVEL_WARNING, TRACE_DEVICE, "in frame %u iso packet %d : zero length, in %u bytes per sample, %u samples per packet", m_urb->UrbIsochronousTransfer.StartFrame, i, m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.BytesPerBlock, m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.SamplesPerPacket);
                         }
                     }
-                    if (length != 0)
-                    {
-                        ULONG measuredSampleRate = m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.MeasuredSampleRate;
-                        // detecting sampling rate
-                        m_streamObject->CalculateSampleRate(true, m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.BytesPerBlock, m_audioIsochronousEngine->GetAudioStreamPropertySet().InputProperty.PacketsPerSec, length, measuredSampleRate);
-                        m_audioIsochronousEngine->SetMeasuredSampleRate(true, measuredSampleRate);
-                    }
                 }
             }
         }
@@ -776,21 +753,6 @@ TransferObject::UpdateTransferredBytesInThisIrp(ULONG & transferredBytesInThisIr
                     status = STATUS_UNSUCCESSFUL;
                     // SPEC-COMPLIANT: No error handling needed for now - may be revisited if requirements change
                 }
-                else
-                {
-                    ULONG measuredSampleRate = m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.MeasuredSampleRate;
-
-                    // The following two comments are from sample code in Microsoft's documentation.
-                    // Length is a return value for isochronous IN transfers.
-                    // Length is ignored by the USB driver stack for isochronous OUT transfers.
-                    // https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/transfer-data-to-isochronous-endpoints
-                    // For this reason, it is not possible to detect when a sample ends in the middle of a packet.
-
-                    // detecting sampling rate
-                    ULONG length = m_urb->UrbIsochronousTransfer.IsoPacket[i].Length;
-                    m_streamObject->CalculateSampleRate(false, m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.BytesPerBlock, m_audioIsochronousEngine->GetAudioStreamPropertySet().OutputProperty.PacketsPerSec, length, measuredSampleRate);
-                    m_audioIsochronousEngine->SetMeasuredSampleRate(false, measuredSampleRate);
-                }
             }
             // For isochronous out, IsoPacket[].Length field is not updated by the USB stack.
             transferredBytesInThisIrp = m_urb->UrbIsochronousTransfer.TransferBufferLength;
@@ -800,7 +762,6 @@ TransferObject::UpdateTransferredBytesInThisIrp(ULONG & transferredBytesInThisIr
             break;
         }
         m_transferredBytesInThisIrp = transferredBytesInThisIrp;
-        m_totalBytesProcessed += transferredBytesInThisIrp;
     }
 
     WdfSpinLockRelease(m_spinLock);
@@ -1044,15 +1005,10 @@ ULONGLONG TransferObject::Ka6GetStartQpc() const
 
 _Use_decl_annotations_
 NONPAGED_CODE_SEG
-void TransferObject::UpdatePositionsIn(ULONG transferredSamplesInThisIrp)
+void TransferObject::SetReceivedSamples(ULONG transferredSamplesInThisIrp)
 {
     ASSERT(m_direction == IsoDirection::In);
-    ASSERT(m_urb != nullptr);
 
-    for (ULONG i = 0; i < m_urb->UrbIsochronousTransfer.NumberOfPackets; ++i)
-    {
-        m_streamObject->UpdatePositionsIn(m_urb->UrbIsochronousTransfer.IsoPacket[i].Length);
-    }
     m_streamObject->Ka6CountInput(transferredSamplesInThisIrp);
     m_inputSamples = transferredSamplesInThisIrp;
 }

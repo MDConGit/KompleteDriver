@@ -6,21 +6,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    USBAsio.h
-
-Abstract:
-
-    TBD
-
-Environment:
-
-    TBD
-
---*/
+// TBD
 
 #pragma once
 

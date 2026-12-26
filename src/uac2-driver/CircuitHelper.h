@@ -6,58 +6,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-  CircuitHelper.h
-
-Abstract:
-
-  This module contains helper functions for endpoints.
-
-Environment:
-
-  Kernel mode
-
---*/
-
-// size_t
-// __inline
-// CODEC_ALIGN_SIZE_DOWN_CONSTANT(
-//     IN size_t Length,
-//     IN size_t AlignTo
-//     )
-#define CODEC_ALIGN_SIZE_DOWN_CONSTANT(Length, AlignTo) ((Length) & ~((AlignTo) - 1))
-
-
-// size_t
-// __inline
-// CODEC_ALIGN_SIZE_UP_CONSTANT(
-//     IN size_t Length,
-//     IN size_t AlignTo
-//     )
-#define CODEC_ALIGN_SIZE_UP_CONSTANT(Length, AlignTo)   CODEC_ALIGN_SIZE_DOWN_CONSTANT((Length) + (AlignTo) - 1, (AlignTo))
-
-
-//
-// Enumeration visitor callback.
-//
-typedef NTSTATUS(EVT_KSATTRIBUTES_VISITOR)(
-    _In_ PKSATTRIBUTE AttributeHeader,
-    _In_ PVOID        Context,
-    _Out_ BOOLEAN *   bContinue
-);
-
-typedef EVT_KSATTRIBUTES_VISITOR * PFN_KSATTRIBUTES_VISITOR;
-
-typedef struct _DSP_DEVPROPERTY
-{
-    const DEVPROPKEY * PropertyKey;
-    DEVPROPTYPE        Type;
-    ULONG              BufferSize;
-    __field_bcount_opt(BufferSize) PVOID Buffer;
-} DSP_DEVPROPERTY, PDSP_DEVPROPERTY;
+// This module contains helper functions for endpoints.
 
 PAGED_CODE_SEG
 NTSTATUS AllocateFormat(
@@ -68,24 +17,8 @@ NTSTATUS AllocateFormat(
 );
 
 PAGED_CODE_SEG
-NTSTATUS EvtJackRetrievePresence(
-    _In_ ACXJACK  Jack,
-    _In_ PBOOLEAN IsConnected
-);
-
-PAGED_CODE_SEG
-ULONG GetSampleRateFromIndex(
-    _In_ ULONG Index
-);
-
-PAGED_CODE_SEG
 ULONG GetSampleRateMask(
     _In_ ULONG SampleRate
-);
-
-PAGED_CODE_SEG
-const GUID * ConvertTerminalType(
-    _In_ USHORT TerminalType
 );
 
 // The KA6's only format, 24-bit PCM in 4 bytes, for a stereo pair or all 6 channels.
@@ -96,60 +29,11 @@ void Ka6BuildWaveFormat(
     _Out_ KSDATAFORMAT_WAVEFORMATEXTENSIBLE & waveFormat
 );
 
+// Tells Windows that the device now runs at this rate.
 PAGED_CODE_SEG
-NTSTATUS DuplicateAcxDataFormat(
-    _In_ WDFDEVICE        Device,
-    _In_ WDFOBJECT        ParentObject,
-    _Out_ ACXDATAFORMAT & Destination,
-    _In_ ACXDATAFORMAT    Source
-);
-
-PAGED_CODE_SEG
-NTSTATUS SplitAcxDataFormatByDeviceChannels(
-    _In_ WDFDEVICE        Device,
-    _In_ ACXCIRCUIT       Circuit,
-    _In_ ULONG            DeviceIndex,
-    _Out_ ACXDATAFORMAT & Destination,
-    _In_ ACXDATAFORMAT    Source
-);
-
-PAGED_CODE_SEG
-NTSTATUS NotifyDataFormatChange(
-    _In_ WDFDEVICE     Device,
-    _In_ ACXCIRCUIT    Circuit,
-    _In_ ACXPIN        Pin,
-    _In_ ACXDATAFORMAT OriginalDataFormat
-);
-
-PAGED_CODE_SEG
-const char * GetKsDataFormatSubTypeString(
-    _In_ GUID ksDataFormatSubType
-);
-
-PAGED_CODE_SEG
-void TraceAcxDataFormat(
-    _In_ UCHAR         DebugPrintLevel,
-    _In_ ACXDATAFORMAT DataFormat
-);
-
-PAGED_CODE_SEG
-NTSTATUS AddPropertyToCircuitInterface(
-    _In_ ACXCIRCUIT              Circuit,
-    _In_ ULONG                   PropertyCount,
-    _In_ const DSP_DEVPROPERTY * Properties
-);
-
-PAGED_CODE_SEG
-WORD GetFormatTagFromAcxDataFormat(
-    _In_ ACXDATAFORMAT DataFormat
-);
-
-PAGED_CODE_SEG
-NTSTATUS ConvertWaveFormatExToWaveFormatExtensible(
-    _In_ WDFDEVICE        Device,
-    _In_ ACXCIRCUIT       Circuit,
-    _In_ ACXDATAFORMAT    DataFormatEx,
-    _Out_ ACXDATAFORMAT & DataFormatExtensible
+NTSTATUS Ka6NotifySampleRate(
+    _In_ ACXPIN Pin,
+    _In_ ULONG  SampleRate
 );
 
 // Tells Windows the smallest block its mixer may use with this WindowsBuffering setting. Streams that are already open keep theirs.

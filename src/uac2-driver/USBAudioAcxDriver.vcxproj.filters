@@ -19,14 +19,9 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
-    <None Include="ReadMe.txt" />
-    <None Include="..\README.md" />
     <None Include="packages.config" />
   </ItemGroup>
   <ItemGroup>
-    <Inf Include="USBAudio2-ACX.inf">
-      <Filter>Driver Files</Filter>
-    </Inf>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Device.h">
@@ -115,16 +110,10 @@
     <ClCompile Include="Driver.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="RenderCircuit.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="CircuitHelper.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="NewDelete.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="CaptureCircuit.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="StreamEngine.cpp">

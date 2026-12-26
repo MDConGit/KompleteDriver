@@ -5,21 +5,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    AsioBufferObject.h
-
-Abstract:
-
-    Define a class for controlling ASIO objects.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// Define a class for controlling ASIO objects.
 
 #ifndef _ASIO_BUFFER_OBJECT_H_
 #define _ASIO_BUFFER_OBJECT_H_

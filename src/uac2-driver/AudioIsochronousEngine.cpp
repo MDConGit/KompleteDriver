@@ -6,21 +6,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    AudioIsochronousEngine.cpp
-
-Abstract:
-
-    Implement a class to manage USB streaming.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// Implement a class to manage USB streaming.
 
 #include "Driver.h"
 #include "Device.h"
@@ -44,53 +30,27 @@ Environment:
 #include "AudioIsochronousEngine.tmh"
 #endif
 
-//
-// Defines internal parameters corresponding to the specified ASIO Period Frames.
-// These parameters affect not only ASIO but also USB isochronous transfer settings,
-// and therefore influence the behavior of the ACX audio driver as well.
-//
-static const UAC_DRIVER_FLAGS g_DriverSettingsTable[] = {
-    {8192, {4, 4, 0xb0000008, 0x90000000}},
-    {4096, {4, 4, 0xb0000008, 0x90000000}},
-    {2048, {4, 4, 0xb0000008, 0x90000000}},
-    {1536, {4, 4, 0xb0000008, 0x90000000}},
-    {1024, {4, 4, 0xb0000008, 0x90000000}},
-    {768, {4, 4, 0xb0000008, 0x90000000}},
-    {512, {4, 4, 0xb0000007, 0x90000000}},
-    {384, {3, 3, 0xb0000006, 0x90000000}},
-    {256, {3, 3, 0xb0000005, 0x90000000}},
-    {192, {3, 3, 0xb0000004, 0x90000000}},
-    {128, {3, 3, 0xb0000004, 0x90000000}},
-    {96, {3, 2, 0xb0000003, 0x90000000}},
-    {64, {3, 2, 0xb0000003, 0x90000000}},
-    {48, {3, 1, 0xb0000002, 0x90000000}},
-    {32, {3, 1, 0xb0000002, 0x90000000}},
-    {24, {3, 1, 0xb0000002, 0x90000000}},
-    {16, {3, 1, 0xb0000002, 0x90000000}},
-    {12, {3, 1, 0xb0000002, 0x90000000}},
-    {8, {3, 1, 0xb0000002, 0x90000000}},
-    {4, {3, 1, 0xb0000002, 0x90000000}},
-    {0, {4, 4, 0xb0000007, 0x90000000}},
-};
+// The buffer sizes an ASIO program can ask for, at 44.1 and 48 kHz.
+static const ULONG c_BufferPeriods[] = {8192, 4096, 2048, 1536, 1024, 768, 512, 384, 256, 192, 128, 96, 64, 48, 32, 24, 16, 12, 8, 4};
 
-static const int g_SettingsCount = sizeof(g_DriverSettingsTable) / sizeof(g_DriverSettingsTable[0]);
 
-// INTERNAL_PARAMETERS Registry Value Name
-static const WCHAR c_FirstPacketLatencyName[] = L"FirstPacketLatency";
-static const WCHAR c_ClassicFramesPerIrpName[] = L"ClassicFramesPerIrp";
-static const WCHAR c_MaxIrpNumberName[] = L"MaxIrpNumber";
-static const WCHAR c_PreSendFramesName[] = L"PreSendFrames";
-static const WCHAR c_OutputFrameDelayName[] = L"OutputFrameDelay";
-static const WCHAR c_DelayedOutputBufferSwitchName[] = L"DelayedOutputBufferSwitch";
-static const WCHAR c_InputBufferOperationOffsetName[] = L"InputBufferOperationOffset";
-static const WCHAR c_InputHubOffsetName[] = L"InputHubOffset";
-static const WCHAR c_OutputBufferOperationOffsetName[] = L"OutputBufferOperationOffset";
-static const WCHAR c_OutputHubOffsetName[] = L"OutputHubOffset";
-static const WCHAR c_BufferThreadPriorityName[] = L"BufferThreadPriority";
-static const WCHAR c_ClassicFramesPerIrp2Name[] = L"ClassicFramesPerIrp2";
-static const WCHAR c_SuggestedBufferPeriodName[] = L"SuggestedBufferPeriod";
-static const WCHAR c_AsioDeviceName[] = L"AsioDevice";
-static const WCHAR c_SampleRateName[] = L"SampleRate";
+DECLARE_CONST_UNICODE_STRING(c_SuggestedBufferPeriodName, L"SuggestedBufferPeriod");
+DECLARE_CONST_UNICODE_STRING(c_SampleRateName, L"SampleRate");
+
+PAGED_CODE_SEG
+static bool IsBufferPeriod(_In_ ULONG bufferPeriod)
+{
+    PAGED_CODE();
+
+    for (ULONG period : c_BufferPeriods)
+    {
+        if (period == bufferPeriod)
+        {
+            return true;
+        }
+    }
+    return false;
+}
 
 _Use_decl_annotations_
 PAGED_CODE_SEG
@@ -160,22 +120,6 @@ AudioIsochronousEngine::~AudioIsochronousEngine()
                 m_asioBufferObject = nullptr;
             }
         }
-
-        {
-            WaitLocker waitLocker(m_streamEngineWaitLock, nullptr);
-
-            if (m_captureStreamEngineMemory != nullptr)
-            {
-                WdfObjectDelete(m_captureStreamEngineMemory);
-                m_captureStreamEngineMemory = nullptr;
-            }
-
-            if (m_renderStreamEngineMemory != nullptr)
-            {
-                WdfObjectDelete(m_renderStreamEngineMemory);
-                m_renderStreamEngineMemory = nullptr;
-            }
-        }
     }
 }
 
@@ -227,12 +171,8 @@ AudioIsochronousEngine::Initialize()
         return status;
     }
 
-    status = LoadInternalParametersFromDeviceRegistry();
-    if (!NT_SUCCESS(status))
-    {
-        TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "LoadInternalParametersFromDeviceRegistry failed %!STATUS!", status);
-        return status;
-    }
+    ULONG desiredSampleRate = UAC_DEFAULT_SAMPLE_RATE;
+    LoadSettings(desiredSampleRate);
 
     status = m_usbAudioStreamInterfaceGroup->QueryRangeAttributeAll(m_audioStreamPropertySet);
     if (!NT_SUCCESS(status))
@@ -251,32 +191,12 @@ AudioIsochronousEngine::Initialize()
     m_audioStreamPropertySet.AudioProperty.ClockSources = KA6_CLOCK_SOURCES;
     m_audioStreamPropertySet.AudioProperty.IsEnableASIO = TRUE;
 
-    ULONG desiredSampleRate = UAC_DEFAULT_SAMPLE_RATE;
-
-    LoadSampleRateFromRegistry(m_deviceContext->Device, desiredSampleRate);
     RETURN_NTSTATUS_IF_FAILED(m_usbAudioStreamInterfaceGroup->GetNearestSupportedSampleRate(m_audioStreamPropertySet, desiredSampleRate));
 
     RETURN_NTSTATUS_IF_FAILED(ActivateAudioInterface(desiredSampleRate, true));
 
     RETURN_NTSTATUS_IF_FAILED(SelectAlternateInterface(IsoDirection::Out, m_audioStreamPropertySet.OutputProperty.InterfaceNumber, 0));
     RETURN_NTSTATUS_IF_FAILED(SelectAlternateInterface(IsoDirection::In, m_audioStreamPropertySet.InputProperty.InterfaceNumber, 0));
-
-    const ULONG numOfInputDevices = Layout.StereoPairs, numOfOutputDevices = Layout.StereoPairs;
-    RETURN_NTSTATUS_IF_FAILED(m_rtPacketObject->AssignDevices(numOfInputDevices, numOfOutputDevices));
-
-    WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
-    attributes.ParentObject = m_deviceContext->Device;
-
-    RETURN_NTSTATUS_IF_FAILED(WdfMemoryCreate(&attributes, NonPagedPoolNx, DRIVER_TAG, sizeof(CStreamEngine *) * numOfInputDevices, &m_captureStreamEngineMemory, (PVOID *)&m_captureStreamEngine));
-    RtlZeroMemory(m_captureStreamEngine, sizeof(CStreamEngine *) * numOfInputDevices);
-    m_numOfInputDevices = numOfInputDevices;
-
-    WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
-    attributes.ParentObject = m_deviceContext->Device;
-
-    RETURN_NTSTATUS_IF_FAILED(WdfMemoryCreate(&attributes, NonPagedPoolNx, DRIVER_TAG, sizeof(CStreamEngine *) * numOfOutputDevices, &m_renderStreamEngineMemory, (PVOID *)&m_renderStreamEngine));
-    RtlZeroMemory(m_renderStreamEngine, sizeof(CStreamEngine *) * numOfOutputDevices);
-    m_numOfOutputDevices = numOfOutputDevices;
 
     //
     // To prevent the DMA buffer from becoming a double buffer on a PC
@@ -369,8 +289,6 @@ AudioIsochronousEngine::ActivateAudioInterface(
     }
     status = STATUS_SUCCESS;
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
-
     return status;
 }
 
@@ -381,149 +299,32 @@ AudioIsochronousEngine::CalculateUsbLatency(
     PUAC_USB_LATENCY usbLatency
 )
 {
-    const ULONG classicFramesPerIrp1 = m_audioStreamPropertySet.InternalParameters.ClassicFramesPerIrp;
-    const ULONG classicFramesPerIrp2 = m_audioStreamPropertySet.InternalParameters.ClassicFramesPerIrp2;
-    const ULONG classicFramesPerIrp = m_deviceContext->FramesPerMs > 1 ? classicFramesPerIrp2 : classicFramesPerIrp1;
-    const ULONG inBufferOperationOffset = m_audioStreamPropertySet.InternalParameters.InputBufferOperationOffset;
-    const ULONG inHubOffset = m_audioStreamPropertySet.InternalParameters.InputHubOffset;
-    const ULONG outBufferOperationOffset = m_audioStreamPropertySet.InternalParameters.OutputBufferOperationOffset;
-    const ULONG outHubOffset = m_audioStreamPropertySet.InternalParameters.OutputHubOffset;
-    const ULONG sampleRate = m_audioStreamPropertySet.AudioProperty.SampleRate;
-    const bool  hub = m_deviceContext->HubCount > 1;
-    const ULONG inRawOffset = (inBufferOperationOffset & 0x0fffffffUL);
-    ULONG       inHardwareMs = 0;
-    ULONG       inHubMs = 0;
-    const ULONG outRawOffset = (outBufferOperationOffset & 0x0fffffffUL);
-    ULONG       outHardwareMs = 0;
-    ULONG       outHubMs = 0;
+    const KA6_SEND_SETTINGS & send = m_deviceContext->Ka6SendInUse;
+    const ULONG               sampleRate = m_audioStreamPropertySet.AudioProperty.SampleRate;
 
     PAGED_CODE();
 
-    switch ((inBufferOperationOffset & 0x30000000UL) >> 28)
+    usbLatency->InputDriverBuffer = sampleRate * m_audioStreamPropertySet.ClassicFramesPerIrp / 1000;
+    if (send.LeadEighths != 0)
     {
-    case 0x00:
-        inHubMs = hub ? inHubOffset : 0;
-        break;
-    case 0x01:
-        inHardwareMs = m_deviceContext->LatencyOffsetList->InputBufferOperationOffset;
-        inHubMs = hub ? m_deviceContext->LatencyOffsetList->InputHubOffset : 0;
-        break;
-    case 0x02:
-        break;
-    case 0x03:
-        inHubMs = hub ? m_deviceContext->LatencyOffsetList->InputHubOffset : 0;
-        break;
-    default:
-        break;
-    }
-
-    if ((inBufferOperationOffset & 0x40000000UL) != 0)
-    {
-        usbLatency->InputOffsetFrame = (inHardwareMs + inHubMs) * m_deviceContext->FramesPerMs + (inRawOffset * m_deviceContext->FramesPerMs / 8);
-        usbLatency->InputOffsetMs = usbLatency->InputOffsetFrame / m_deviceContext->FramesPerMs;
-    }
-    else
-    {
-        usbLatency->InputOffsetMs = inHardwareMs + inHubMs + inRawOffset;
-        usbLatency->InputOffsetFrame = usbLatency->InputOffsetMs * m_deviceContext->FramesPerMs;
-    }
-
-    switch ((outBufferOperationOffset & 0x30000000UL) >> 28)
-    {
-    case 0x00:
-        outHubMs = hub ? outHubOffset : 0;
-        break;
-    case 0x01:
-        outHardwareMs = m_deviceContext->LatencyOffsetList->OutputBufferOperationOffset;
-        outHubMs = hub ? m_deviceContext->LatencyOffsetList->OutputHubOffset : 0;
-        break;
-    case 0x02:
-        break;
-    case 0x03:
-        outHubMs = hub ? m_deviceContext->LatencyOffsetList->OutputHubOffset : 0;
-        break;
-    default:
-        break;
-    }
-
-    if ((outBufferOperationOffset & 0x40000000UL) != 0)
-    {
-        usbLatency->OutputOffsetFrame = (outHardwareMs + outHubMs) * m_deviceContext->FramesPerMs + (outRawOffset * m_deviceContext->FramesPerMs / 8);
-        usbLatency->OutputOffsetMs = usbLatency->OutputOffsetFrame / m_deviceContext->FramesPerMs;
-        if (outHardwareMs != 0)
+        usbLatency->OutputOffsetFrame = send.LeadEighths * m_deviceContext->FramesPerMs / 8;
+        usbLatency->OutputDriverBuffer = static_cast<ULONG>(static_cast<ULONGLONG>(sampleRate) * (send.LeadEighths + Ka6UnevenPackets(sampleRate, send.LeadEighths)) / 8000);
+        if (send.EarlyInput != 0)
         {
-            usbLatency->OutputMinOffsetFrame = (outHubMs + 1) * m_deviceContext->FramesPerMs + (outRawOffset * 8 / m_deviceContext->FramesPerMs);
-        }
-        else
-        {
-            usbLatency->OutputMinOffsetFrame = 1;
+            usbLatency->InputDriverBuffer = sampleRate * Ka6EarlyGap(send.EarlyInput) / 8000;
         }
     }
     else
     {
-        usbLatency->OutputOffsetMs = outHardwareMs + outHubMs + outRawOffset;
-        usbLatency->OutputOffsetFrame = usbLatency->OutputOffsetMs * m_deviceContext->FramesPerMs;
-        if (outHardwareMs != 0)
-        {
-            usbLatency->OutputMinOffsetFrame = (outHubMs + outRawOffset + 1) * m_deviceContext->FramesPerMs;
-        }
-        else
-        {
-            usbLatency->OutputMinOffsetFrame = 1;
-        }
-    }
-
-    usbLatency->InputDriverBuffer = (ULONG)((double)(sampleRate * (classicFramesPerIrp * m_deviceContext->FramesPerMs + usbLatency->InputOffsetFrame)) / (double)(m_deviceContext->FramesPerMs * 1000));
-    usbLatency->OutputDriverBuffer = (ULONG)((double)(sampleRate * usbLatency->OutputOffsetFrame /* - usbLatency->InputOffsetFrame */) / (double)(m_deviceContext->FramesPerMs * 1000));
-
-    if ((inBufferOperationOffset & toULONG(OperationFlags::UseKernelLatency)) != 0)
-    {
-        usbLatency->InputLatency = usbLatency->InputDriverBuffer;
-    }
-    else
-    {
-        usbLatency->InputLatency = (inHardwareMs + inHubMs) * sampleRate / 1000;
-    }
-    if ((outBufferOperationOffset & toULONG(OperationFlags::UseKernelLatency)) != 0)
-    {
-        usbLatency->OutputLatency = usbLatency->OutputDriverBuffer;
-    }
-    else
-    {
-        usbLatency->OutputLatency = (outHardwareMs + outHubMs) * sampleRate / 1000;
-    }
-
-    if (m_deviceContext->Ka6SendInUse.LeadEighths != 0)
-    {
-        const ULONG lead = m_deviceContext->Ka6SendInUse.LeadEighths;
-
-        usbLatency->OutputOffsetFrame = lead * m_deviceContext->FramesPerMs / 8;
-        usbLatency->OutputOffsetMs = usbLatency->OutputOffsetFrame / m_deviceContext->FramesPerMs;
-        usbLatency->OutputMinOffsetFrame = 1;
-        usbLatency->OutputDriverBuffer = static_cast<ULONG>(static_cast<ULONGLONG>(sampleRate) * (lead + Ka6UnevenPackets(sampleRate, lead)) / 8000);
-        usbLatency->OutputLatency = usbLatency->OutputDriverBuffer;
-        if (m_deviceContext->Ka6SendInUse.EarlyInput != 0)
-        {
-            usbLatency->InputDriverBuffer = sampleRate * Ka6EarlyGap(m_deviceContext->Ka6SendInUse.EarlyInput) / 8000;
-            usbLatency->InputLatency = usbLatency->InputDriverBuffer;
-        }
-    }
-    else if (m_deviceContext->Ka6SendInUse.Tuning.TransferMs != 0)
-    {
-        const KA6_SEND_TUNING & send = m_deviceContext->Ka6SendInUse.Tuning;
-
-        // Mixing no longer writes into queued transfers, so it needs no lead over the bus beyond the packet in progress.
-        usbLatency->OutputOffsetMs = 1;
+        // Mixing doesn't write into queued transfers, so it needs no lead over the bus beyond the packet in progress.
         usbLatency->OutputOffsetFrame = m_deviceContext->FramesPerMs;
-        usbLatency->OutputMinOffsetFrame = 1;
-        usbLatency->OutputDriverBuffer = static_cast<ULONG>(static_cast<ULONGLONG>(sampleRate) * (send.TransferMs * send.Transfers * 1000 + send.ReserveUs) / 1000000);
-        usbLatency->OutputLatency = usbLatency->OutputDriverBuffer;
+        usbLatency->OutputDriverBuffer = static_cast<ULONG>(static_cast<ULONGLONG>(sampleRate) * (send.Tuning.TransferMs * send.Tuning.Transfers * 1000 + send.Tuning.ReserveUs) / 1000000);
     }
 
-    const ULONG converterDelay = Ka6GetConverterDelay(sampleRate, m_deviceContext->Ka6SendInUse.LeadEighths != 0);
-    usbLatency->InputLatency += converterDelay;
-    usbLatency->OutputLatency += converterDelay;
-    if (Ka6IsFastStart(m_deviceContext->Ka6SendInUse.FastOutput, sampleRate))
+    const ULONG converterDelay = Ka6GetConverterDelay(sampleRate, send.LeadEighths != 0);
+    usbLatency->InputLatency = usbLatency->InputDriverBuffer + converterDelay;
+    usbLatency->OutputLatency = usbLatency->OutputDriverBuffer + converterDelay;
+    if (Ka6IsFastStart(send.FastOutput, sampleRate))
     {
         usbLatency->OutputLatency -= Ka6FastStartGain(sampleRate);
     }
@@ -537,69 +338,38 @@ void AudioIsochronousEngine::BuildChannelMap()
 {
     PAGED_CODE();
 
-    //
-    // bNrChannels comes from the device and can be up to 255, but the channel-name arrays hold UAC_MAX_ASIO_CHANNEL entries.
-    //
-    m_audioStreamPropertySet.AudioProperty.InputAsioChannels = min(m_audioStreamPropertySet.InputProperty.UsbChannels, (ULONG)UAC_MAX_ASIO_CHANNEL);
-    m_audioStreamPropertySet.AudioProperty.OutputAsioChannels = min(m_audioStreamPropertySet.OutputProperty.UsbChannels, (ULONG)UAC_MAX_ASIO_CHANNEL);
+    m_audioStreamPropertySet.AudioProperty.InputAsioChannels = Layout.Channels;
+    m_audioStreamPropertySet.AudioProperty.OutputAsioChannels = Layout.Channels;
 
-    if ((m_audioStreamPropertySet.InputProperty.UsbChannels > UAC_MAX_ASIO_CHANNEL) || (m_audioStreamPropertySet.OutputProperty.UsbChannels > UAC_MAX_ASIO_CHANNEL))
+    for (ULONG channel = 0; channel < Layout.Channels; channel++)
     {
-        TraceEvents(TRACE_LEVEL_WARNING, TRACE_DEVICE, "USB channels (in %u, out %u) exceed the ASIO channel limit %u; ASIO channels are limited to %u.", m_audioStreamPropertySet.InputProperty.UsbChannels, m_audioStreamPropertySet.OutputProperty.UsbChannels, UAC_MAX_ASIO_CHANNEL, UAC_MAX_ASIO_CHANNEL);
+        ReadChannelName(Layout.Input.ChannelNames, channel, m_inputAsioChannelName[channel]);
+        ReadChannelName(Layout.Output.ChannelNames, channel, m_outputAsioChannelName[channel]);
     }
+}
 
-    for (ULONG asioInChannel = 0; asioInChannel < m_audioStreamPropertySet.AudioProperty.InputAsioChannels; asioInChannel++)
+_Use_decl_annotations_
+PAGED_CODE_SEG
+void AudioIsochronousEngine::ReadChannelName(
+    UCHAR firstName,
+    ULONG channel,
+    WCHAR (&name)[UAC_MAX_CHANNEL_NAME_LENGTH]
+)
+{
+    WDFMEMORY memory = nullptr;
+    PWSTR     channelName = nullptr;
+
+    PAGED_CODE();
+
+    const bool     found = NT_SUCCESS(m_deviceContext->UsbAudioConfiguration->GetStringDescriptor(static_cast<UCHAR>(firstName + channel), memory, channelName));
+    const NTSTATUS status = RtlStringCchCopyW(name, UAC_MAX_CHANNEL_NAME_LENGTH, found ? channelName : m_audioStreamPropertySet.AudioProperty.ProductName);
+    if (!NT_SUCCESS(status))
     {
-        WDFMEMORY memory = nullptr;
-        PWSTR     channelName = nullptr;
-        NTSTATUS  status = m_deviceContext->UsbAudioConfiguration->GetChannelName(m_audioStreamPropertySet.InputProperty.ChannelNames, asioInChannel, memory, channelName);
-
-        if (NT_SUCCESS(status))
-        {
-            NTSTATUS copyStatus = RtlStringCchCopyW(m_inputAsioChannelName[asioInChannel], UAC_MAX_CHANNEL_NAME_LENGTH, channelName);
-            if (!NT_SUCCESS(copyStatus))
-            {
-                TraceEvents(TRACE_LEVEL_WARNING, TRACE_DEVICE, "%!FUNC! channel name [%u] truncated %!STATUS!", asioInChannel, copyStatus);
-            }
-            WdfObjectDelete(memory);
-            memory = nullptr;
-            channelName = nullptr;
-        }
-        else
-        {
-            NTSTATUS copyStatus = RtlStringCchCopyW(m_inputAsioChannelName[asioInChannel], UAC_MAX_CHANNEL_NAME_LENGTH, m_audioStreamPropertySet.AudioProperty.ProductName);
-            if (!NT_SUCCESS(copyStatus))
-            {
-                TraceEvents(TRACE_LEVEL_WARNING, TRACE_DEVICE, "%!FUNC! channel name [%u] truncated %!STATUS!", asioInChannel, copyStatus);
-            }
-        }
+        TraceEvents(TRACE_LEVEL_WARNING, TRACE_DEVICE, "%!FUNC! channel name [%u] truncated %!STATUS!", channel, status);
     }
-
-    for (ULONG asioOutChannel = 0; asioOutChannel < m_audioStreamPropertySet.AudioProperty.OutputAsioChannels; asioOutChannel++)
+    if (found)
     {
-        WDFMEMORY memory = nullptr;
-        PWSTR     channelName = nullptr;
-        NTSTATUS  status = m_deviceContext->UsbAudioConfiguration->GetChannelName(m_audioStreamPropertySet.OutputProperty.ChannelNames, asioOutChannel, memory, channelName);
-
-        if (NT_SUCCESS(status))
-        {
-            NTSTATUS copyStatus = RtlStringCchCopyW(m_outputAsioChannelName[asioOutChannel], UAC_MAX_CHANNEL_NAME_LENGTH, channelName);
-            if (!NT_SUCCESS(copyStatus))
-            {
-                TraceEvents(TRACE_LEVEL_WARNING, TRACE_DEVICE, "%!FUNC! channel name [%u] truncated %!STATUS!", asioOutChannel, copyStatus);
-            }
-            WdfObjectDelete(memory);
-            memory = nullptr;
-            channelName = nullptr;
-        }
-        else
-        {
-            NTSTATUS copyStatus = RtlStringCchCopyW(m_outputAsioChannelName[asioOutChannel], UAC_MAX_CHANNEL_NAME_LENGTH, m_audioStreamPropertySet.AudioProperty.ProductName);
-            if (!NT_SUCCESS(copyStatus))
-            {
-                TraceEvents(TRACE_LEVEL_WARNING, TRACE_DEVICE, "%!FUNC! channel name [%u] truncated %!STATUS!", asioOutChannel, copyStatus);
-            }
-        }
+        WdfObjectDelete(memory);
     }
 }
 
@@ -612,7 +382,6 @@ AudioIsochronousEngine::SelectAlternateInterface(
     UCHAR        alternateSetting
 )
 {
-    NTSTATUS                      status = STATUS_SUCCESS;
     SELECTED_INTERFACE_AND_PIPE & selectedInterfaceAndPipe = (direction == IsoDirection::In) ? m_inputInterfaceAndPipe : m_outputInterfaceAndPipe;
 
     _IRQL_limited_to_(PASSIVE_LEVEL);
@@ -621,7 +390,6 @@ AudioIsochronousEngine::SelectAlternateInterface(
 
     if (selectedInterfaceAndPipe.SelectedAlternateSetting == alternateSetting)
     {
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "Skipping (already selected) Interface %u, Alternate %u.", interfaceNumber, alternateSetting);
         return STATUS_SUCCESS;
     }
 
@@ -640,21 +408,12 @@ AudioIsochronousEngine::SelectAlternateInterface(
         -1
     );
 
-    IF_TRUE_ACTION_JUMP(interfaceDesc == nullptr, status = STATUS_INVALID_PARAMETER, SelectAlternateInterface_Exit);
+    RETURN_NTSTATUS_IF_TRUE(interfaceDesc == nullptr, STATUS_INVALID_PARAMETER);
 
-    WDF_USB_INTERFACE_SELECT_SETTING_PARAMS selectSettingParams;
-    UCHAR                                   numberAlternateSettings = 0;
-    UCHAR                                   numberConfiguredPipes = 0;
-    WDF_OBJECT_ATTRIBUTES                   pipeAttributes;
+    RETURN_NTSTATUS_IF_FAILED_MSG(RetrieveDeviceInformation(m_deviceContext->Device), "RetrieveDeviceInformation failed");
 
-    if (WdfUsbTargetDeviceGetNumInterfaces(m_deviceContext->UsbDevice) > 0)
-    {
-        status = RetrieveDeviceInformation(m_deviceContext->Device);
-        RETURN_NTSTATUS_IF_FAILED_MSG(status, "RetrieveDeviceInformation failed");
-    }
     WDFUSBINTERFACE usbInterface = nullptr;
-
-    UCHAR numInterfaces = WdfUsbTargetDeviceGetNumInterfaces(m_deviceContext->UsbDevice);
+    const UCHAR     numInterfaces = WdfUsbTargetDeviceGetNumInterfaces(m_deviceContext->UsbDevice);
     for (UCHAR interfaceIndex = 0; interfaceIndex < numInterfaces; interfaceIndex++)
     {
         if (WdfUsbInterfaceGetInterfaceNumber(m_deviceContext->Pairs[interfaceIndex].UsbInterface) == interfaceNumber)
@@ -663,144 +422,76 @@ AudioIsochronousEngine::SelectAlternateInterface(
             break;
         }
     }
+    RETURN_NTSTATUS_IF_TRUE(usbInterface == nullptr, STATUS_INVALID_PARAMETER);
 
-    IF_TRUE_ACTION_JUMP(usbInterface == nullptr, status = STATUS_INVALID_PARAMETER, SelectAlternateInterface_Exit);
-
-    numberAlternateSettings = WdfUsbInterfaceGetNumSettings(usbInterface);
-
-    ASSERT(numberAlternateSettings > 0);
-
+    WDF_USB_INTERFACE_SELECT_SETTING_PARAMS selectSettingParams;
+    WDF_OBJECT_ATTRIBUTES                   pipeAttributes;
     WDF_USB_INTERFACE_SELECT_SETTING_PARAMS_INIT_SETTING(&selectSettingParams, alternateSetting);
-
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&pipeAttributes, PIPE_CONTEXT);
-
     pipeAttributes.EvtCleanupCallback = USBAudioAcxDriverEvtPipeContextCleanup;
 
-    //
-    // If an alternate setting has already been specified, this call
-    // will invoke USBAudioAcxDriverEvtPipeContextCleanup() and
-    // initialize SELECTED_INTERFACE_AND_PIPE.
-    // Therefore, SELECTED_INTERFACE_AND_PIPE should not
-    // be used until it has been updated.
-    //
-    status = WdfUsbInterfaceSelectSetting(usbInterface, &pipeAttributes, &selectSettingParams);
+    // This deletes the pipes of the previous setting. USBAudioAcxDriverEvtPipeContextCleanup then clears
+    // selectedInterfaceAndPipe, so fill it in afterwards.
+    RETURN_NTSTATUS_IF_FAILED(WdfUsbInterfaceSelectSetting(usbInterface, &pipeAttributes, &selectSettingParams));
 
-    if (NT_SUCCESS(status))
+    selectedInterfaceAndPipe.UsbInterface = usbInterface;
+    selectedInterfaceAndPipe.SelectedAlternateSetting = alternateSetting;
+    selectedInterfaceAndPipe.NumberConfiguredPipes = WdfUsbInterfaceGetNumConfiguredPipes(usbInterface);
+    if (selectedInterfaceAndPipe.NumberConfiguredPipes > 0)
     {
-        numberConfiguredPipes = WdfUsbInterfaceGetNumConfiguredPipes(usbInterface);
-
-        selectedInterfaceAndPipe.UsbInterface = usbInterface;
-        selectedInterfaceAndPipe.InterfaceDescriptor = interfaceDesc;
-        selectedInterfaceAndPipe.SelectedAlternateSetting = alternateSetting;
-        selectedInterfaceAndPipe.NumberConfiguredPipes = numberConfiguredPipes;
-        if (numberConfiguredPipes > 0)
-        {
-            switch (direction)
-            {
-            case IsoDirection::In:
-                selectedInterfaceAndPipe.MaximumTransferSize = m_audioStreamPropertySet.InputProperty.IsoPacketSize * UAC_MAX_CLASSIC_FRAMES_PER_IRP * m_deviceContext->FramesPerMs;
-                break;
-            case IsoDirection::Out:
-                selectedInterfaceAndPipe.MaximumTransferSize = m_audioStreamPropertySet.OutputProperty.IsoPacketSize * UAC_MAX_CLASSIC_FRAMES_PER_IRP * m_deviceContext->FramesPerMs;
-                break;
-            default:
-                ASSERT(false);
-                break;
-            }
-        }
+        const auto & property = (direction == IsoDirection::In) ? m_audioStreamPropertySet.InputProperty : m_audioStreamPropertySet.OutputProperty;
+        selectedInterfaceAndPipe.MaximumTransferSize = property.IsoPacketSize * UAC_MAX_CLASSIC_FRAMES_PER_IRP * m_deviceContext->FramesPerMs;
     }
-SelectAlternateInterface_Exit:
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
-    return status;
+    return STATUS_SUCCESS;
 }
 
-PAGED_CODE_SEG
 _Use_decl_annotations_
+PAGED_CODE_SEG
 NTSTATUS
-AudioIsochronousEngine::SetPipeInformation()
+AudioIsochronousEngine::SelectPipe(
+    IsoDirection direction
+)
 {
-    NTSTATUS status = STATUS_SUCCESS;
+    const auto &                  property = (direction == IsoDirection::In) ? m_audioStreamPropertySet.InputProperty : m_audioStreamPropertySet.OutputProperty;
+    SELECTED_INTERFACE_AND_PIPE & selected = (direction == IsoDirection::In) ? m_inputInterfaceAndPipe : m_outputInterfaceAndPipe;
 
     PAGED_CODE();
 
-    bool failed = false;
+    RETURN_NTSTATUS_IF_FAILED(SelectAlternateInterface(direction, property.InterfaceNumber, property.AlternateSetting));
 
-    if (m_audioStreamPropertySet.OutputProperty.InterfaceNumber != 0)
+    for (UCHAR pipeIndex = 0; pipeIndex < selected.NumberConfiguredPipes; pipeIndex++)
     {
-        status = SelectAlternateInterface(IsoDirection::Out, m_audioStreamPropertySet.OutputProperty.InterfaceNumber, m_audioStreamPropertySet.OutputProperty.AlternateSetting);
-
-        if (NT_SUCCESS(status))
+        WDF_USB_PIPE_INFORMATION pipeInfo;
+        WDF_USB_PIPE_INFORMATION_INIT(&pipeInfo);
+        WDFUSBPIPE pipe = WdfUsbInterfaceGetConfiguredPipe(selected.UsbInterface, pipeIndex, &pipeInfo);
+        if ((pipe != nullptr) && (pipeInfo.EndpointAddress == property.EndpointNumber))
         {
-            for (UCHAR pipeIndex = 0; pipeIndex < m_outputInterfaceAndPipe.NumberConfiguredPipes; pipeIndex++)
-            {
-                WDFUSBPIPE               pipe;
-                WDF_USB_PIPE_INFORMATION pipeInfo;
-
-                pipe = WdfUsbInterfaceGetConfiguredPipe(m_outputInterfaceAndPipe.UsbInterface, pipeIndex, nullptr);
-                if (pipe != nullptr)
-                {
-                    WDF_USB_PIPE_INFORMATION_INIT(&pipeInfo);
-                    WdfUsbTargetPipeGetInformation(pipe, &pipeInfo);
-                    if (pipeInfo.EndpointAddress == m_audioStreamPropertySet.OutputProperty.EndpointNumber)
-                    {
-                        m_outputInterfaceAndPipe.Pipe = pipe;
-                        m_outputInterfaceAndPipe.PipeInfo = pipeInfo;
-                        PPIPE_CONTEXT pipeContext = GetPipeContext(pipe);
-                        pipeContext->SelectedInterfaceAndPipe = &(m_outputInterfaceAndPipe);
-                    }
-                }
-            }
-        }
-        else
-        {
-            failed = true;
+            selected.Pipe = pipe;
+            selected.PipeInfo = pipeInfo;
+            GetPipeContext(pipe)->SelectedInterfaceAndPipe = &selected;
         }
     }
+    return STATUS_SUCCESS;
+}
 
-    if (m_audioStreamPropertySet.InputProperty.InterfaceNumber != 0)
-    {
-        status = SelectAlternateInterface(IsoDirection::In, m_audioStreamPropertySet.InputProperty.InterfaceNumber, m_audioStreamPropertySet.InputProperty.AlternateSetting);
+_Use_decl_annotations_
+PAGED_CODE_SEG
+NTSTATUS
+AudioIsochronousEngine::SetPipeInformation()
+{
+    PAGED_CODE();
 
-        if (NT_SUCCESS(status))
-        {
-            for (UCHAR pipeIndex = 0; pipeIndex < m_inputInterfaceAndPipe.NumberConfiguredPipes; pipeIndex++)
-            {
-                WDFUSBPIPE               pipe;
-                WDF_USB_PIPE_INFORMATION pipeInfo;
+    // Try both, even if the first one fails.
+    const NTSTATUS outputStatus = SelectPipe(IsoDirection::Out);
+    const NTSTATUS inputStatus = SelectPipe(IsoDirection::In);
 
-                WDF_USB_PIPE_INFORMATION_INIT(&pipeInfo);
-                pipe = WdfUsbInterfaceGetConfiguredPipe(m_inputInterfaceAndPipe.UsbInterface, pipeIndex, &pipeInfo);
-                if (pipe != nullptr)
-                {
-                    if (pipeInfo.EndpointAddress == m_audioStreamPropertySet.InputProperty.EndpointNumber)
-                    {
-                        m_inputInterfaceAndPipe.Pipe = pipe;
-                        m_inputInterfaceAndPipe.PipeInfo = pipeInfo;
-                        PPIPE_CONTEXT pipeContext = GetPipeContext(pipe);
-                        pipeContext->SelectedInterfaceAndPipe = &(m_inputInterfaceAndPipe);
-                    }
-                }
-            }
-        }
-        else
-        {
-            failed = true;
-        }
-    }
-
-    if (failed)
+    if (!NT_SUCCESS(outputStatus) || !NT_SUCCESS(inputStatus))
     {
         m_deviceContext->ErrorStatistics->SetBandWidthError();
-        status = STATUS_UNSUCCESSFUL;
+        return STATUS_UNSUCCESSFUL;
     }
-    else
-    {
-        m_deviceContext->ErrorStatistics->ClearBandWidthError();
-        status = STATUS_SUCCESS;
-    }
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
-    return status;
+    m_deviceContext->ErrorStatistics->ClearBandWidthError();
+    return STATUS_SUCCESS;
 }
 
 PAGED_CODE_SEG
@@ -853,113 +544,33 @@ NTSTATUS AudioIsochronousEngine::StartIsoStream()
     ASSERT(m_streamObject == nullptr);
     RETURN_NTSTATUS_IF_TRUE_ACTION(m_streamObject != nullptr, status = STATUS_INVALID_DEVICE_STATE, status);
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_MULTICLIENT, " - start counter asio %ld, start counter acx audio %ld, start counter iso stream %ld", m_startCounterAsio, m_startCounterWdmAudio, m_startCounterIsoStream);
     status = SetPipeInformation();
     RETURN_NTSTATUS_IF_FAILED_MSG(status, "SetPipeInformation failed");
 
-    // The transfer code divides by the block size of each direction it streams.
-    RETURN_NTSTATUS_IF_TRUE_ACTION(((m_inputInterfaceAndPipe.Pipe != nullptr) && (m_audioStreamPropertySet.InputProperty.BytesPerBlock == 0)) ||
-                                       ((m_outputInterfaceAndPipe.Pipe != nullptr) && (m_audioStreamPropertySet.OutputProperty.BytesPerBlock == 0)),
-                                   status = STATUS_INVALID_DEVICE_STATE,
-                                   status);
+    RETURN_NTSTATUS_IF_TRUE_ACTION((m_inputInterfaceAndPipe.Pipe == nullptr) || (m_outputInterfaceAndPipe.Pipe == nullptr), status = STATUS_INVALID_DEVICE_STATE, status);
 
-    SELECTED_INTERFACE_AND_PIPE * interfaceAndPipe[] = {
-        &m_inputInterfaceAndPipe,
-        &m_outputInterfaceAndPipe,
-    };
+    // The transfer code divides by these.
+    RETURN_NTSTATUS_IF_TRUE_ACTION((m_audioStreamPropertySet.InputProperty.BytesPerBlock == 0) || (m_audioStreamPropertySet.OutputProperty.BytesPerBlock == 0), status = STATUS_INVALID_DEVICE_STATE, status);
 
-    for (ULONG index = 0; index < ARRAYSIZE(interfaceAndPipe); index++)
-    {
-        if (interfaceAndPipe[index]->MaximumTransferSize != 0)
-        {
-            if (interfaceAndPipe[index]->Pipe == nullptr)
-            {
-                status = STATUS_INVALID_DEVICE_STATE;
-                TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "Pipe is not set");
-                break;
-            }
-            status = InitializePipeContextForHighSpeedDevice(interfaceAndPipe[index]->Pipe);
-            if (!NT_SUCCESS(status))
-            {
-                TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "InitializePipeContext failed ");
-                break;
-            }
-            if ((WdfUsbPipeTypeIsochronous != interfaceAndPipe[index]->PipeInfo.PipeType))
-            {
-                status = STATUS_INVALID_DEVICE_REQUEST;
-                TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "Pipe type is not Isochronous");
-                break;
-            }
-
-            if (interfaceAndPipe[index] == &m_inputInterfaceAndPipe)
-            {
-                if (WdfUsbTargetPipeIsInEndpoint(interfaceAndPipe[index]->Pipe) == FALSE)
-                {
-                    status = STATUS_INVALID_PARAMETER;
-                    TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "Invalid pipe - not an input pipe");
-                    break;
-                }
-            }
-            else if (interfaceAndPipe[index] == &m_outputInterfaceAndPipe)
-            {
-                if (WdfUsbTargetPipeIsOutEndpoint(interfaceAndPipe[index]->Pipe) == FALSE)
-                {
-                    status = STATUS_INVALID_PARAMETER;
-                    TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "Invalid pipe - not an output pipe");
-                    break;
-                }
-            }
-        }
-    }
-    RETURN_NTSTATUS_IF_FAILED(status);
-
-    if ((m_outputInterfaceAndPipe.Pipe != nullptr) && (m_inputInterfaceAndPipe.Pipe == nullptr))
-    { // output only
-        m_streamObject = StreamObject::Create(m_deviceContext, this, StreamStatuses::OutputStable, StreamStatuses::OutputStreaming, (StreamStatuses)(toInt(StreamStatuses::OutputStable) | toInt(StreamStatuses::OutputStreaming)), m_audioStreamPropertySet.InternalParameters.MaxIrpNumber);
-    }
-    else if ((m_outputInterfaceAndPipe.Pipe == nullptr) && (m_inputInterfaceAndPipe.Pipe != nullptr))
-    { // input only
-        m_streamObject = StreamObject::Create(m_deviceContext, this, StreamStatuses::InputStable, StreamStatuses::InputStreaming, (StreamStatuses)(toInt(StreamStatuses::InputStable) | toInt(StreamStatuses::InputStreaming)), m_audioStreamPropertySet.InternalParameters.MaxIrpNumber);
-    }
-    else
-    {
-        m_streamObject = StreamObject::Create(m_deviceContext, this, StreamStatuses::IoStable, StreamStatuses::IoStreaming, StreamStatuses::IoSteady, m_audioStreamPropertySet.InternalParameters.MaxIrpNumber);
-    }
-
+    m_streamObject = StreamObject::Create(m_deviceContext, this, m_audioStreamPropertySet.MaxIrpNumber);
     RETURN_NTSTATUS_IF_TRUE_ACTION(m_streamObject == nullptr, status = STATUS_INSUFFICIENT_RESOURCES, status);
-
-    m_streamObject->ResetNextMeasureFrames(m_audioStreamPropertySet.InputProperty.PacketsPerSec, m_audioStreamPropertySet.OutputProperty.PacketsPerSec);
-
-    // Before measurement, initialize with the nominal sample rate.
-    m_audioStreamPropertySet.InputProperty.MeasuredSampleRate = m_audioStreamPropertySet.AudioProperty.SampleRate;
-    m_audioStreamPropertySet.OutputProperty.MeasuredSampleRate = m_audioStreamPropertySet.AudioProperty.SampleRate;
 
     status = m_streamObject->CreateMixingEngineThread(HIGH_PRIORITY, 100);
     RETURN_NTSTATUS_IF_FAILED(status);
 
-    if (m_rtPacketObject != nullptr)
-    {
-        m_rtPacketObject->ResetInternal(true);
-        m_rtPacketObject->ResetInternal(false);
-    }
+    m_rtPacketObject->ResetInternal();
 
     Ka6ResetSendBuffer(m_deviceContext);
-    m_streamObject->SetStartIsoFrame(GetCurrentFrame(m_deviceContext), m_audioStreamPropertySet.InternalParameters.OutputFrameDelay);
-    m_streamObject->SetIsoFrameDelay(m_audioStreamPropertySet.InternalParameters.FirstPacketLatency);
+    m_streamObject->SetStartIsoFrame(GetCurrentFrame(m_deviceContext));
+    m_streamObject->SetIsoFrameDelay(c_FirstPacketLatency);
     m_streamObject->ResetIsoRequestCompletionTime();
-    m_streamObject->SaveStartPCUs();
+    m_streamObject->ResetWakeUpTime();
 
-    for (ULONG i = 0; i < m_audioStreamPropertySet.InternalParameters.MaxIrpNumber; i++)
+    for (ULONG i = 0; i < m_audioStreamPropertySet.MaxIrpNumber; i++)
     {
-        if (m_inputInterfaceAndPipe.Pipe != nullptr)
-        {
-            status = StartTransfer(m_streamObject, i, IsoDirection::In);
-            RETURN_NTSTATUS_IF_FAILED(status);
-        }
-        if (m_outputInterfaceAndPipe.Pipe != nullptr)
-        {
-            status = StartTransfer(m_streamObject, i, IsoDirection::Out);
-        }
+        status = StartTransfer(m_streamObject, i, IsoDirection::In);
+        RETURN_NTSTATUS_IF_FAILED(status);
+        status = StartTransfer(m_streamObject, i, IsoDirection::Out);
         RETURN_NTSTATUS_IF_FAILED(status);
     }
     m_streamObject->SetMixingEngineThreadReady();
@@ -967,70 +578,33 @@ NTSTATUS AudioIsochronousEngine::StartIsoStream()
     return status;
 }
 
-PAGED_CODE_SEG
 _Use_decl_annotations_
+PAGED_CODE_SEG
 NTSTATUS AudioIsochronousEngine::StartTransfer(
     StreamObject * streamObject,
     ULONG          index,
     IsoDirection   direction
 )
 {
-    NTSTATUS status = STATUS_SUCCESS;
-    ULONG    maxXferSize = 0;
-    ULONG    isoPacketSize = 0;
-    ULONG    numIsoPackets = 0;
-    bool     sent = false;
+    const SELECTED_INTERFACE_AND_PIPE & selected = (direction == IsoDirection::In) ? m_inputInterfaceAndPipe : m_outputInterfaceAndPipe;
+    const ULONG                         numIsoPackets = m_audioStreamPropertySet.ClassicFramesPerIrp * m_deviceContext->FramesPerMs;
+    bool                                sent = false;
 
     PAGED_CODE();
 
-    IF_TRUE_ACTION_JUMP(streamObject == nullptr, status = STATUS_INVALID_PARAMETER, StartTransfer_Exit);
-    IF_TRUE_ACTION_JUMP(m_contiguousMemory == nullptr, status = STATUS_INVALID_PARAMETER, StartTransfer_Exit);
-    IF_TRUE_ACTION_JUMP(!m_contiguousMemory->IsValid(index, direction), status = STATUS_INVALID_PARAMETER, StartTransfer_Exit);
+    RETURN_NTSTATUS_IF_TRUE(!m_contiguousMemory->IsValid(index, direction), STATUS_INVALID_PARAMETER);
 
-    switch (direction)
-    {
-    case IsoDirection::In:
-        maxXferSize = m_inputInterfaceAndPipe.MaximumTransferSize;
-        isoPacketSize = m_inputInterfaceAndPipe.PipeInfo.MaximumPacketSize;
-        numIsoPackets = m_audioStreamPropertySet.ClassicFramesPerIrp * m_deviceContext->FramesPerMs;
-        numIsoPackets >>= (m_inputInterfaceAndPipe.PipeInfo.Interval - 1);
-        if (numIsoPackets > 128)
-        { // Ensure the number of packets is within the WDK limit.
-            numIsoPackets = 128;
-            maxXferSize = isoPacketSize * numIsoPackets;
-        }
-        break;
-    case IsoDirection::Out:
-        maxXferSize = m_outputInterfaceAndPipe.MaximumTransferSize;
-        // isoPacketSize is not used.
-        isoPacketSize = m_outputInterfaceAndPipe.PipeInfo.MaximumPacketSize;
-        numIsoPackets = m_audioStreamPropertySet.ClassicFramesPerIrp * m_deviceContext->FramesPerMs;
-        numIsoPackets >>= (m_outputInterfaceAndPipe.PipeInfo.Interval - 1);
-        break;
-    default:
-        ASSERT(false);
-        break;
-    }
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "num packets = %u, Classic frames per irp = %u, frames per ms = %u", numIsoPackets, m_audioStreamPropertySet.ClassicFramesPerIrp, m_deviceContext->FramesPerMs);
-
-    // The data buffer MDL is built over maxXferSize bytes, so it must never exceed the memory allocated for this
+    // The data buffer MDL is built over the maximum transfer size, so that must never exceed the memory allocated for this
     // direction. If the pipe and packet sizes are inconsistent, fail the stream start instead of describing memory
     // past the end of the buffer.
-    if (maxXferSize > m_contiguousMemory->GetSize(direction))
-    {
-        TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "maxXferSize %u exceeds buffer size %u (direction %u), stream start rejected", maxXferSize, m_contiguousMemory->GetSize(direction), static_cast<ULONG>(direction));
-        status = STATUS_INVALID_BUFFER_SIZE;
-        goto StartTransfer_Exit;
-    }
+    RETURN_NTSTATUS_IF_TRUE(selected.MaximumTransferSize > m_contiguousMemory->GetSize(direction), STATUS_INVALID_BUFFER_SIZE);
 
-    TransferObject * transferObject = streamObject->GetTransferObject(index, direction);
-    IF_TRUE_ACTION_JUMP(transferObject != nullptr, status = STATUS_INVALID_DEVICE_STATE, StartTransfer_Exit);
+    RETURN_NTSTATUS_IF_TRUE(streamObject->GetTransferObject(index, direction) != nullptr, STATUS_INVALID_DEVICE_STATE);
 
-    transferObject = TransferObject::Create(m_deviceContext, this, streamObject, index, direction);
-    IF_TRUE_ACTION_JUMP(transferObject == nullptr, status = STATUS_INSUFFICIENT_RESOURCES, StartTransfer_Exit);
+    TransferObject * transferObject = TransferObject::Create(m_deviceContext, this, streamObject, index, direction);
+    RETURN_NTSTATUS_IF_TRUE(transferObject == nullptr, STATUS_INSUFFICIENT_RESOURCES);
 
-    status = transferObject->AttachDataBuffer(m_contiguousMemory->GetDataBuffer(index, direction), numIsoPackets, isoPacketSize, maxXferSize);
+    const NTSTATUS status = transferObject->AttachDataBuffer(m_contiguousMemory->GetDataBuffer(index, direction), numIsoPackets, selected.PipeInfo.MaximumPacketSize, selected.MaximumTransferSize);
     if (!NT_SUCCESS(status))
     {
         transferObject->Release();
@@ -1038,27 +612,12 @@ NTSTATUS AudioIsochronousEngine::StartTransfer(
     }
 
     streamObject->SetTransferObject(index, direction, transferObject);
-
     transferObject->Reset();
 
-    status = InitializeIsoUrb(streamObject, transferObject, numIsoPackets);
-    RETURN_NTSTATUS_IF_FAILED_MSG(status, "InitializeIsoUrb failed");
-    if (direction == IsoDirection::Out)
-    {
-        //
-        // Advance half a screen as the initial transfer position. If
-        // playback starts late, reconsider this position.
-        //
-        m_rtPacketObject->FeedOutputWriteBytes(numIsoPackets * isoPacketSize / 2);
-    }
+    RETURN_NTSTATUS_IF_FAILED_MSG(InitializeIsoUrb(streamObject, transferObject, numIsoPackets), "InitializeIsoUrb failed");
+    RETURN_NTSTATUS_IF_FAILED_MSG(transferObject->SendIsochronousRequest(direction, USBAudioAcxDriverEvtIsoRequestCompletionRoutine, false, sent), "SendIsochronousRequest failed");
 
-    status = transferObject->SendIsochronousRequest(direction, USBAudioAcxDriverEvtIsoRequestCompletionRoutine, false, sent);
-    RETURN_NTSTATUS_IF_FAILED_MSG(status, "SendIsochronousRequest failed");
-
-StartTransfer_Exit:
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
-    return status;
+    return STATUS_SUCCESS;
 }
 
 NONPAGED_CODE_SEG
@@ -1123,7 +682,7 @@ NTSTATUS AudioIsochronousEngine::ProcessTransferIn(
         streamObject->SetInputStreaming();
     }
 
-    transferObject->UpdatePositionsIn(transferredSamplesInThisIrp);
+    transferObject->SetReceivedSamples(transferredSamplesInThisIrp);
 
     transferObject->CompensatePresentOutput(transferredSamplesInThisIrp);
 
@@ -1176,7 +735,6 @@ AudioIsochronousEngine::StopIsoStream()
     PAGED_CODE();
 
     InterlockedExchange(&m_startCounterIsoStream, 0);
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_MULTICLIENT, " - start counter asio %ld, start counter acx audio %ld, start counter iso stream %ld", m_startCounterAsio, m_startCounterWdmAudio, m_startCounterIsoStream);
     // cancel irp
     if (m_streamObject != nullptr)
     {
@@ -1217,7 +775,6 @@ AudioIsochronousEngine::StopIsoStream()
         m_deviceContext->ErrorStatistics->Report();
     }
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
     return status;
 }
 
@@ -1305,10 +862,9 @@ bool AudioIsochronousEngine::IsoRequestCompletionRoutine(
 
     if (transferObject != nullptr)
     {
-        ULONGLONG periodUs = 0ULL;
         ULONGLONG periodQPC = 0ULL;
 
-        streamObject->CompleteRequest(transferObject->GetDirection(), currentTimeUs, qpcPosition, periodUs, periodQPC);
+        streamObject->CompleteRequest(transferObject->GetDirection(), currentTimeUs, qpcPosition, periodQPC);
         transferObject->CompleteRequest(qpcPosition, periodQPC);
     }
 
@@ -1401,21 +957,6 @@ NTSTATUS
 AudioIsochronousEngine::AbortPipes(
     IsoDirection direction
 )
-/*++
-
-Routine Description
-
-    sends an abort pipe request on all open pipes.
-
-Arguments:
-
-    device - Handle to a framework device
-
-Return Value:
-
-    NT status value
-
---*/
 {
     ULONG    count;
     NTSTATUS status;
@@ -1454,446 +995,56 @@ Return Value:
     return STATUS_SUCCESS;
 }
 
-PAGED_CODE_SEG
-_Use_decl_annotations_
-NTSTATUS
-AudioIsochronousEngine::InitializePipeContextForHighSpeedDevice(
-    WDFUSBPIPE pipe
-)
-/*++
-
-Routine Description
-
-    This function validates all the isoch related fields in the endpoint descriptor
-    to make sure it's in conformance with the spec and Microsoft core stack
-    implementation and initializes the pipe context.
-
-    The TransferSizePerMicroframe and TransferSizePerFrame values will be
-    used in the I/O path to do read and write transfers.
-
-Return Value:
-
-    NT status value
-
---*/
-{
-    WDF_USB_PIPE_INFORMATION pipeInfo;
-    PPIPE_CONTEXT            pipeContext;
-
-    PAGED_CODE();
-
-    WDF_USB_PIPE_INFORMATION_INIT(&pipeInfo);
-    WdfUsbTargetPipeGetInformation(pipe, &pipeInfo);
-
-    //
-    // We use the pipe context only for isoch endpoints.
-    //
-    if ((WdfUsbPipeTypeIsochronous != pipeInfo.PipeType))
-    {
-        return STATUS_SUCCESS;
-    }
-
-    pipeContext = GetPipeContext(pipe);
-
-    if (pipeInfo.MaximumPacketSize == 0)
-    {
-        TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "%!FUNC! failed. MaximumPacketSize in the pipeInfo is invalid (zero)");
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    //
-    // Universal Serial Bus Specification Revision 2.0 5.6.3 Isochronous Transfer
-    // Packet Size Constraints: High-speed endpoints are allowed up to 1024-byte data
-    // payloads per microframe and allowed up to a maximum of 3 transactions per microframe.
-    //
-    // For highspeed isoch endpoints, bits 12-11 of wMaxPacketSize in the endpoint descriptor
-    // specify the number of additional transactions oppurtunities per microframe.
-    // 00 - None (1 transaction per microframe)
-    // 01 - 1 additional (2 per microframe)
-    // 10 - 2 additional (3 per microframe)
-    // 11 - Reserved.
-    //
-    // Note: MaximumPacketSize of WDF_USB_PIPE_INFORMATION is already adjusted to include
-    // additional transactions if it is a high bandwidth pipe.
-    //
-
-    if (pipeInfo.MaximumPacketSize > 1024 * 3)
-    {
-        TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "%!FUNC! failed. MaximumPacketSize in the endpoint descriptor is invalid (>1024*3)");
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    //
-    // Microsoft USB stack only supports bInterval value of 1, 2, 3 and 4 (or polling period of 1, 2, 4 and 8).
-    //
-    if (pipeInfo.Interval == 0 || pipeInfo.Interval > 4)
-    {
-        TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "%!FUNC! failed. bInterval value %u in pipeInfo is invalid (0 or > 4)", pipeInfo.Interval);
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    pipeContext->TransferSizePerMicroframe = pipeInfo.MaximumPacketSize;
-
-    //
-    // For high-speed isochronous endpoints, the bInterval value is used
-    // as the exponent for a 2^(bInterval-1) value expressed in
-    // microframes; e.g., a bInterval of 4 means a period of 8 (2^(4-1))
-    // microframes. The bInterval value must be from 1 to 16.  NOTE: The
-    // USBPORT.SYS driver only supports high-speed isochronous bInterval
-    // values of {1, 2, 3, 4}.
-    //
-    switch (pipeInfo.Interval)
-    {
-    case 1:
-        //
-        // Transfer period is every microframe (8 times a frame).
-        //
-        pipeContext->TransferSizePerFrame = pipeContext->TransferSizePerMicroframe * 8;
-        break;
-
-    case 2:
-        //
-        // Transfer period is every 2 microframes (4 times a frame).
-        //
-        pipeContext->TransferSizePerFrame = pipeContext->TransferSizePerMicroframe * 4;
-        break;
-
-    case 3:
-        //
-        // Transfer period is every 4 microframes (2 times a frame).
-        //
-        pipeContext->TransferSizePerFrame = pipeContext->TransferSizePerMicroframe * 2;
-        break;
-
-    case 4:
-        //
-        // Transfer period is every 8 microframes (1 times a frame).
-        //
-        pipeContext->TransferSizePerFrame = pipeContext->TransferSizePerMicroframe;
-        break;
-    }
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "MaxPacketSize = %d, bInterval = %d", pipeInfo.MaximumPacketSize, pipeInfo.Interval);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "TransferSizePerFrame = %d, TransferSizePerMicroframe = %d", pipeContext->TransferSizePerFrame, pipeContext->TransferSizePerMicroframe);
-
-    return STATUS_SUCCESS;
-}
-
-_Use_decl_annotations_
-NONPAGED_CODE_SEG
-void AudioIsochronousEngine::SetMeasuredSampleRate(
-    bool  isInput,
-    ULONG measuredSampleRate
-)
-{
-    if (isInput)
-    {
-        m_audioStreamPropertySet.InputProperty.MeasuredSampleRate = measuredSampleRate;
-    }
-    else
-    {
-        m_audioStreamPropertySet.OutputProperty.MeasuredSampleRate = measuredSampleRate;
-    }
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-void AudioIsochronousEngine::SetAsioBufferPeriod(
-    ULONG bufferPeriod
-)
-{
-    PAGED_CODE();
-
-    m_audioStreamPropertySet.AudioProperty.AsioBufferPeriod = bufferPeriod;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-void AudioIsochronousEngine::SetAsioDriverVersion(
-    ULONG asioDriverVersion
-)
-{
-    PAGED_CODE();
-
-    m_audioStreamPropertySet.AudioProperty.AsioDriverVersion = asioDriverVersion;
-}
-
 _Use_decl_annotations_
 PAGED_CODE_SEG
 NTSTATUS
-AudioIsochronousEngine::GetChannelName(
-    bool        isInput,
-    ULONG       channel,
-    WDFMEMORY & memory,
-    PWSTR &     channelName
+AudioIsochronousEngine::AddCircuit(
+    WDFDEVICE device,
+    bool      isInput
 )
 {
-    NTSTATUS status = STATUS_NOT_SUPPORTED;
-
-    PAGED_CODE();
-
-    if (isInput)
-    {
-        if (m_audioStreamPropertySet.InputProperty.ChannelNames != USBAudioConfiguration::InvalidString)
-        {
-            status = m_deviceContext->UsbAudioConfiguration->GetChannelName(m_audioStreamPropertySet.InputProperty.ChannelNames, channel, memory, channelName);
-        }
-    }
-    else
-    {
-        if (m_audioStreamPropertySet.OutputProperty.ChannelNames != USBAudioConfiguration::InvalidString)
-        {
-            status = m_deviceContext->UsbAudioConfiguration->GetChannelName(m_audioStreamPropertySet.OutputProperty.ChannelNames, channel, memory, channelName);
-        }
-    }
-
-    return status;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-AudioIsochronousEngine::GetStereoChannelName(
-    bool        isInput,
-    ULONG       channel,
-    WDFMEMORY & memory,
-    PWSTR &     channelName
-)
-{
-    NTSTATUS status = STATUS_NOT_SUPPORTED;
-    UCHAR    channelNames = USBAudioConfiguration::InvalidString;
-
-    PAGED_CODE();
-
-    if (isInput)
-    {
-        channelNames = m_audioStreamPropertySet.InputProperty.ChannelNames;
-    }
-    else
-    {
-        channelNames = m_audioStreamPropertySet.OutputProperty.ChannelNames;
-    }
-
-    if (channelNames != USBAudioConfiguration::InvalidString)
-    {
-        status = m_deviceContext->UsbAudioConfiguration->GetStereoChannelName(channelNames, channel, memory, channelName);
-    }
-
-    return status;
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
-NTSTATUS
-AudioIsochronousEngine::GetCurrentDataFormat(
-    bool            isInput,
-    ACXDATAFORMAT & dataFormat
-)
-{
-    KSDATAFORMAT_WAVEFORMATEXTENSIBLE waveFormat;
-
-    PAGED_CODE();
-
-    ASSERT(m_deviceContext->Device != nullptr);
-
-    dataFormat = nullptr;
-
-    ACXCIRCUIT circuit = isInput ? m_captureCircuit : m_renderCircuit;
-    ASSERT(circuit != nullptr);
-
-    Ka6BuildWaveFormat(m_audioStreamPropertySet.AudioProperty.SampleRate, Layout.Channels, waveFormat);
-
-    return AllocateFormat(&waveFormat, circuit, m_deviceContext->Device, &dataFormat);
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-AudioIsochronousEngine::AddStaticRender(
-    WDFDEVICE    device,
-    const GUID * componentGuid,
-    ULONG        index
-)
-{
-    NTSTATUS status = STATUS_SUCCESS;
+    ACXCIRCUIT & circuit = isInput ? m_captureCircuit : m_renderCircuit;
+    ACXCIRCUIT   newCircuit = nullptr;
 
     PAGED_CODE();
 
     DECLARE_UNICODE_STRING_SIZE(circuitName, CIRCUITNAMELENGTH);
 
-    //
-    // For devices whose sample rate cannot be changed from the PC side,
-    // include the current sample rate in the ACXCIRCUIT friendly name so
-    // that the default format follows sample-rate changes made on the
-    // device side.
-    //
     if (m_usbAudioStreamInterfaceGroup->CanSetSampleFrequency())
     {
-        RETURN_NTSTATUS_IF_FAILED(RtlUnicodeStringPrintf(&circuitName, RENDERCIRCUITNAME, index));
+        RETURN_NTSTATUS_IF_FAILED(RtlUnicodeStringPrintf(&circuitName, isInput ? CAPTURECIRCUITNAME : RENDERCIRCUITNAME, 0));
     }
     else
     {
+        // An external clock decides the sample rate. With the rate in the name, the default format follows changes to it.
         ULONG sampleRate = 0;
-
         RETURN_NTSTATUS_IF_FAILED(m_usbAudioStreamInterfaceGroup->GetCurrentSampleFrequency(sampleRate));
-
-        RETURN_NTSTATUS_IF_FAILED(RtlUnicodeStringPrintf(&circuitName, RENDERCIRCUITNAME_SAMPLERATE, index, sampleRate));
+        RETURN_NTSTATUS_IF_FAILED(RtlUnicodeStringPrintf(&circuitName, isInput ? CAPTURECIRCUITNAME_SAMPLERATE : RENDERCIRCUITNAME_SAMPLERATE, 0, sampleRate));
     }
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "render device name = %wZ", &circuitName);
-    status = CodecR_AddStaticRender(device, componentGuid, &circuitName, this);
+    RETURN_NTSTATUS_IF_FAILED(Codec_CreateCircuit(isInput, device, &circuitName, this, newCircuit));
+    circuit = newCircuit;
 
-    return status;
+    // Windows sees the circuit once the device is powered up.
+    return AcxDeviceAddCircuit(device, circuit);
 }
 
 _Use_decl_annotations_
 PAGED_CODE_SEG
-NTSTATUS
-AudioIsochronousEngine::AddRenderCircuit(
+void AudioIsochronousEngine::RemoveCircuits(
     WDFDEVICE device
 )
 {
-    NTSTATUS status = STATUS_SUCCESS;
     PAGED_CODE();
 
     if (m_renderCircuit != nullptr)
     {
-        status = AcxDeviceAddCircuit(device, m_renderCircuit);
+        (void)AcxDeviceRemoveCircuit(device, m_renderCircuit);
     }
-
-    return status;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-AudioIsochronousEngine::RemoveRenderCircuit(
-    WDFDEVICE device
-)
-{
-    NTSTATUS status = STATUS_SUCCESS;
-    PAGED_CODE();
-
-    if (m_renderCircuit != nullptr)
-    {
-        status = AcxDeviceRemoveCircuit(device, m_renderCircuit);
-    }
-
-    return status;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-AudioIsochronousEngine::SetRenderCircuit(
-    ACXCIRCUIT renderCircuit
-)
-{
-    NTSTATUS status = STATUS_INVALID_PARAMETER;
-    PAGED_CODE();
-
-    if (m_renderCircuit == nullptr)
-    {
-        m_renderCircuit = renderCircuit;
-    }
-
-    return status;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-AudioIsochronousEngine::AddStaticCapture(
-    WDFDEVICE    device,
-    const GUID * componentGuid,
-    const GUID * micCustomName,
-    ULONG        index
-)
-{
-    NTSTATUS status = STATUS_SUCCESS;
-
-    PAGED_CODE();
-
-    DECLARE_UNICODE_STRING_SIZE(circuitName, CIRCUITNAMELENGTH);
-
-    //
-    // For devices whose sample rate cannot be changed from the PC side,
-    // include the current sample rate in the ACXCIRCUIT friendly name so
-    // that the default format follows sample-rate changes made on the
-    // device side.
-    //
-    if (m_usbAudioStreamInterfaceGroup->CanSetSampleFrequency())
-    {
-        RETURN_NTSTATUS_IF_FAILED(RtlUnicodeStringPrintf(&circuitName, CAPTURECIRCUITNAME, index));
-    }
-    else
-    {
-        ULONG sampleRate = 0;
-
-        RETURN_NTSTATUS_IF_FAILED(m_usbAudioStreamInterfaceGroup->GetCurrentSampleFrequency(sampleRate));
-
-        RETURN_NTSTATUS_IF_FAILED(RtlUnicodeStringPrintf(&circuitName, CAPTURECIRCUITNAME_SAMPLERATE, index, sampleRate));
-    }
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "capture device name = %wZ", &circuitName);
-    status = CodecC_AddStaticCapture(device, componentGuid, micCustomName, &circuitName, this);
-
-    return status;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-AudioIsochronousEngine::AddCaptureCircuit(
-    WDFDEVICE device
-)
-{
-    NTSTATUS status = STATUS_SUCCESS;
-    PAGED_CODE();
-
     if (m_captureCircuit != nullptr)
     {
-        status = AcxDeviceAddCircuit(device, m_captureCircuit);
+        (void)AcxDeviceRemoveCircuit(device, m_captureCircuit);
     }
-
-    return status;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-AudioIsochronousEngine::RemoveCaptureCircuit(
-    WDFDEVICE device
-)
-{
-    NTSTATUS status = STATUS_SUCCESS;
-    PAGED_CODE();
-
-    if (m_captureCircuit != nullptr)
-    {
-        status = AcxDeviceRemoveCircuit(device, m_captureCircuit);
-    }
-
-    return status;
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-AudioIsochronousEngine::SetCaptureCircuit(
-    ACXCIRCUIT captureCircuit
-)
-{
-    NTSTATUS status = STATUS_INVALID_PARAMETER;
-    PAGED_CODE();
-
-    if (m_captureCircuit == nullptr)
-    {
-        m_captureCircuit = captureCircuit;
-    }
-
-    return status;
 }
 
 _Use_decl_annotations_
@@ -1934,8 +1085,8 @@ void AudioIsochronousEngine::D0Exit()
     ReleaseStreamWaitLock();
 }
 
-PAGED_CODE_SEG
 _Use_decl_annotations_
+PAGED_CODE_SEG
 NTSTATUS
 AudioIsochronousEngine::StreamPrepareHardware(
     bool            isInput,
@@ -1943,83 +1094,40 @@ AudioIsochronousEngine::StreamPrepareHardware(
     CStreamEngine * streamEngine
 )
 {
-    NTSTATUS status = STATUS_SUCCESS;
-
     PAGED_CODE();
 
-    _IRQL_limited_to_(PASSIVE_LEVEL);
-
-    auto prepareHardwareScope = wil::scope_exit([&]() {
-        ReleaseStreamEngineWaitLock();
-    });
+    RETURN_NTSTATUS_IF_TRUE(deviceIndex >= Layout.StereoPairs, STATUS_INVALID_PARAMETER);
 
     AcquireStreamEngineWaitLock();
-    if (isInput)
+    CStreamEngine *& slot = m_streamEngines[isInput][deviceIndex];
+    const bool       isFree = (slot == nullptr);
+    if (isFree)
     {
-        RETURN_NTSTATUS_IF_TRUE(m_captureStreamEngine == nullptr, STATUS_UNSUCCESSFUL);
-        RETURN_NTSTATUS_IF_TRUE(deviceIndex >= m_numOfInputDevices, STATUS_INVALID_PARAMETER);
-        RETURN_NTSTATUS_IF_TRUE(m_captureStreamEngine[deviceIndex] != nullptr, STATUS_UNSUCCESSFUL);
-        m_captureStreamEngine[deviceIndex] = streamEngine;
+        slot = streamEngine;
     }
-    else
-    {
-        RETURN_NTSTATUS_IF_TRUE(m_renderStreamEngine == nullptr, STATUS_UNSUCCESSFUL);
-        RETURN_NTSTATUS_IF_TRUE(deviceIndex >= m_numOfOutputDevices, STATUS_INVALID_PARAMETER);
-        RETURN_NTSTATUS_IF_TRUE(m_renderStreamEngine[deviceIndex] != nullptr, STATUS_UNSUCCESSFUL);
-        m_renderStreamEngine[deviceIndex] = streamEngine;
-    }
+    ReleaseStreamEngineWaitLock();
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
-
-    return status;
+    return isFree ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
 }
 
-PAGED_CODE_SEG
 _Use_decl_annotations_
-NTSTATUS
-AudioIsochronousEngine::StreamReleaseHardware(
+PAGED_CODE_SEG
+void AudioIsochronousEngine::StreamReleaseHardware(
     bool            isInput,
     ULONG           deviceIndex,
     CStreamEngine * streamEngine
 )
 {
-    NTSTATUS status = STATUS_SUCCESS;
-
     PAGED_CODE();
 
-    _IRQL_limited_to_(PASSIVE_LEVEL);
-
-    auto releaseHardwareScope = wil::scope_exit([&]() {
-        ReleaseStreamEngineWaitLock();
-    });
-
-    //
     // Clear the slot only if it holds the caller's stream engine. A second stream on the same endpoint
     // fails before it takes the slot, and its cleanup must not detach the stream that is running.
-    //
     AcquireStreamEngineWaitLock();
-    if (isInput)
+    if ((deviceIndex < Layout.StereoPairs) && (m_streamEngines[isInput][deviceIndex] == streamEngine))
     {
-        RETURN_NTSTATUS_IF_TRUE(m_captureStreamEngine == nullptr, STATUS_UNSUCCESSFUL);
-        RETURN_NTSTATUS_IF_TRUE(deviceIndex >= m_numOfInputDevices, STATUS_INVALID_PARAMETER);
-        if (m_captureStreamEngine[deviceIndex] == streamEngine)
-        {
-            m_captureStreamEngine[deviceIndex] = nullptr;
-        }
+        m_streamEngines[isInput][deviceIndex] = nullptr;
     }
-    else
-    {
-        RETURN_NTSTATUS_IF_TRUE(m_renderStreamEngine == nullptr, STATUS_UNSUCCESSFUL);
-        RETURN_NTSTATUS_IF_TRUE(deviceIndex >= m_numOfOutputDevices, STATUS_INVALID_PARAMETER);
-        if (m_renderStreamEngine[deviceIndex] == streamEngine)
-        {
-            m_renderStreamEngine[deviceIndex] = nullptr;
-        }
-    }
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
-
-    return status;
+    ReleaseStreamEngineWaitLock();
 }
 
 PAGED_CODE_SEG
@@ -2046,8 +1154,8 @@ AudioIsochronousEngine::IsCurrentDataFormatLocked(
     return STATUS_SUCCESS;
 }
 
-PAGED_CODE_SEG
 _Use_decl_annotations_
+PAGED_CODE_SEG
 NTSTATUS
 AudioIsochronousEngine::StreamSetDataFormat(
     bool          isInput,
@@ -2055,143 +1163,52 @@ AudioIsochronousEngine::StreamSetDataFormat(
     ACXDATAFORMAT dataFormat
 )
 {
-    NTSTATUS status = STATUS_SUCCESS;
+    bool isMatched = false;
 
     PAGED_CODE();
 
-    _IRQL_limited_to_(PASSIVE_LEVEL);
-
     AcquireStreamWaitLock();
+    auto releaseLock = wil::scope_exit([&]() { ReleaseStreamWaitLock(); });
 
-    if (m_rtPacketObject != nullptr)
+    RETURN_NTSTATUS_IF_FAILED(IsCurrentDataFormatLocked(dataFormat, isMatched));
+    if (isMatched)
     {
-        ACXDATAFORMAT inputDataFormatBeforeChange = nullptr;
-        ACXDATAFORMAT outputDataFormatBeforeChange = nullptr;
-        ACXDATAFORMAT inputDataFormatAfterChange = nullptr;
-        ACXDATAFORMAT outputDataFormatAfterChange = nullptr;
-
-        auto deleteDataFormatsScope = wil::scope_exit([&]() {
-            ACXDATAFORMAT * dataFormats[] = {
-                &inputDataFormatBeforeChange,
-                &outputDataFormatBeforeChange,
-                &inputDataFormatAfterChange,
-                &outputDataFormatAfterChange,
-            };
-
-            for (ACXDATAFORMAT * dataFormat : dataFormats)
-            {
-                if (*dataFormat != nullptr)
-                {
-                    WdfObjectDelete(*dataFormat);
-                    *dataFormat = nullptr;
-                }
-            }
-        });
-
-        status = GetCurrentDataFormat(true, inputDataFormatBeforeChange);
-        IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
-
-        status = GetCurrentDataFormat(false, outputDataFormatBeforeChange);
-        IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
-
-        bool isMatched = false;
-
-        status = IsCurrentDataFormatLocked(dataFormat, isMatched);
-
-        IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
-
-        const ULONG requestedRate = AcxDataFormatGetSampleRate(dataFormat);
-        const bool  isStaleRate = (m_ka6PreviousRate != 0) && (requestedRate == m_ka6PreviousRate) &&
-                                 (requestedRate != m_audioStreamPropertySet.AudioProperty.SampleRate) &&
-                                 ((KeQueryInterruptTime() - m_ka6RateChangedAt) < KA6_STALE_RATE_TIME);
-
-        if (!isMatched && ((m_asioOwner != nullptr) || isStaleRate))
-        {
-            status = STATUS_NOT_SUPPORTED;
-        }
-        IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
-        IF_TRUE_JUMP(isMatched, Exit_BeforeWaitLockRelease);
-
-        if (m_streamObject != nullptr)
-        {
-            if ((m_startCounterAsio != 0) || (m_startCounterWdmAudio != 0))
-            {
-                StopIsoStream();
-            }
-        }
-
-        status = ActivateAudioInterface(AcxDataFormatGetSampleRate(dataFormat));
-
-        // Compare the formats the device has now with the previous ones. A change that failed before it
-        // committed anything leaves both as they were. One that failed after committing, for example when
-        // an alternate setting can't be selected, can leave a direction changed.
-        NTSTATUS formatStatus = GetCurrentDataFormat(true, inputDataFormatAfterChange);
-        if (NT_SUCCESS(formatStatus))
-        {
-            formatStatus = GetCurrentDataFormat(false, outputDataFormatAfterChange);
-        }
-        auto isChanged = [](ACXDATAFORMAT before, ACXDATAFORMAT after) -> bool {
-            return (before != nullptr) && (after != nullptr) && !AcxDataFormatIsEqual(before, after);
-        };
-        const bool inputChanged = !NT_SUCCESS(formatStatus) || isChanged(inputDataFormatBeforeChange, inputDataFormatAfterChange);
-        const bool outputChanged = !NT_SUCCESS(formatStatus) || isChanged(outputDataFormatBeforeChange, outputDataFormatAfterChange);
-
-        // The clients of a direction whose format changed stay silent until they run again with the new
-        // format. If the change succeeded, they're told about it below. The clients of the other direction
-        // keep running. The mixing threads that copy their packets stopped with the isochronous stream, so
-        // nothing copies until it restarts.
-        m_rtPacketObject->Pause(inputChanged, outputChanged);
-
-        if (NT_SUCCESS(status))
-        {
-            status = formatStatus;
-        }
-
-        // Restart the streams that were running, with the new settings, or with the previous
-        // ones if the change failed, so a refused format doesn't stop the other clients.
-        if ((m_startCounterAsio != 0) || (m_startCounterWdmAudio != 0))
-        {
-            StartIsoStream();
-        }
-        IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
-
-        if ((m_renderCircuit != nullptr) && outputChanged)
-        {
-            for (ULONG renderDeviceIndex = 0; renderDeviceIndex < m_numOfOutputDevices; renderDeviceIndex++)
-            {
-                if (isInput || (!isInput && (renderDeviceIndex != deviceIndex)))
-                {
-                    ACXPIN pin = AcxCircuitGetPinById(m_renderCircuit, renderDeviceIndex * CodecRenderPinCount + CodecRenderHostPin);
-                    if (pin != nullptr)
-                    {
-                        status = NotifyDataFormatChange(m_deviceContext->Device, m_renderCircuit, pin, outputDataFormatAfterChange);
-                        IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
-                    }
-                }
-            }
-        }
-        if ((m_captureCircuit != nullptr) && inputChanged)
-        {
-            for (ULONG captureDeviceIndex = 0; captureDeviceIndex < m_numOfInputDevices; captureDeviceIndex++)
-            {
-                if (!isInput || (isInput && (captureDeviceIndex != deviceIndex)))
-                {
-                    ACXPIN pin = AcxCircuitGetPinById(m_captureCircuit, captureDeviceIndex * CodecCapturePinCount + CodecCaptureHostPin);
-                    if (pin != nullptr)
-                    {
-                        status = NotifyDataFormatChange(m_deviceContext->Device, m_captureCircuit, pin, inputDataFormatAfterChange);
-                        IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
-                    }
-                }
-            }
-        }
+        return STATUS_SUCCESS;
     }
-Exit_BeforeWaitLockRelease:
-    ReleaseStreamWaitLock();
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
+    const ULONG requestedRate = AcxDataFormatGetSampleRate(dataFormat);
+    const ULONG previousRate = m_audioStreamPropertySet.AudioProperty.SampleRate;
+    const bool  isStaleRate = (m_ka6PreviousRate != 0) && (requestedRate == m_ka6PreviousRate) && ((KeQueryInterruptTime() - m_ka6RateChangedAt) < KA6_STALE_RATE_TIME);
+    if ((m_asioOwner != nullptr) || isStaleRate)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
 
-    return status;
+    if ((m_streamObject != nullptr) && ((m_startCounterAsio != 0) || (m_startCounterWdmAudio != 0)))
+    {
+        StopIsoStream();
+    }
+
+    const NTSTATUS status = ActivateAudioInterface(requestedRate);
+
+    // The other streams stay silent until they run again with the new rate. If the change succeeded, they're told
+    // about it below. It can also fail after the rate has changed, for example when an alternate setting can't be
+    // selected. The mixing thread stopped with the isochronous stream, so nothing copies until it restarts.
+    if (m_audioStreamPropertySet.AudioProperty.SampleRate != previousRate)
+    {
+        m_rtPacketObject->Pause();
+    }
+
+    // Restart the streams that were running, with the new settings, or with the previous
+    // ones if the change failed, so a refused format doesn't stop the other clients.
+    if ((m_startCounterAsio != 0) || (m_startCounterWdmAudio != 0))
+    {
+        StartIsoStream();
+    }
+    RETURN_NTSTATUS_IF_FAILED(status);
+
+    ACXCIRCUIT circuit = isInput ? m_captureCircuit : m_renderCircuit;
+    return NotifySampleRate(previousRate, (circuit != nullptr) ? AcxCircuitGetPinById(circuit, deviceIndex * CodecPinCount + CodecHostPin) : nullptr);
 }
 
 PAGED_CODE_SEG
@@ -2219,8 +1236,6 @@ AudioIsochronousEngine::StreamSetRtPackets(
     }
 
     ReleaseStreamWaitLock();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
 
     return status;
 }
@@ -2266,7 +1281,6 @@ AudioIsochronousEngine::StreamRun(
     IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
     IF_TRUE_ACTION_JUMP(!isMatched, status = STATUS_INVALID_DEVICE_STATE, Exit_BeforeWaitLockRelease);
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_MULTICLIENT, " - start counter asio %ld, start counter acx audio %ld, start counter iso stream %ld", m_startCounterAsio, m_startCounterWdmAudio, m_startCounterIsoStream);
     if ((m_startCounterAsio == 0) && (m_startCounterWdmAudio == 0))
     {
         status = StartIsoStream();
@@ -2286,13 +1300,10 @@ AudioIsochronousEngine::StreamRun(
             m_rtPacketObject->Resume(isInput, deviceIndex);
         }
         InterlockedIncrement(&m_startCounterWdmAudio);
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_MULTICLIENT, " - start counter asio %ld, start counter acx audio %ld, start counter iso stream %ld", m_startCounterAsio, m_startCounterWdmAudio, m_startCounterIsoStream);
     }
 
 Exit_BeforeWaitLockRelease:
     ReleaseStreamWaitLock();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
 
     return status;
 }
@@ -2312,7 +1323,6 @@ AudioIsochronousEngine::StreamPause(
     _IRQL_limited_to_(PASSIVE_LEVEL);
 
     AcquireStreamWaitLock();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_MULTICLIENT, " - start counter asio %ld, start counter acx audio %ld, start counter iso stream %ld", m_startCounterAsio, m_startCounterWdmAudio, m_startCounterIsoStream);
     if (m_startCounterWdmAudio)
     {
         InterlockedDecrement(&m_startCounterWdmAudio);
@@ -2320,18 +1330,15 @@ AudioIsochronousEngine::StreamPause(
         {
             status = StopIsoStream();
         }
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_MULTICLIENT, " - start counter asio %ld, start counter acx audio %ld, start counter iso stream %ld", m_startCounterAsio, m_startCounterWdmAudio, m_startCounterIsoStream);
     }
 
     ReleaseStreamWaitLock();
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
-
     return status;
 }
 
-PAGED_CODE_SEG
 _Use_decl_annotations_
+PAGED_CODE_SEG
 NTSTATUS
 AudioIsochronousEngine::StreamGetCurrentPacket(
     bool   isInput,
@@ -2339,20 +1346,9 @@ AudioIsochronousEngine::StreamGetCurrentPacket(
     PULONG currentPacket
 )
 {
-    NTSTATUS status = STATUS_SUCCESS;
-
     PAGED_CODE();
 
-    _IRQL_limited_to_(PASSIVE_LEVEL);
-
-    IF_TRUE_ACTION_JUMP(m_rtPacketObject == nullptr, status = STATUS_INVALID_PARAMETER, StreamGetCurrentPacket_Exit);
-    IF_TRUE_ACTION_JUMP(currentPacket == nullptr, status = STATUS_INVALID_PARAMETER, StreamGetCurrentPacket_Exit);
-
-    status = m_rtPacketObject->GetCurrentPacket(isInput, deviceIndex, currentPacket);
-
-StreamGetCurrentPacket_Exit:
-
-    return status;
+    return m_rtPacketObject->GetCurrentPacket(isInput, deviceIndex, currentPacket);
 }
 
 PAGED_CODE_SEG
@@ -2404,33 +1400,20 @@ void AudioIsochronousEngine::Ka6StreamSetWrittenPacket(ULONG deviceIndex, ULONG 
     }
 }
 
-PAGED_CODE_SEG
 _Use_decl_annotations_
-NTSTATUS
-AudioIsochronousEngine::StreamResetCurrentPacket(
+PAGED_CODE_SEG
+void AudioIsochronousEngine::StreamResetCurrentPacket(
     bool  isInput,
     ULONG deviceIndex
 )
 {
-    NTSTATUS status = STATUS_SUCCESS;
-
     PAGED_CODE();
 
-    _IRQL_limited_to_(PASSIVE_LEVEL);
-
-    IF_TRUE_ACTION_JUMP(m_rtPacketObject == nullptr, status = STATUS_INVALID_PARAMETER, StreamResetCurrentPacket_Exit);
-
-    status = m_rtPacketObject->ResetCurrentPacket(isInput, deviceIndex);
-
-StreamResetCurrentPacket_Exit:
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
-
-    return status;
+    m_rtPacketObject->ResetCurrentPacket(isInput, deviceIndex);
 }
 
-PAGED_CODE_SEG
 _Use_decl_annotations_
+PAGED_CODE_SEG
 NTSTATUS
 AudioIsochronousEngine::StreamGetCapturePacket(
     ULONG      deviceIndex,
@@ -2438,25 +1421,13 @@ AudioIsochronousEngine::StreamGetCapturePacket(
     PULONGLONG qpcPacketStart
 )
 {
-    NTSTATUS status = STATUS_SUCCESS;
-
     PAGED_CODE();
 
-    _IRQL_limited_to_(PASSIVE_LEVEL);
-
-    IF_TRUE_ACTION_JUMP(m_rtPacketObject == nullptr, status = STATUS_INVALID_PARAMETER, StreamGetCapturePacket_Exit);
-    IF_TRUE_ACTION_JUMP(lastCapturePacket == nullptr, status = STATUS_INVALID_PARAMETER, StreamGetCapturePacket_Exit);
-    IF_TRUE_ACTION_JUMP(qpcPacketStart == nullptr, status = STATUS_INVALID_PARAMETER, StreamGetCapturePacket_Exit);
-
-    status = m_rtPacketObject->GetCapturePacket(deviceIndex, lastCapturePacket, qpcPacketStart);
-
-StreamGetCapturePacket_Exit:
-
-    return status;
+    return m_rtPacketObject->GetCapturePacket(deviceIndex, lastCapturePacket, qpcPacketStart);
 }
 
-PAGED_CODE_SEG
 _Use_decl_annotations_
+PAGED_CODE_SEG
 NTSTATUS
 AudioIsochronousEngine::StreamGetPresentationPosition(
     bool       isInput,
@@ -2465,21 +1436,9 @@ AudioIsochronousEngine::StreamGetPresentationPosition(
     PULONGLONG qpcPosition
 )
 {
-    NTSTATUS status = STATUS_SUCCESS;
-
     PAGED_CODE();
 
-    _IRQL_limited_to_(PASSIVE_LEVEL);
-
-    IF_TRUE_ACTION_JUMP(m_rtPacketObject == nullptr, status = STATUS_INVALID_PARAMETER, StreamGetCapturePacket_Exit);
-    IF_TRUE_ACTION_JUMP(positionInBlocks == nullptr, status = STATUS_INVALID_PARAMETER, StreamGetCapturePacket_Exit);
-    IF_TRUE_ACTION_JUMP(qpcPosition == nullptr, status = STATUS_INVALID_PARAMETER, StreamGetCapturePacket_Exit);
-
-    status = m_rtPacketObject->GetPresentationPosition(isInput, deviceIndex, positionInBlocks, qpcPosition);
-
-StreamGetCapturePacket_Exit:
-
-    return status;
+    return m_rtPacketObject->GetPresentationPosition(isInput, deviceIndex, positionInBlocks, qpcPosition);
 }
 
 PAGED_CODE_SEG
@@ -2823,10 +1782,10 @@ void AudioIsochronousEngine::Ka6ApplySendSettings(
     PAGED_CODE();
 
     const KA6_SEND_SETTINGS inUse = m_deviceContext->Ka6SendInUse;
-    const ULONG             bufferPeriod = m_audioStreamPropertySet.InternalParameters.SuggestedBufferPeriod;
+    const ULONG             bufferPeriod = m_audioStreamPropertySet.SuggestedBufferPeriod;
 
-    if (!Ka6GetSendSettings(m_deviceContext, bufferPeriod, isAsio, &settings) ||
-        (RtlCompareMemory(&settings, &inUse, sizeof(settings)) == sizeof(settings)))
+    Ka6GetSendSettings(m_deviceContext, bufferPeriod, isAsio, &settings);
+    if (RtlCompareMemory(&settings, &inUse, sizeof(settings)) == sizeof(settings))
     {
         Ka6RestartIfStopped();
         return;
@@ -2864,193 +1823,75 @@ void AudioIsochronousEngine::Ka6RefreshSendSettings()
     ReleaseStreamWaitLock();
 }
 
-PAGED_CODE_SEG
 _Use_decl_annotations_
+PAGED_CODE_SEG
 NTSTATUS AudioIsochronousEngine::ChangeSampleRate(
     ULONG desiredSampleRate
 )
 {
-    NTSTATUS status = STATUS_SUCCESS;
-
     PAGED_CODE();
 
     AcquireStreamWaitLock();
+    auto releaseLock = wil::scope_exit([&]() { ReleaseStreamWaitLock(); });
 
     // Refuse before anything is stopped: an external clock decides the rate.
     if (!m_usbAudioStreamInterfaceGroup->CanSetSampleFrequency())
     {
         ULONG clockRate = 0;
-        status = m_usbAudioStreamInterfaceGroup->GetCurrentSampleFrequency(clockRate);
-        if (NT_SUCCESS(status) && (clockRate != desiredSampleRate))
+        RETURN_NTSTATUS_IF_FAILED(m_usbAudioStreamInterfaceGroup->GetCurrentSampleFrequency(clockRate));
+        if (clockRate != desiredSampleRate)
         {
-            status = STATUS_NOT_SUPPORTED;
-        }
-        if (!NT_SUCCESS(status))
-        {
-            ReleaseStreamWaitLock();
-            return status;
+            return STATUS_NOT_SUPPORTED;
         }
     }
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_MULTICLIENT, " - start counter asio %ld, start counter acx audio %ld, start counter iso stream %ld", m_startCounterAsio, m_startCounterWdmAudio, m_startCounterIsoStream);
-    ACXDATAFORMAT inputDataFormatBeforeChange = nullptr;
-    ACXDATAFORMAT outputDataFormatBeforeChange = nullptr;
-    ACXDATAFORMAT inputDataFormatAfterChange = nullptr;
-    ACXDATAFORMAT outputDataFormatAfterChange = nullptr;
+    // Goes back to the previous rate and restarts the stream if this fails.
+    const ULONG previousRate = m_audioStreamPropertySet.AudioProperty.SampleRate;
+    RETURN_NTSTATUS_IF_FAILED(ActivateAudioInterfaceWithStreamStopped(desiredSampleRate));
 
-    auto deleteDataFormatsScope = wil::scope_exit([&]() {
-        ACXDATAFORMAT * dataFormats[] = {
-            &inputDataFormatBeforeChange,
-            &outputDataFormatBeforeChange,
-            &inputDataFormatAfterChange,
-            &outputDataFormatAfterChange,
-        };
-
-        for (ACXDATAFORMAT * dataFormat : dataFormats)
-        {
-            if (*dataFormat != nullptr)
-            {
-                WdfObjectDelete(*dataFormat);
-                *dataFormat = nullptr;
-            }
-        }
-    });
-
-    status = GetCurrentDataFormat(true, inputDataFormatBeforeChange);
-    IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
-    status = GetCurrentDataFormat(false, outputDataFormatBeforeChange);
-    IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
-    if (NT_SUCCESS(status))
+    if (previousRate != desiredSampleRate)
     {
-        const ULONG rateBeforeChange = m_audioStreamPropertySet.AudioProperty.SampleRate;
-
-        // Goes back to the previous format and restarts the stream if this fails.
-        status = ActivateAudioInterfaceWithStreamStopped(desiredSampleRate);
-        if (NT_SUCCESS(status))
-        {
-            if (rateBeforeChange != desiredSampleRate)
-            {
-                m_ka6PreviousRate = rateBeforeChange;
-                m_ka6RateChangedAt = KeQueryInterruptTime();
-            }
-            if ((m_asioOwner != nullptr) && (m_asioBufferObject != nullptr))
-            {
-                m_asioBufferObject->SetRecDeviceStatus(DeviceStatuses::SampleRateChanged);
-            }
-        }
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_MULTICLIENT, " - start counter asio %ld, start counter acx audio %ld, start counter iso stream %ld", m_startCounterAsio, m_startCounterWdmAudio, m_startCounterIsoStream);
+        m_ka6PreviousRate = previousRate;
+        m_ka6RateChangedAt = KeQueryInterruptTime();
     }
-
-    IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
-
-    if (outputDataFormatBeforeChange != nullptr)
+    if ((m_asioOwner != nullptr) && (m_asioBufferObject != nullptr))
     {
-        status = GetCurrentDataFormat(false, outputDataFormatAfterChange);
-        IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
-
-        status = NotifyAllPinsDataFormatChange(false, outputDataFormatBeforeChange, outputDataFormatAfterChange);
-        IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
-    }
-    if (inputDataFormatBeforeChange != nullptr)
-    {
-        status = GetCurrentDataFormat(true, inputDataFormatAfterChange);
-        IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
-
-        status = NotifyAllPinsDataFormatChange(true, inputDataFormatBeforeChange, inputDataFormatAfterChange);
-        IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
+        m_asioBufferObject->SetRecDeviceStatus(DeviceStatuses::SampleRateChanged);
     }
 
-Exit_BeforeWaitLockRelease:
-    ReleaseStreamWaitLock();
-
-    return status;
+    return NotifySampleRate(previousRate);
 }
 
-PAGED_CODE_SEG
 _Use_decl_annotations_
+PAGED_CODE_SEG
 NTSTATUS AudioIsochronousEngine::GetAsioOwnership(
     WDFFILEOBJECT fileObject
 )
 {
-    NTSTATUS status = STATUS_SUCCESS;
-
     PAGED_CODE();
 
+    RETURN_NTSTATUS_IF_TRUE(fileObject == nullptr, STATUS_INVALID_DEVICE_REQUEST);
+
     AcquireStreamWaitLock();
+    auto releaseLock = wil::scope_exit([&]() {
+        Ka6ApplySendSettings(m_asioOwner != nullptr);
+        ReleaseStreamWaitLock();
+    });
+
     if ((m_asioOwner != nullptr) || m_ka6IsClosed)
     {
-        status = STATUS_ACCESS_DENIED;
+        return STATUS_ACCESS_DENIED;
     }
-    else
-    {
-        ACXDATAFORMAT inputDataFormatBeforeChange = nullptr;
-        ACXDATAFORMAT outputDataFormatBeforeChange = nullptr;
-        ACXDATAFORMAT inputDataFormatAfterChange = nullptr;
-        ACXDATAFORMAT outputDataFormatAfterChange = nullptr;
 
-        auto deleteDataFormatsScope = wil::scope_exit([&]() {
-            ACXDATAFORMAT * dataFormats[] = {
-                &inputDataFormatBeforeChange,
-                &outputDataFormatBeforeChange,
-                &inputDataFormatAfterChange,
-                &outputDataFormatAfterChange,
-            };
+    Ka6ApplySendSettings(true);
 
-            for (ACXDATAFORMAT * dataFormat : dataFormats)
-            {
-                if (*dataFormat != nullptr)
-                {
-                    WdfObjectDelete(*dataFormat);
-                    *dataFormat = nullptr;
-                }
-            }
-        });
+    const ULONG previousRate = m_audioStreamPropertySet.AudioProperty.SampleRate;
+    RETURN_NTSTATUS_IF_FAILED(ActivateAudioInterfaceWithStreamStopped(previousRate));
 
-        status = GetCurrentDataFormat(true, inputDataFormatBeforeChange);
-        IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
-        status = GetCurrentDataFormat(false, outputDataFormatBeforeChange);
-        IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
-        Ka6ApplySendSettings(true);
+    m_asioOwner = fileObject;
+    GetFileContext(fileObject)->DeviceContext = m_deviceContext;
 
-        status = ActivateAudioInterfaceWithStreamStopped(m_audioStreamPropertySet.AudioProperty.SampleRate);
-        IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
-
-        if (fileObject != nullptr)
-        {
-            m_asioOwner = fileObject;
-
-            PFILE_CONTEXT fileContext = GetFileContext(fileObject);
-            if (fileContext != nullptr)
-            {
-                fileContext->DeviceContext = m_deviceContext;
-            }
-            status = STATUS_SUCCESS;
-        }
-        else
-        {
-            status = STATUS_INVALID_DEVICE_REQUEST;
-        }
-        if (outputDataFormatBeforeChange != nullptr)
-        {
-            status = GetCurrentDataFormat(false, outputDataFormatAfterChange);
-            IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
-
-            status = NotifyAllPinsDataFormatChange(false, outputDataFormatBeforeChange, outputDataFormatAfterChange);
-            IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
-        }
-        if (inputDataFormatBeforeChange != nullptr)
-        {
-            status = GetCurrentDataFormat(true, inputDataFormatAfterChange);
-            IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
-
-            status = NotifyAllPinsDataFormatChange(true, inputDataFormatBeforeChange, inputDataFormatAfterChange);
-            IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
-        }
-    }
-Exit_BeforeWaitLockRelease:
-    Ka6ApplySendSettings(m_asioOwner != nullptr);
-    ReleaseStreamWaitLock();
-    return status;
+    return NotifySampleRate(previousRate);
 }
 
 PAGED_CODE_SEG
@@ -3068,7 +1909,6 @@ NTSTATUS AudioIsochronousEngine::StartAsioStream(
     IF_TRUE_ACTION_JUMP(m_asioOwner == nullptr, status = STATUS_INVALID_DEVICE_STATE;, Exit_BeforeWaitLockRelease);
     IF_TRUE_ACTION_JUMP(m_asioOwner != fileObject, status = STATUS_ACCESS_DENIED;, Exit_BeforeWaitLockRelease);
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_MULTICLIENT, " - start counter asio %ld, start counter acx audio %ld, start counter iso stream %ld", m_startCounterAsio, m_startCounterWdmAudio, m_startCounterIsoStream);
     if (m_startCounterAsio == 0)
     {
         // The user-mode driver starts every session from position zero, including a start after
@@ -3116,7 +1956,6 @@ NTSTATUS AudioIsochronousEngine::StartAsioStream(
         if (NT_SUCCESS(status))
         {
             InterlockedIncrement(&m_startCounterAsio);
-            TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_MULTICLIENT, " - start counter asio %ld, start counter acx audio %ld, start counter iso stream %ld", m_startCounterAsio, m_startCounterWdmAudio, m_startCounterIsoStream);
         }
     }
     else
@@ -3144,7 +1983,6 @@ NTSTATUS AudioIsochronousEngine::StopAsioStream(
     IF_TRUE_ACTION_JUMP(m_asioOwner == nullptr, status = STATUS_INVALID_DEVICE_STATE;, Exit_BeforeWaitLockRelease);
     IF_TRUE_ACTION_JUMP(m_asioOwner != fileObject, status = STATUS_ACCESS_DENIED;, Exit_BeforeWaitLockRelease);
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_MULTICLIENT, " - start counter asio %ld, start counter acx audio %ld, start counter iso stream %ld", m_startCounterAsio, m_startCounterWdmAudio, m_startCounterIsoStream);
     if (m_startCounterAsio)
     {
         InterlockedDecrement(&m_startCounterAsio);
@@ -3167,7 +2005,6 @@ NTSTATUS AudioIsochronousEngine::StopAsioStream(
             }
             ReleaseAsioWaitLock();
         }
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_MULTICLIENT, " - start counter asio %ld, start counter acx audio %ld, start counter iso stream %ld", m_startCounterAsio, m_startCounterWdmAudio, m_startCounterIsoStream);
     }
     else
     {
@@ -3311,9 +2148,7 @@ NTSTATUS AudioIsochronousEngine::GetBufferPeriod(
 
     AcquireStreamWaitLock();
 
-    bufferPeriod = m_audioStreamPropertySet.InternalParameters.SuggestedBufferPeriod;
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "BufferPeriod = %u", bufferPeriod);
+    bufferPeriod = m_audioStreamPropertySet.SuggestedBufferPeriod;
 
     ReleaseStreamWaitLock();
 
@@ -3332,34 +2167,20 @@ NTSTATUS AudioIsochronousEngine::SetBufferPeriod(
 
     AcquireStreamWaitLock();
 
-    if (bufferPeriod != m_audioStreamPropertySet.InternalParameters.SuggestedBufferPeriod)
+    if (bufferPeriod != m_audioStreamPropertySet.SuggestedBufferPeriod)
     {
-        // Reject a period that isn't in the settings table before stopping anything, so a bad request leaves running streams alone.
-        bool isSupportedPeriod = false;
-        for (ULONG bufferSizeIndex = 0; bufferSizeIndex < (ARRAYSIZE(g_DriverSettingsTable) - 1); ++bufferSizeIndex)
-        {
-            if (g_DriverSettingsTable[bufferSizeIndex].PeriodFrames == bufferPeriod)
-            {
-                isSupportedPeriod = true;
-                break;
-            }
-        }
-        IF_TRUE_ACTION_JUMP(!isSupportedPeriod, status = STATUS_INVALID_PARAMETER;, Exit_BeforeWaitLockRelease);
+        // Reject an unknown period before stopping anything, so a bad request leaves running streams alone.
+        IF_TRUE_ACTION_JUMP(!IsBufferPeriod(bufferPeriod), status = STATUS_INVALID_PARAMETER;, Exit_BeforeWaitLockRelease);
 
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_MULTICLIENT, " - start counter asio %ld, start counter acx audio %ld, start counter iso stream %ld", m_startCounterAsio, m_startCounterWdmAudio, m_startCounterIsoStream);
         if ((m_startCounterAsio != 0) || (m_startCounterWdmAudio != 0))
         {
             StopIsoStream();
         }
 
-        status = UpdateFramesPerIrp(bufferPeriod, m_asioOwner != nullptr);
-        IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
+        UpdateFramesPerIrp(bufferPeriod, m_asioOwner != nullptr);
 
-        status = UpdateBufferOperationOffset(bufferPeriod);
-        IF_FAILED_JUMP(status, Exit_BeforeWaitLockRelease);
-
-        m_audioStreamPropertySet.InternalParameters.SuggestedBufferPeriod = bufferPeriod;
-        SaveInternalParametersToDeviceRegistry(); // keep it over a restart
+        m_audioStreamPropertySet.SuggestedBufferPeriod = bufferPeriod;
+        SaveSettings(); // keep it over a restart
 
         CalculateUsbLatency(&m_usbLatency);
 
@@ -3378,7 +2199,6 @@ NTSTATUS AudioIsochronousEngine::SetBufferPeriod(
                 StartIsoStream();
             }
         }
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_MULTICLIENT, " - start counter asio %ld, start counter acx audio %ld, start counter iso stream %ld", m_startCounterAsio, m_startCounterWdmAudio, m_startCounterIsoStream);
 
         status = STATUS_SUCCESS;
     }
@@ -3406,7 +2226,7 @@ NTSTATUS AudioIsochronousEngine::GetInputLatency(
     AcquireStreamWaitLock();
 
     //
-    // m_audioStreamPropertySet.InternalParameters.SuggestedBufferPeriod represents the value before applying sample rate-dependent coefficients, so it is not used here.
+    // m_audioStreamPropertySet.SuggestedBufferPeriod represents the value before applying sample rate-dependent coefficients, so it is not used here.
     // Instead, use m_blockFrames, which has already been adjusted on the ASIO driver side, and treat it as the latency.
     //
     inputLatency = m_audioStreamPropertySet.AudioProperty.InputLatencyOffset;
@@ -3427,7 +2247,7 @@ NTSTATUS AudioIsochronousEngine::GetOutputLatency(
     AcquireStreamWaitLock();
 
     //
-    // m_audioStreamPropertySet.InternalParameters.SuggestedBufferPeriod represents the value before applying sample rate-dependent coefficients, so it is not used here.
+    // m_audioStreamPropertySet.SuggestedBufferPeriod represents the value before applying sample rate-dependent coefficients, so it is not used here.
     // Instead, use m_blockFrames, which has already been adjusted on the ASIO driver side, and treat it as the latency.
     //
     outputLatency = m_audioStreamPropertySet.AudioProperty.OutputLatencyOffset;
@@ -3437,91 +2257,36 @@ NTSTATUS AudioIsochronousEngine::GetOutputLatency(
     return STATUS_SUCCESS;
 }
 
-PAGED_CODE_SEG
 _Use_decl_annotations_
-NTSTATUS AudioIsochronousEngine::SetAsioDevice(
-    const WDFSTRING asioDeviceString
-)
-{
-    NTSTATUS status = STATUS_SUCCESS;
-
-    PAGED_CODE();
-
-    AcquireStreamWaitLock();
-
-    status = SaveAsioDeviceToRegistry(asioDeviceString);
-
-    ReleaseStreamWaitLock();
-
-    return status;
-}
-
 PAGED_CODE_SEG
-_Use_decl_annotations_
-NTSTATUS AudioIsochronousEngine::GetAsioDevice(
-    WDFSTRING & asioDeviceString
-)
-{
-    NTSTATUS status = STATUS_SUCCESS;
-
-    PAGED_CODE();
-
-    AcquireStreamWaitLock();
-
-    status = LoadAsioDeviceFromRegistry(asioDeviceString);
-
-    ReleaseStreamWaitLock();
-
-    return status;
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
 NTSTATUS
-AudioIsochronousEngine::NotifyAllPinsDataFormatChange(
-    bool          isInput,
-    ACXDATAFORMAT dataFormatBeforeChange,
-    ACXDATAFORMAT dataFormatAfterChange
+AudioIsochronousEngine::NotifySampleRate(
+    ULONG  previousRate,
+    ACXPIN requestingPin
 )
 {
-    NTSTATUS status = STATUS_SUCCESS;
+    const ULONG sampleRate = m_audioStreamPropertySet.AudioProperty.SampleRate;
 
     PAGED_CODE();
 
-    if (isInput)
+    if (sampleRate == previousRate)
     {
-        if ((m_captureCircuit != nullptr) && (dataFormatBeforeChange != nullptr) && (dataFormatAfterChange != nullptr) && !AcxDataFormatIsEqual(dataFormatBeforeChange, dataFormatAfterChange))
-        {
-            for (ULONG captureDeviceIndex = 0; captureDeviceIndex < m_numOfInputDevices; captureDeviceIndex++)
-            {
-                ACXPIN pin = AcxCircuitGetPinById(m_captureCircuit, captureDeviceIndex * CodecCapturePinCount + CodecCaptureHostPin);
-                if (pin != nullptr)
-                {
-                    status = NotifyDataFormatChange(m_deviceContext->Device, m_captureCircuit, pin, dataFormatAfterChange);
-                    IF_FAILED_JUMP(status, Exit);
-                }
-            }
-        }
+        return STATUS_SUCCESS;
     }
-    else
-    {
-        if ((m_renderCircuit != nullptr) && (dataFormatBeforeChange != nullptr) && (dataFormatAfterChange != nullptr) && !AcxDataFormatIsEqual(dataFormatBeforeChange, dataFormatAfterChange))
-        {
-            for (ULONG renderDeviceIndex = 0; renderDeviceIndex < m_numOfOutputDevices; renderDeviceIndex++)
-            {
-                ACXPIN pin = AcxCircuitGetPinById(m_renderCircuit, renderDeviceIndex * CodecRenderPinCount + CodecRenderHostPin);
-                if (pin != nullptr)
-                {
-                    status = NotifyDataFormatChange(m_deviceContext->Device, m_renderCircuit, pin, dataFormatAfterChange);
-                    IF_FAILED_JUMP(status, Exit);
-                }
-            }
-        }
-    }
-Exit:
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
-    return status;
+    const ACXCIRCUIT circuits[] = {m_renderCircuit, m_captureCircuit};
+    for (ACXCIRCUIT circuit : circuits)
+    {
+        for (ULONG pair = 0; (circuit != nullptr) && (pair < Layout.StereoPairs); ++pair)
+        {
+            ACXPIN pin = AcxCircuitGetPinById(circuit, pair * CodecPinCount + CodecHostPin);
+            if ((pin != nullptr) && (pin != requestingPin))
+            {
+                RETURN_NTSTATUS_IF_FAILED(Ka6NotifySampleRate(pin, sampleRate));
+            }
+        }
+    }
+    return STATUS_SUCCESS;
 }
 
 PAGED_CODE_SEG
@@ -3592,7 +2357,6 @@ NTSTATUS AudioIsochronousEngine::ActivateAudioInterfaceWithStreamStopped(
     // information and channel map, which the running stream uses, so stop the stream first
     // and restart it afterwards, the same way ChangeSampleRate does.
     //
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_MULTICLIENT, " - start counter asio %ld, start counter acx audio %ld, start counter iso stream %ld", m_startCounterAsio, m_startCounterWdmAudio, m_startCounterIsoStream);
     if (m_streamObject != nullptr)
     {
         if ((m_startCounterAsio != 0) || (m_startCounterWdmAudio != 0))
@@ -3621,7 +2385,6 @@ NTSTATUS AudioIsochronousEngine::ActivateAudioInterfaceWithStreamStopped(
             StartIsoStream();
         }
     }
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_MULTICLIENT, " - start counter asio %ld, start counter acx audio %ld, start counter iso stream %ld", m_startCounterAsio, m_startCounterWdmAudio, m_startCounterIsoStream);
 
     return status;
 }
@@ -3726,539 +2489,96 @@ RtPacketObject * AudioIsochronousEngine::GetRtPacketObject() const noexcept
 _Use_decl_annotations_
 NONPAGED_CODE_SEG
 CStreamEngine *
-AudioIsochronousEngine::GetCaptureStreamEngine(
+AudioIsochronousEngine::GetStreamEngine(
+    bool  isInput,
     ULONG deviceIndex
 ) const noexcept
 {
-    if (deviceIndex < m_numOfInputDevices)
-    {
-        return m_captureStreamEngine[deviceIndex];
-    }
-    return nullptr;
-}
-
-_Use_decl_annotations_
-NONPAGED_CODE_SEG
-CStreamEngine *
-AudioIsochronousEngine::GetRenderStreamEngine(
-    ULONG deviceIndex
-) const noexcept
-{
-    if (deviceIndex < m_numOfOutputDevices)
-    {
-        return m_renderStreamEngine[deviceIndex];
-    }
-    return nullptr;
-}
-
-_Use_decl_annotations_
-NONPAGED_CODE_SEG
-const ULONG AudioIsochronousEngine::GetNumOfInputDevices()
-{
-    return m_numOfInputDevices;
-}
-
-_Use_decl_annotations_
-NONPAGED_CODE_SEG
-const ULONG AudioIsochronousEngine::GetNumOfOutputDevices()
-{
-    return m_numOfOutputDevices;
+    return (deviceIndex < Layout.StereoPairs) ? m_streamEngines[isInput][deviceIndex] : nullptr;
 }
 
 PAGED_CODE_SEG
 _Use_decl_annotations_
-bool AudioIsochronousEngine::IsValidInternalParameters(
-    const INTERNAL_PARAMETERS & internalParameters
-)
-{
-    bool isValid = false;
-
-    PAGED_CODE();
-
-    if ((internalParameters.FirstPacketLatency > USBD_ISO_START_FRAME_RANGE) ||
-        /* (internalParameters.ClassicFramesPerIrp < UAC_MIN_CLASSIC_FRAMES_PER_IRP) || */
-        (internalParameters.ClassicFramesPerIrp > UAC_MAX_CLASSIC_FRAMES_PER_IRP) ||
-        (internalParameters.MaxIrpNumber < UAC_MIN_MAX_IRP_NUMBER) ||
-        (internalParameters.MaxIrpNumber > UAC_MAX_IRP_NUMBER) ||
-        (internalParameters.PreSendFrames > UAC_MAX_PRE_SEND_FRAMES) ||
-        (internalParameters.OutputFrameDelay < UAC_MIN_OUTPUT_FRAME_DELAY) ||
-        (internalParameters.OutputFrameDelay > UAC_MAX_OUTPUT_FRAME_DELAY) ||
-        //(internalParameters.BufferOperationThread > UAC_MAX_BUFFER_OPERATION_THREAD) ||
-        ((internalParameters.InputBufferOperationOffset & 0xfffffff) > UAC_MAX_CLASSIC_FRAMES_PER_IRP * UAC_MAX_IRP_NUMBER * 8) ||
-        (internalParameters.InputHubOffset > UAC_MAX_CLASSIC_FRAMES_PER_IRP * UAC_MAX_IRP_NUMBER * 8) ||
-        ((internalParameters.OutputBufferOperationOffset & 0xfffffff) > UAC_MAX_CLASSIC_FRAMES_PER_IRP * UAC_MAX_IRP_NUMBER * 8) ||
-        (internalParameters.OutputHubOffset > UAC_MAX_CLASSIC_FRAMES_PER_IRP * UAC_MAX_IRP_NUMBER * 8) ||
-        (internalParameters.BufferThreadPriority > HIGH_PRIORITY))
-    {
-        isValid = false;
-    }
-    else
-    {
-        isValid = true;
-    }
-
-    return isValid;
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
-NTSTATUS AudioIsochronousEngine::UpdateFramesPerIrp(
+void AudioIsochronousEngine::UpdateFramesPerIrp(
     ULONG bufferPeriod,
     bool  isAsio
 )
 {
-    NTSTATUS status = STATUS_INVALID_PARAMETER;
+    KA6_SEND_SETTINGS settings{};
 
     PAGED_CODE();
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC!");
-
-    for (ULONG bufferSizeIndex = 0; bufferSizeIndex < (ARRAYSIZE(g_DriverSettingsTable) - 1); ++bufferSizeIndex)
-    {
-        if (g_DriverSettingsTable[bufferSizeIndex].PeriodFrames == bufferPeriod)
-        {
-            TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "ClassicFramesPerIrp  %u -> %u", m_audioStreamPropertySet.InternalParameters.ClassicFramesPerIrp, g_DriverSettingsTable[bufferSizeIndex].Parameter.ClassicFramesPerIrp);
-            TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "ClassicFramesPerIrp2 %u -> %u", m_audioStreamPropertySet.InternalParameters.ClassicFramesPerIrp2, g_DriverSettingsTable[bufferSizeIndex].Parameter.ClassicFramesPerIrp2);
-
-            m_audioStreamPropertySet.InternalParameters.ClassicFramesPerIrp = g_DriverSettingsTable[bufferSizeIndex].Parameter.ClassicFramesPerIrp;
-            m_audioStreamPropertySet.InternalParameters.ClassicFramesPerIrp2 = g_DriverSettingsTable[bufferSizeIndex].Parameter.ClassicFramesPerIrp2;
-            status = STATUS_SUCCESS;
-            break;
-        }
-    }
-
-    KA6_SEND_SETTINGS ka6Settings{};
-    if (NT_SUCCESS(status) && Ka6GetSendSettings(m_deviceContext, bufferPeriod, isAsio, &ka6Settings))
-    {
-        // Every caller has stopped the stream, so nothing is between the two ways of sending.
-        m_deviceContext->Ka6SendInUse = ka6Settings;
-        m_deviceContext->Ka6FillBeforeSend = (ka6Settings.LeadEighths == 0);
-        m_audioStreamPropertySet.InternalParameters.ClassicFramesPerIrp = ka6Settings.Tuning.TransferMs;
-        m_audioStreamPropertySet.InternalParameters.ClassicFramesPerIrp2 = ka6Settings.Tuning.TransferMs;
-        m_audioStreamPropertySet.InternalParameters.MaxIrpNumber = ka6Settings.Tuning.Transfers;
-    }
-
-    m_audioStreamPropertySet.ClassicFramesPerIrp = m_audioStreamPropertySet.InternalParameters.ClassicFramesPerIrp2;
-    if (m_audioStreamPropertySet.ClassicFramesPerIrp == 0)
-    {
-        m_audioStreamPropertySet.ClassicFramesPerIrp = 1;
-    }
-
-    return status;
+    // Every caller has stopped the stream, so nothing is between the two ways of sending.
+    Ka6GetSendSettings(m_deviceContext, bufferPeriod, isAsio, &settings);
+    m_deviceContext->Ka6SendInUse = settings;
+    m_deviceContext->Ka6FillBeforeSend = (settings.LeadEighths == 0);
+    m_audioStreamPropertySet.ClassicFramesPerIrp = settings.Tuning.TransferMs;
+    m_audioStreamPropertySet.MaxIrpNumber = settings.Tuning.Transfers;
 }
 
-PAGED_CODE_SEG
 _Use_decl_annotations_
-NTSTATUS AudioIsochronousEngine::UpdateBufferOperationOffset(
-    ULONG bufferPeriod
+PAGED_CODE_SEG
+void AudioIsochronousEngine::LoadSettings(
+    ULONG & sampleRate
 )
 {
-    NTSTATUS status = STATUS_INVALID_PARAMETER;
+    WDFKEY key = nullptr;
+    ULONG  bufferPeriod = UAC_DEFAULT_ASIO_BUFFER_SIZE;
+    ULONG  value = 0;
 
     PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC!");
-
-    for (ULONG bufferSizeIndex = 0; bufferSizeIndex < (ARRAYSIZE(g_DriverSettingsTable) - 1); ++bufferSizeIndex)
-    {
-        if (g_DriverSettingsTable[bufferSizeIndex].PeriodFrames == bufferPeriod)
-        {
-            TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "OutputBufferOperationOffset  0x%08x -> 0x%08x", m_audioStreamPropertySet.InternalParameters.OutputBufferOperationOffset, g_DriverSettingsTable[bufferSizeIndex].Parameter.OutputBufferOperationOffset);
-            TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "InputBufferOperationOffset   0x%08x -> 0x%08x", m_audioStreamPropertySet.InternalParameters.InputBufferOperationOffset, g_DriverSettingsTable[bufferSizeIndex].Parameter.InputBufferOperationOffset);
-
-            m_audioStreamPropertySet.InternalParameters.OutputBufferOperationOffset = g_DriverSettingsTable[bufferSizeIndex].Parameter.OutputBufferOperationOffset;
-            m_audioStreamPropertySet.InternalParameters.InputBufferOperationOffset = g_DriverSettingsTable[bufferSizeIndex].Parameter.InputBufferOperationOffset;
-            status = STATUS_SUCCESS;
-            break;
-        }
-    }
-
-    return STATUS_SUCCESS;
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
-NTSTATUS AudioIsochronousEngine::LoadInternalParametersFromDeviceRegistry()
-{
-    PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC!");
-
-    {
-        WDFKEY registryKey = nullptr;
-        WDFKEY registrySubKey = nullptr;
-
-        auto exitProcess = wil::scope_exit(
-            [&]() {
-                if (registrySubKey != nullptr)
-                {
-                    WdfRegistryClose(registrySubKey);
-                    registrySubKey = nullptr;
-                }
-
-                if (registryKey != nullptr)
-                {
-                    WdfRegistryClose(registryKey);
-                    registryKey = nullptr;
-                }
-            }
-        );
-
-        RETURN_NTSTATUS_IF_FAILED(WdfDeviceOpenRegistryKey(m_deviceContext->Device, PLUGPLAY_REGKEY_DEVICE, KEY_READ | KEY_WRITE, WDF_NO_OBJECT_ATTRIBUTES, &registryKey));
-
-        RETURN_NTSTATUS_IF_FAILED(OpenSubRegistryKey(registryKey, registrySubKey));
-
-        struct NameAndDataAddress
-        {
-            const WCHAR * name;
-            DWORD *       dataAddless;
-        } internalParametersNameAndDataAddressTable[] = {
-            {c_FirstPacketLatencyName, reinterpret_cast<DWORD *>(&m_audioStreamPropertySet.InternalParameters.FirstPacketLatency)},
-            {c_ClassicFramesPerIrpName, reinterpret_cast<DWORD *>(&m_audioStreamPropertySet.InternalParameters.ClassicFramesPerIrp)},
-            {c_MaxIrpNumberName, reinterpret_cast<DWORD *>(&m_audioStreamPropertySet.InternalParameters.MaxIrpNumber)},
-            {c_PreSendFramesName, reinterpret_cast<DWORD *>(&m_audioStreamPropertySet.InternalParameters.PreSendFrames)},
-            {c_OutputFrameDelayName, reinterpret_cast<DWORD *>(&m_audioStreamPropertySet.InternalParameters.OutputFrameDelay)},
-            {c_DelayedOutputBufferSwitchName, reinterpret_cast<DWORD *>(&m_audioStreamPropertySet.InternalParameters.DelayedOutputBufferSwitch)},
-            {c_InputBufferOperationOffsetName, reinterpret_cast<DWORD *>(&m_audioStreamPropertySet.InternalParameters.InputBufferOperationOffset)},
-            {c_InputHubOffsetName, reinterpret_cast<DWORD *>(&m_audioStreamPropertySet.InternalParameters.InputHubOffset)},
-            {c_OutputBufferOperationOffsetName, reinterpret_cast<DWORD *>(&m_audioStreamPropertySet.InternalParameters.OutputBufferOperationOffset)},
-            {c_OutputHubOffsetName, reinterpret_cast<DWORD *>(&m_audioStreamPropertySet.InternalParameters.OutputHubOffset)},
-            {c_BufferThreadPriorityName, reinterpret_cast<DWORD *>(&m_audioStreamPropertySet.InternalParameters.BufferThreadPriority)},
-            {c_ClassicFramesPerIrp2Name, reinterpret_cast<DWORD *>(&m_audioStreamPropertySet.InternalParameters.ClassicFramesPerIrp2)},
-            {c_SuggestedBufferPeriodName, reinterpret_cast<DWORD *>(&m_audioStreamPropertySet.InternalParameters.SuggestedBufferPeriod)},
-        };
-
-        const ULONG internalParametersNameAndDataAddressTableSize = SIZEOF_ARRAY(internalParametersNameAndDataAddressTable);
-
-        for (ULONG index = 0; index < internalParametersNameAndDataAddressTableSize; ++index)
-        {
-            UNICODE_STRING valueName{};
-            ULONG          resultLength = 0;
-            DWORD          value;
-
-            RtlInitUnicodeString(&valueName, internalParametersNameAndDataAddressTable[index].name);
-
-            NTSTATUS status = WdfRegistryQueryValue(
-                registrySubKey, // Key
-                &valueName,     // ValueName
-                sizeof(value),  // ValueLength
-                &value,         // Value
-                &resultLength,  // ValueLengthQueried
-                nullptr         // ValueType
-            );
-
-            if (!NT_SUCCESS(status))
-            {
-                TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "index = %u, name = %ls, status = %!STATUS!", index, internalParametersNameAndDataAddressTable[index].name, status);
-                break;
-            }
-
-            TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "index = %u, name = %ls, status = %!STATUS!, value(ULONG) = %u, value(LONG) = %d", index, internalParametersNameAndDataAddressTable[index].name, status, value, value);
-
-            *internalParametersNameAndDataAddressTable[index].dataAddless = value;
-        }
-    }
-
-    // Check InternalParameters
-    bool isValid = IsValidInternalParameters(m_audioStreamPropertySet.InternalParameters);
-
-    if (!isValid)
-    {
-        m_audioStreamPropertySet.InternalParameters.FirstPacketLatency = UAC_DEFAULT_FIRST_PACKET_LATENCY;
-        m_audioStreamPropertySet.InternalParameters.ClassicFramesPerIrp = UAC_DEFAULT_CLASSIC_FRAMES_PER_IRP;
-        m_audioStreamPropertySet.InternalParameters.MaxIrpNumber = UAC_DEFAULT_MAX_IRP_NUMBER;
-        m_audioStreamPropertySet.InternalParameters.PreSendFrames = UAC_DEFAULT_PRE_SEND_FRAMES;
-        m_audioStreamPropertySet.InternalParameters.OutputFrameDelay = UAC_DEFAULT_OUTPUT_FRAME_DELAY;
-        m_audioStreamPropertySet.InternalParameters.DelayedOutputBufferSwitch = UAC_DEFAULT_DELAYED_OUTPUT_BUFFER_SWITCH;
-        m_audioStreamPropertySet.InternalParameters.InputBufferOperationOffset = UAC_DEFAULT_IN_BUFFER_OPERATION_OFFSET;
-        m_audioStreamPropertySet.InternalParameters.InputHubOffset = UAC_DEFAULT_IN_HUB_OFFSET;
-        m_audioStreamPropertySet.InternalParameters.OutputBufferOperationOffset = UAC_DEFAULT_OUT_BUFFER_OPERATION_OFFSET;
-        m_audioStreamPropertySet.InternalParameters.OutputHubOffset = UAC_DEFAULT_OUT_HUB_OFFSET;
-        m_audioStreamPropertySet.InternalParameters.BufferThreadPriority = UAC_DEFAULT_BUFFER_THREAD_PRIORITY;
-        m_audioStreamPropertySet.InternalParameters.ClassicFramesPerIrp2 = UAC_DEFAULT_CLASSIC_FRAMES_PER_IRP;
-        m_audioStreamPropertySet.InternalParameters.SuggestedBufferPeriod = UAC_DEFAULT_SUGGESTED_BUFFER_PERIOD;
-
-        RETURN_NTSTATUS_IF_FAILED(SaveInternalParametersToDeviceRegistry());
-    }
-
-    RETURN_NTSTATUS_IF_FAILED(UpdateFramesPerIrp(m_audioStreamPropertySet.InternalParameters.SuggestedBufferPeriod, false));
-
-    RETURN_NTSTATUS_IF_FAILED(UpdateBufferOperationOffset(m_audioStreamPropertySet.InternalParameters.SuggestedBufferPeriod));
-
-    return STATUS_SUCCESS;
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
-NTSTATUS AudioIsochronousEngine::SaveInternalParametersToDeviceRegistry()
-{
-    PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC!");
-
-    WDFKEY registryKey = nullptr;
-    WDFKEY registrySubKey = nullptr;
-
-    auto exitProcess = wil::scope_exit(
-        [&]() {
-            if (registrySubKey != nullptr)
-            {
-                WdfRegistryClose(registrySubKey);
-                registrySubKey = nullptr;
-            }
-
-            if (registryKey != nullptr)
-            {
-                WdfRegistryClose(registryKey);
-                registryKey = nullptr;
-            }
-        }
-    );
-
-    RETURN_NTSTATUS_IF_FAILED(WdfDeviceOpenRegistryKey(m_deviceContext->Device, PLUGPLAY_REGKEY_DEVICE, KEY_READ | KEY_WRITE, WDF_NO_OBJECT_ATTRIBUTES, &registryKey));
-
-    RETURN_NTSTATUS_IF_FAILED(OpenSubRegistryKey(registryKey, registrySubKey));
-
-    const struct NameAndDataAddress
-    {
-        const WCHAR * name;
-        DWORD *       dataAddless;
-    } internalParametersNameAndDataAddressTable[] = {
-        {c_FirstPacketLatencyName, reinterpret_cast<DWORD *>(&m_audioStreamPropertySet.InternalParameters.FirstPacketLatency)},
-        {c_ClassicFramesPerIrpName, reinterpret_cast<DWORD *>(&m_audioStreamPropertySet.InternalParameters.ClassicFramesPerIrp)},
-        {c_MaxIrpNumberName, reinterpret_cast<DWORD *>(&m_audioStreamPropertySet.InternalParameters.MaxIrpNumber)},
-        {c_PreSendFramesName, reinterpret_cast<DWORD *>(&m_audioStreamPropertySet.InternalParameters.PreSendFrames)},
-        {c_OutputFrameDelayName, reinterpret_cast<DWORD *>(&m_audioStreamPropertySet.InternalParameters.OutputFrameDelay)},
-        {c_DelayedOutputBufferSwitchName, reinterpret_cast<DWORD *>(&m_audioStreamPropertySet.InternalParameters.DelayedOutputBufferSwitch)},
-        {c_InputBufferOperationOffsetName, reinterpret_cast<DWORD *>(&m_audioStreamPropertySet.InternalParameters.InputBufferOperationOffset)},
-        {c_InputHubOffsetName, reinterpret_cast<DWORD *>(&m_audioStreamPropertySet.InternalParameters.InputHubOffset)},
-        {c_OutputBufferOperationOffsetName, reinterpret_cast<DWORD *>(&m_audioStreamPropertySet.InternalParameters.OutputBufferOperationOffset)},
-        {c_OutputHubOffsetName, reinterpret_cast<DWORD *>(&m_audioStreamPropertySet.InternalParameters.OutputHubOffset)},
-        {c_BufferThreadPriorityName, reinterpret_cast<DWORD *>(&m_audioStreamPropertySet.InternalParameters.BufferThreadPriority)},
-        {c_ClassicFramesPerIrp2Name, reinterpret_cast<DWORD *>(&m_audioStreamPropertySet.InternalParameters.ClassicFramesPerIrp2)},
-        {c_SuggestedBufferPeriodName, reinterpret_cast<DWORD *>(&m_audioStreamPropertySet.InternalParameters.SuggestedBufferPeriod)},
-    };
-
-    const ULONG internalParametersNameAndDataAddressTableSize = SIZEOF_ARRAY(internalParametersNameAndDataAddressTable);
-
-    for (ULONG index = 0; index < internalParametersNameAndDataAddressTableSize; ++index)
-    {
-        UNICODE_STRING valueName{};
-
-        RtlInitUnicodeString(&valueName, internalParametersNameAndDataAddressTable[index].name);
-
-        DWORD value = *internalParametersNameAndDataAddressTable[index].dataAddless;
-
-        RETURN_NTSTATUS_IF_FAILED(WdfRegistryAssignValue(registrySubKey, &valueName, REG_DWORD, sizeof(value), &value));
-
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "index = %u, name = %ls, value(ULONG) = %u, value(LONG) = %d", index, internalParametersNameAndDataAddressTable[index].name, value, value);
-    }
-
-    return STATUS_SUCCESS;
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
-NTSTATUS AudioIsochronousEngine::SaveAsioDeviceToRegistry(
-    const WDFSTRING asioDeviceString
-)
-{
-    PAGED_CODE();
-
-    NTSTATUS status = STATUS_SUCCESS;
-    WDFKEY   registryKey = nullptr;
-
-    auto exitProcess = wil::scope_exit(
-        [&]() {
-            if (registryKey != nullptr)
-            {
-                WdfRegistryClose(registryKey);
-                registryKey = nullptr;
-            }
-
-            TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
-        }
-    );
-
-    RETURN_NTSTATUS_IF_FAILED(WdfRegistryOpenKey(nullptr, &g_RegistryPath, KEY_READ | KEY_WRITE, WDF_NO_OBJECT_ATTRIBUTES, &registryKey));
-
-    UNICODE_STRING valueName{};
-    RtlInitUnicodeString(&valueName, c_AsioDeviceName);
-
-    RETURN_NTSTATUS_IF_FAILED(WdfRegistryAssignString(registryKey, &valueName, asioDeviceString));
-
-    return STATUS_SUCCESS;
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
-NTSTATUS AudioIsochronousEngine::LoadAsioDeviceFromRegistry(
-    WDFSTRING & asioDeviceString
-)
-{
-    PAGED_CODE();
-
-    NTSTATUS status = STATUS_SUCCESS;
-    WDFKEY   registryKey = nullptr;
-
-    auto exitProcess = wil::scope_exit(
-        [&]() {
-            if (registryKey != nullptr)
-            {
-                WdfRegistryClose(registryKey);
-                registryKey = nullptr;
-            }
-
-            TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
-        }
-    );
-
-    RETURN_NTSTATUS_IF_FAILED(WdfRegistryOpenKey(nullptr, &g_RegistryPath, KEY_READ | KEY_WRITE, WDF_NO_OBJECT_ATTRIBUTES, &registryKey));
-
-    UNICODE_STRING valueName{};
-    RtlInitUnicodeString(&valueName, c_AsioDeviceName);
-
-    return WdfRegistryQueryString(registryKey, &valueName, asioDeviceString);
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
-NTSTATUS AudioIsochronousEngine::SaveSampleRateToRegistry(
-    WDFDEVICE device,
-    ULONG     sampleRate
-)
-{
-    PAGED_CODE();
-
-    WDFKEY registryKey = nullptr;
-    WDFKEY registrySubKey = nullptr;
-
-    auto exitProcess = wil::scope_exit(
-        [&]() {
-            if (registrySubKey != nullptr)
-            {
-                WdfRegistryClose(registrySubKey);
-                registrySubKey = nullptr;
-            }
-
-            if (registryKey != nullptr)
-            {
-                WdfRegistryClose(registryKey);
-                registryKey = nullptr;
-            }
-        }
-    );
-
-    RETURN_NTSTATUS_IF_TRUE(device == nullptr, STATUS_INVALID_PARAMETER);
-
-    RETURN_NTSTATUS_IF_FAILED(WdfDeviceOpenRegistryKey(device, PLUGPLAY_REGKEY_DEVICE, KEY_READ | KEY_WRITE, WDF_NO_OBJECT_ATTRIBUTES, &registryKey));
-
-    RETURN_NTSTATUS_IF_FAILED(OpenSubRegistryKey(registryKey, registrySubKey));
-
-    UNICODE_STRING valueName{};
-    RtlInitUnicodeString(&valueName, c_SampleRateName);
-
-    return WdfRegistryAssignValue(registrySubKey, &valueName, REG_DWORD, sizeof(sampleRate), &sampleRate);
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
-NTSTATUS AudioIsochronousEngine::LoadSampleRateFromRegistry(
-    WDFDEVICE device,
-    ULONG &   sampleRate
-)
-{
-    PAGED_CODE();
-
-    WDFKEY registryKey = nullptr;
-    WDFKEY registrySubKey = nullptr;
 
     sampleRate = UAC_DEFAULT_SAMPLE_RATE;
-
-    auto exitProcess = wil::scope_exit(
-        [&]() {
-            if (registrySubKey != nullptr)
-            {
-                WdfRegistryClose(registrySubKey);
-                registrySubKey = nullptr;
-            }
-
-            if (registryKey != nullptr)
-            {
-                WdfRegistryClose(registryKey);
-                registryKey = nullptr;
-            }
+    if (NT_SUCCESS(OpenSettingsKey(key)))
+    {
+        if (NT_SUCCESS(WdfRegistryQueryULong(key, &c_SuggestedBufferPeriodName, &value)) && IsBufferPeriod(value))
+        {
+            bufferPeriod = value;
         }
-    );
-
-    RETURN_NTSTATUS_IF_TRUE(device == nullptr, STATUS_INVALID_PARAMETER);
-
-    RETURN_NTSTATUS_IF_FAILED(WdfDeviceOpenRegistryKey(device, PLUGPLAY_REGKEY_DEVICE, KEY_READ | KEY_WRITE, WDF_NO_OBJECT_ATTRIBUTES, &registryKey));
-
-    RETURN_NTSTATUS_IF_FAILED(OpenSubRegistryKey(registryKey, registrySubKey));
-
-    UNICODE_STRING valueName{};
-    RtlInitUnicodeString(&valueName, c_SampleRateName);
-
-    ULONG value = 0;
-    ULONG resultLength = 0;
-
-    NTSTATUS status = WdfRegistryQueryValue(registrySubKey, &valueName, sizeof(ULONG), &value, &resultLength, nullptr);
-    if (NT_SUCCESS(status))
-    {
-        sampleRate = value;
-    }
-    else if (status == STATUS_OBJECT_NAME_NOT_FOUND)
-    {
-        status = STATUS_SUCCESS;
-        sampleRate = UAC_DEFAULT_SAMPLE_RATE;
+        if (NT_SUCCESS(WdfRegistryQueryULong(key, &c_SampleRateName, &value)))
+        {
+            sampleRate = value;
+        }
+        WdfRegistryClose(key);
     }
 
-    return status;
+    m_audioStreamPropertySet.SuggestedBufferPeriod = bufferPeriod;
+    UpdateFramesPerIrp(bufferPeriod, false);
 }
 
-PAGED_CODE_SEG
 _Use_decl_annotations_
-NTSTATUS AudioIsochronousEngine::MakeRegistoryIndexKey(
-    ULONG            index,
-    UNICODE_STRING * keyName,
-    WCHAR *          stringBuffer
-)
+PAGED_CODE_SEG
+void AudioIsochronousEngine::SaveSettings()
 {
-    NTSTATUS status = STATUS_SUCCESS;
+    WDFKEY key = nullptr;
 
     PAGED_CODE();
 
-    RtlInitEmptyUnicodeString(keyName, stringBuffer, sizeof(WCHAR) * 4);
-    if (index < 0x1000)
+    if (NT_SUCCESS(OpenSettingsKey(key)))
     {
-        status = RtlUnicodeStringPrintf(keyName, L"%03x", index);
+        (void)WdfRegistryAssignULong(key, &c_SuggestedBufferPeriodName, m_audioStreamPropertySet.SuggestedBufferPeriod);
+        (void)WdfRegistryAssignULong(key, &c_SampleRateName, m_audioStreamPropertySet.AudioProperty.SampleRate);
+        WdfRegistryClose(key);
     }
-    else
-    {
-        status = STATUS_INVALID_PARAMETER;
-    }
-    return status;
 }
 
-PAGED_CODE_SEG
 _Use_decl_annotations_
+PAGED_CODE_SEG
 NTSTATUS
-AudioIsochronousEngine::OpenSubRegistryKey(
-    WDFKEY   registryKey,
-    WDFKEY & subRegistryKey
+AudioIsochronousEngine::OpenSettingsKey(
+    WDFKEY & settingsKey
 )
 {
-    UNICODE_STRING subKeyName{};
-    WCHAR          buffer[4]; // 000 ~ 999 + NULL
+    DECLARE_CONST_UNICODE_STRING(subKeyName, L"000");
+    WDFKEY deviceKey = nullptr;
 
     PAGED_CODE();
 
-    RETURN_NTSTATUS_IF_FAILED(MakeRegistoryIndexKey(0, &subKeyName, buffer));
+    RETURN_NTSTATUS_IF_FAILED(WdfDeviceOpenRegistryKey(m_deviceContext->Device, PLUGPLAY_REGKEY_DEVICE, KEY_READ | KEY_WRITE, WDF_NO_OBJECT_ATTRIBUTES, &deviceKey));
+    const NTSTATUS status = WdfRegistryCreateKey(deviceKey, &subKeyName, KEY_READ | KEY_WRITE, REG_OPTION_NON_VOLATILE, nullptr, WDF_NO_OBJECT_ATTRIBUTES, &settingsKey);
+    WdfRegistryClose(deviceKey);
 
-    RETURN_NTSTATUS_IF_FAILED(WdfRegistryCreateKey(registryKey, &subKeyName, KEY_READ | KEY_WRITE, REG_OPTION_NON_VOLATILE, nullptr, WDF_NO_OBJECT_ATTRIBUTES, &subRegistryKey));
-
-    return STATUS_SUCCESS;
+    return status;
 }
 
 NONPAGED_CODE_SEG
@@ -4290,8 +2610,6 @@ void AudioIsochronousEngine::CleanupBeforeDestroy()
 
     if (m_deviceContext->IsPrepareHardwareSucceeded)
     {
-        SaveInternalParametersToDeviceRegistry();
-
-        SaveSampleRateToRegistry(m_deviceContext->Device, m_audioStreamPropertySet.AudioProperty.SampleRate);
+        SaveSettings();
     }
 }

@@ -5,21 +5,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    ContiguousMemory.h
-
-Abstract:
-
-    Defines a class that manages ContiguousMemory.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// Defines a class that manages ContiguousMemory.
 
 #ifndef _CONTIGUOUSMEMORY_H_
 #define _CONTIGUOUSMEMORY_H_

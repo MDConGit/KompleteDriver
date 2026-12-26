@@ -5,21 +5,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    MixingEngineThread.h
-
-Abstract:
-
-    Define a class to handle the mixing engine thread processing.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// Define a class to handle the mixing engine thread processing.
 
 #ifndef _MIXINGENGINETHREAD_H_
 #define _MIXINGENGINETHREAD_H_
@@ -92,8 +78,6 @@ class MixingEngineThread : public WorkerThread
     );
 
   protected:
-    const int WakeupIntervalUsDefault = 10 * 1000;
-
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     virtual void ThreadMain();

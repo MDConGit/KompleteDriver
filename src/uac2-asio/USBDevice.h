@@ -5,21 +5,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    UsbDevice.h
-
-Abstract:
-
-    This file defines functions that communicate with device drivers supporting USB devices.
-
-Environment:
-
-    ASIO Driver
-
---*/
+// This file defines functions that communicate with device drivers supporting USB devices.
 
 #pragma once
 

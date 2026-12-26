@@ -6,21 +6,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    InterruptDataMessage.cpp
-
-Abstract:
-
-   Implements the process to respond to the interrupt data message.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// Implements the process to respond to the interrupt data message.
 
 #include "Driver.h"
 #include "Device.h"
@@ -66,7 +52,7 @@ NTSTATUS USBAudioAcxDriverStartInterruptDataReception(
 
     PAGED_CODE();
 
-    if (deviceContext->InterruptMessageProperty.IsValid && deviceContext->InterruptInterfaceAndPipe.Pipe != nullptr)
+    if (deviceContext->InterruptInterfaceAndPipe.Pipe != nullptr)
     {
         WDF_USB_CONTINUOUS_READER_CONFIG continuousReaderConfig;
 
@@ -84,7 +70,6 @@ NTSTATUS USBAudioAcxDriverStartInterruptDataReception(
         RETURN_NTSTATUS_IF_FAILED(WdfIoTargetStart(WdfUsbTargetPipeGetIoTarget(deviceContext->InterruptInterfaceAndPipe.Pipe)));
     }
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "%!FUNC! Exit %!STATUS!", status);
     return status;
 }
 
@@ -98,9 +83,8 @@ NTSTATUS USBAudioAcxDriverStopInterruptDataReception(
 
     PAGED_CODE();
 
-    if (deviceContext->InterruptMessageProperty.IsValid && deviceContext->InterruptInterfaceAndPipe.Pipe != nullptr)
+    if (deviceContext->InterruptInterfaceAndPipe.Pipe != nullptr)
     {
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "call WdfIoTargetStop");
         WdfIoTargetStop(WdfUsbTargetPipeGetIoTarget(deviceContext->InterruptInterfaceAndPipe.Pipe), WdfIoTargetCancelSentIo);
     }
 
@@ -111,7 +95,6 @@ NTSTATUS USBAudioAcxDriverStopInterruptDataReception(
         deviceContext->InterruptMessageWorkerThread = nullptr;
     }
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "%!FUNC! Exit %!STATUS!", status);
     return status;
 }
 
@@ -124,7 +107,6 @@ VOID USBAudioAcxDriverEvtInterruptDataMessageCompletionRoutine(
     WDFCONTEXT context
 )
 {
-    NTSTATUS status = STATUS_SUCCESS;
     PDEVICE_CONTEXT deviceContext = (PDEVICE_CONTEXT)context;
 
     if (sizeof(NS_USBAudio0200::INTERRUPT_DATA_MESSAGE_FORMAT) <= numBytesTransferred)
@@ -136,8 +118,6 @@ VOID USBAudioAcxDriverEvtInterruptDataMessageCompletionRoutine(
             Ka6RequestClockCheck(deviceContext, KA6_CLOCK_CHECK_REPORTED);
         }
     }
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "%!FUNC! Exit %!STATUS!", status);
 }
 
 _Use_decl_annotations_

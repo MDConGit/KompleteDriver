@@ -5,21 +5,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    TransferObject.h
-
-Abstract:
-
-    Define a class to manage a single USB transfer.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// Define a class to manage a single USB transfer.
 
 #ifndef _TRANSFEROBJECT_H_
 #define _TRANSFEROBJECT_H_
@@ -183,7 +169,7 @@ class TransferObject
 
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
-    void UpdatePositionsIn(
+    void SetReceivedSamples(
         _In_ ULONG transferredSamplesInThisIrp
     );
 
@@ -304,10 +290,7 @@ class TransferObject
     ULONG                    m_maxXferSize{0};   // Buffer size used for transfer in the URB
     ULONG                    m_inputSamples{0};
     ULONG                    m_presendSamples{0};
-    ULONG                    m_totalBytesProcessed{0};
     ULONG                    m_transferredBytesInThisIrp{0};
-    LONG                     m_asyncPacketsCount{0};
-    LONG                     m_syncPacketsCount{0};
     PUCHAR                   m_isoPacketBuffer[UAC_MAX_CLASSIC_FRAMES_PER_IRP * UAC_MAX_FRAMES_PER_MS]{0};
     ULONG                    m_isoPacketLength[UAC_MAX_CLASSIC_FRAMES_PER_IRP * UAC_MAX_FRAMES_PER_MS]{0};
     ULONG                    m_totalProcessedBytesSoFar[UAC_MAX_CLASSIC_FRAMES_PER_IRP * UAC_MAX_FRAMES_PER_MS]{0};

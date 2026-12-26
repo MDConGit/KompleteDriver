@@ -5,21 +5,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    ErrorStatistics.h
-
-Abstract:
-
-    Define a class for error statistics.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// Define a class for error statistics.
 
 #ifndef _ERROR_STATISTICS_H_
 #define _ERROR_STATISTICS_H_
@@ -40,8 +26,7 @@ enum class ErrorStatus
 
 enum class DeviceInternalStatuses
 {
-    BandWidthError = 1 << 0, // #define UAC_DEVICE_STATUS_BANDWIDTH            0x00000001
-    BusError = 1 << 2,       // #define UAC_DEVICE_STATUS_BUS_ERROR            0x00000002
+    BandWidthError = 1 << 0,
 };
 
 constexpr int toInt(DeviceInternalStatuses status)
@@ -95,10 +80,8 @@ class ErrorStatistics
 
     ULONG m_deviceStatus{0};
     ULONG m_totalDriverError{0};
-    ULONG m_totalBusError{0};
     ULONG m_driverError[UAC_MAX_DETECTED_ERROR]{};
     ULONG m_driverErrorOption[UAC_MAX_DETECTED_ERROR]{};
-    ULONG m_busError[UAC_MAX_DETECTED_ERROR]{};
 };
 
 #endif

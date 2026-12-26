@@ -5,21 +5,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    WorkerThread.h
-
-Abstract:
-
-    Define a class to handle the worker thread processing.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// Define a class to handle the worker thread processing.
 
 #ifndef _WORKERTHREAD_H_
 #define _WORKERTHREAD_H_

@@ -5,21 +5,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    USBAudioConfiguration.cpp
-
-Abstract:
-
-    The Komplete Audio 6's audio layout, and the requests that set its clock and sample rate.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// The Komplete Audio 6's audio layout, and the requests that set its clock and sample rate.
 
 #include "Driver.h"
 #include "Device.h"
@@ -77,7 +63,6 @@ static void Ka6FillStreamProperty(
     property.UsbChannels = Layout.Channels;
     property.ChannelNames = layout.ChannelNames;
     property.IsoPacketSize = Layout.MaxPacketSize;
-    property.CalcMaxSampleRate = (ULONG)Layout.PacketsPerSecond * Layout.MaxPacketSize / (Layout.Channels * Layout.BytesPerSample);
 }
 
 _Use_decl_annotations_
@@ -104,7 +89,7 @@ NTSTATUS USBAudioStreamInterfaceGroup::ActivateAudioInterface(
     if (((sampleRate != desiredSampleRate) || forceSetSampleRate) && CanSetSampleFrequency())
     {
         // If this fails, the device keeps its old rate, and that is the one to use.
-        NTSTATUS status = ControlRequestSetSampleFrequency(m_deviceContext, Layout.ControlInterface, m_targetClockSourceID, desiredSampleRate);
+        NTSTATUS status = ControlRequestSetSampleFrequency(m_deviceContext, m_targetClockSourceID, desiredSampleRate);
         if (NT_SUCCESS(status))
         {
             sampleRate = desiredSampleRate;
@@ -122,8 +107,6 @@ NTSTATUS USBAudioStreamInterfaceGroup::ActivateAudioInterface(
     audioStreamPropertySet.AudioProperty.CurrentSampleFormat = UACSampleFormat::UAC_SAMPLE_FORMAT_PCM;
     audioStreamPropertySet.AudioProperty.SampleType = UACSampleType::UACSTInt32LSB; // The 24 bits are at the top
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Exit, %u", sampleRate);
-
     return STATUS_SUCCESS;
 }
 
@@ -138,10 +121,10 @@ NTSTATUS USBAudioStreamInterfaceGroup::QueryRangeAttributeAll(
     PAGED_CODE();
 
     // Audio starts on the internal clock. Ka6.cpp goes back to S/PDIF if the user chose it.
-    RETURN_NTSTATUS_IF_FAILED(ControlRequestGetClockSelector(m_deviceContext, Layout.ControlInterface, Layout.ClockSelector, pin));
+    RETURN_NTSTATUS_IF_FAILED(ControlRequestGetClockSelector(m_deviceContext, Layout.ClockSelector, pin));
     if (pin != Layout.ClockSelectorPinInternal)
     {
-        RETURN_NTSTATUS_IF_FAILED(ControlRequestSetClockSelector(m_deviceContext, Layout.ControlInterface, Layout.ClockSelector, Layout.ClockSelectorPinInternal));
+        RETURN_NTSTATUS_IF_FAILED(ControlRequestSetClockSelector(m_deviceContext, Layout.ClockSelector, Layout.ClockSelectorPinInternal));
     }
     RETURN_NTSTATUS_IF_FAILED(UpdateTargetClockSource());
 
@@ -168,7 +151,7 @@ NTSTATUS USBAudioStreamInterfaceGroup::GetCurrentSampleFrequency(
     PAGED_CODE();
 
     sampleRate = 0;
-    return ControlRequestGetSampleFrequency(m_deviceContext, Layout.ControlInterface, m_targetClockSourceID, sampleRate);
+    return ControlRequestGetSampleFrequency(m_deviceContext, m_targetClockSourceID, sampleRate);
 }
 
 _Use_decl_annotations_
@@ -179,7 +162,7 @@ NTSTATUS USBAudioStreamInterfaceGroup::UpdateTargetClockSource()
 
     PAGED_CODE();
 
-    RETURN_NTSTATUS_IF_FAILED(ControlRequestGetClockSelector(m_deviceContext, Layout.ControlInterface, Layout.ClockSelector, pin));
+    RETURN_NTSTATUS_IF_FAILED(ControlRequestGetClockSelector(m_deviceContext, Layout.ClockSelector, pin));
     switch (pin)
     {
     case Layout.ClockSelectorPinInternal:
@@ -366,8 +349,6 @@ USBAudioConfiguration::ParseDescriptors(PUSB_CONFIGURATION_DESCRIPTOR usbConfigu
     m_deviceContext->VendorId = m_usbDeviceDescriptor->idVendor;
     m_deviceContext->ProductId = m_usbDeviceDescriptor->idProduct;
     m_deviceContext->DeviceRelease = m_usbDeviceDescriptor->bcdDevice;
-    m_deviceContext->DeviceClass = USB_AUDIO_CLASS;
-    m_deviceContext->DeviceProtocol = NS_USBAudio0200::AF_VERSION_02_00;
 
     if (m_deviceContext->DeviceName == nullptr)
     {
@@ -383,10 +364,6 @@ USBAudioConfiguration::ParseDescriptors(PUSB_CONFIGURATION_DESCRIPTOR usbConfigu
         TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, " - serial number %!STATUS!", status);
     }
 
-    m_deviceContext->InterruptMessageProperty.IsValid = true;
-    m_deviceContext->InterruptMessageProperty.InterfaceNumber = Layout.ControlInterface;
-    m_deviceContext->InterruptMessageProperty.EndpointNumber = Layout.InterruptEndpoint;
-    m_deviceContext->InterruptMessageProperty.Interval = Layout.InterruptInterval;
     m_isInterruptDataMessageInterfaceExists = true;
 
     return STATUS_SUCCESS;
@@ -400,10 +377,10 @@ NTSTATUS USBAudioConfiguration::QueryDeviceFeatures()
 
     PAGED_CODE();
 
-    RETURN_NTSTATUS_IF_FAILED(ControlRequestGetClockSelector(m_deviceContext, Layout.ControlInterface, Layout.ClockSelector, pin));
+    RETURN_NTSTATUS_IF_FAILED(ControlRequestGetClockSelector(m_deviceContext, Layout.ClockSelector, pin));
     if (pin == 0)
     {
-        RETURN_NTSTATUS_IF_FAILED(ControlRequestSetClockSelector(m_deviceContext, Layout.ControlInterface, Layout.ClockSelector, Layout.ClockSelectorPinInternal));
+        RETURN_NTSTATUS_IF_FAILED(ControlRequestSetClockSelector(m_deviceContext, Layout.ClockSelector, Layout.ClockSelectorPinInternal));
     }
 
     return STATUS_SUCCESS;
@@ -412,32 +389,8 @@ NTSTATUS USBAudioConfiguration::QueryDeviceFeatures()
 _Use_decl_annotations_
 PAGED_CODE_SEG
 NTSTATUS
-USBAudioConfiguration::GetChannelName(
-    UCHAR       channelNames,
-    ULONG       channel,
-    WDFMEMORY & memory,
-    PWSTR &     channelName
-)
-{
-    PAGED_CODE();
-
-    memory = nullptr;
-    channelName = nullptr;
-
-    if (channelNames == InvalidString)
-    {
-        return STATUS_NOT_SUPPORTED;
-    }
-
-    return GetStringDescriptor((UCHAR)(channelNames + channel), memory, channelName);
-}
-
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
 USBAudioConfiguration::GetStereoChannelName(
-    UCHAR       channelNames,
-    ULONG       channel,
+    UCHAR       firstName,
     WDFMEMORY & memory,
     PWSTR &     channelName
 )
@@ -469,8 +422,8 @@ USBAudioConfiguration::GetStereoChannelName(
         rightChannelName = nullptr;
     });
 
-    RETURN_NTSTATUS_IF_FAILED(GetChannelName(channelNames, channel, leftMemory, leftChannelName));
-    RETURN_NTSTATUS_IF_FAILED(GetChannelName(channelNames, channel + 1, rightMemory, rightChannelName));
+    RETURN_NTSTATUS_IF_FAILED(GetStringDescriptor(firstName, leftMemory, leftChannelName));
+    RETURN_NTSTATUS_IF_FAILED(GetStringDescriptor(static_cast<UCHAR>(firstName + 1), rightMemory, rightChannelName));
 
     size_t bufferSize = 0;
     size_t nameLength = 0;

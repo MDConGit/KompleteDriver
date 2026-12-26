@@ -17,8 +17,6 @@ struct STREAM_LAYOUT
     UCHAR  InterfaceNumber;
     UCHAR  EndpointAddress;
     UCHAR  ChannelNames; // String index of the first channel's name
-    UCHAR  TerminalID;
-    USHORT TerminalType;
 };
 
 struct DEVICE_LAYOUT
@@ -74,8 +72,8 @@ constexpr DEVICE_LAYOUT DeviceLayouts[] = {
         24,                                           // ValidBitsPerSample
         360,                                          // MaxPacketSize
         8000,                                         // PacketsPerSecond
-        {1, 0x01, 0x10, 0x14, NS_USBAudio0200::SPEAKER},    // Output
-        {2, 0x82, 0x1c, 0x01, NS_USBAudio0200::MICROPHONE}, // Input
+        {1, 0x01, 0x10},                            // Output
+        {2, 0x82, 0x1c},                            // Input
         0x81,                                         // FeedbackEndpoint
         4,                                            // FeedbackPacketSize
         4,                                            // FeedbackInterval

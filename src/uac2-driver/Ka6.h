@@ -79,9 +79,9 @@ EVT_ACX_OBJECT_PROCESS_REQUEST Ka6EvtCaptureProcessRequest;
 PAGED_CODE_SEG
 PUCHAR Ka6GetMixBuffer(_In_ PDEVICE_CONTEXT deviceContext, _In_ PUCHAR transferBuffer, _In_ ULONG length);
 
-// Transfer size, queue length and reserve. False when the standard driver behavior applies.
+// Transfer size, queue length and reserve.
 PAGED_CODE_SEG
-bool Ka6GetSendSettings(_In_ PDEVICE_CONTEXT deviceContext, _In_ ULONG bufferPeriod, _In_ bool isAsio, _Out_ PKA6_SEND_SETTINGS settings);
+void Ka6GetSendSettings(_In_ PDEVICE_CONTEXT deviceContext, _In_ ULONG bufferPeriod, _In_ bool isAsio, _Out_ PKA6_SEND_SETTINGS settings);
 
 // Packets between the input position and the bus while input is read early: one still arriving, one kept back until it is certain.
 // Setting 2 does not keep one back.

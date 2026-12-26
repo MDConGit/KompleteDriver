@@ -19,14 +19,11 @@
     </ProjectConfiguration>
   </ItemGroup>
   <ItemGroup>
-    <None Include="..\README.md" />
     <None Include="packages.config" />
-    <None Include="ReadMe.txt" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="AsioBufferObject.cpp" />
     <ClCompile Include="AudioIsochronousEngine.cpp" />
-    <ClCompile Include="CaptureCircuit.cpp" />
     <ClCompile Include="CircuitCommon.cpp" />
     <ClCompile Include="CircuitHelper.cpp" />
     <ClCompile Include="ContiguousMemory.cpp" />
@@ -39,7 +36,6 @@
     <ClCompile Include="Ka6MidiDevice.cpp" />
     <ClCompile Include="MixingEngineThread.cpp" />
     <ClCompile Include="NewDelete.cpp" />
-    <ClCompile Include="RenderCircuit.cpp" />
     <ClCompile Include="StreamEngine.cpp" />
     <ClCompile Include="StreamObject.cpp" />
     <ClCompile Include="TransferObject.cpp" />

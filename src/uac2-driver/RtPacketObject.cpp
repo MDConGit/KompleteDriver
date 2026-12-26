@@ -5,21 +5,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    RtPacketObject.cpp
-
-Abstract:
-
-    Implement a class to handle RtPacket processing.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// Implement a class to handle RtPacket processing.
 
 #include "Driver.h"
 #include "Device.h"
@@ -86,19 +72,6 @@ PAGED_CODE_SEG
 RtPacketObject::~RtPacketObject()
 {
     PAGED_CODE();
-
-    if (m_inputRtPacketInfoMemory != nullptr)
-    {
-        WdfObjectDelete(m_inputRtPacketInfoMemory);
-        m_inputRtPacketInfoMemory = nullptr;
-    }
-
-    if (m_outputRtPacketInfoMemory != nullptr)
-    {
-        WdfObjectDelete(m_outputRtPacketInfoMemory);
-        m_outputRtPacketInfoMemory = nullptr;
-    }
-    m_inputRtPacketInfo = m_outputRtPacketInfo = nullptr;
 }
 
 _Use_decl_annotations_
@@ -108,87 +81,44 @@ void RtPacketObject::ResetInternal(
     ULONG deviceIndex
 )
 {
-    RT_PACKET_INFO * rtPacketInfo = nullptr;
-    ULONG            numOfDevices = 0;
-
-    if (isInput)
+    if (deviceIndex < Layout.StereoPairs)
     {
-        rtPacketInfo = m_inputRtPacketInfo;
-        numOfDevices = m_numOfInputDevices;
-    }
-    else
-    {
-        rtPacketInfo = m_outputRtPacketInfo;
-        numOfDevices = m_numOfOutputDevices;
-    }
-
-    if (deviceIndex < numOfDevices)
-    {
-        InterlockedExchange64((LONG64 *)&rtPacketInfo[deviceIndex].LastPacketStartQpcPosition, 0);
+        InterlockedExchange64((LONG64 *)&m_rtPacketInfo[isInput][deviceIndex].LastPacketStartQpcPosition, 0);
     }
 }
 
 _Use_decl_annotations_
 NONPAGED_CODE_SEG
-void RtPacketObject::ResetInternal(
-    bool isInput
-)
+void RtPacketObject::ResetInternal()
 {
-    ULONG numOfDevices = 0;
-
-    if (isInput)
+    for (ULONG deviceIndex = 0; deviceIndex < Layout.StereoPairs; deviceIndex++)
     {
-        numOfDevices = m_numOfInputDevices;
-    }
-    else
-    {
-        numOfDevices = m_numOfOutputDevices;
-    }
-
-    for (ULONG deviceIndex = 0; deviceIndex < numOfDevices; deviceIndex++)
-    {
-        ResetInternal(isInput, deviceIndex);
+        ResetInternal(true, deviceIndex);
+        ResetInternal(false, deviceIndex);
     }
 }
 
 _Use_decl_annotations_
 PAGED_CODE_SEG
-void RtPacketObject::Pause(
-    bool pauseInput,
-    bool pauseOutput
-)
+void RtPacketObject::Pause()
 {
     PAGED_CODE();
 
-    auto pause = [](RT_PACKET_INFO *& rtPacketInfo, ULONG numOfDevices) noexcept -> void {
-        if ((rtPacketInfo == nullptr) || (numOfDevices == 0))
+    WdfWaitLockAcquire(m_rtPacketLock, nullptr);
+    for (auto & devices : m_rtPacketInfo)
+    {
+        for (RT_PACKET_INFO & rtPacketInfo : devices)
         {
-            return;
-        }
-        for (ULONG deviceIndex = 0; deviceIndex < numOfDevices; deviceIndex++)
-        {
-            rtPacketInfo[deviceIndex].Pause = true;
-            for (ULONG packet = 0; packet < rtPacketInfo[deviceIndex].RtPacketsCount; packet++)
+            rtPacketInfo.Pause = true;
+            for (ULONG packet = 0; packet < rtPacketInfo.RtPacketsCount; packet++)
             {
-                if ((rtPacketInfo[deviceIndex].RtPackets[packet] != nullptr) && (rtPacketInfo[deviceIndex].RtPacketSize != 0))
+                if ((rtPacketInfo.RtPackets[packet] != nullptr) && (rtPacketInfo.RtPacketSize != 0))
                 {
-                    RtlZeroMemory(rtPacketInfo[deviceIndex].RtPackets[packet], rtPacketInfo[deviceIndex].RtPacketSize);
+                    RtlZeroMemory(rtPacketInfo.RtPackets[packet], rtPacketInfo.RtPacketSize);
                 }
             }
         }
-    };
-
-    WdfWaitLockAcquire(m_rtPacketLock, nullptr);
-
-    if (pauseInput)
-    {
-        pause(m_inputRtPacketInfo, m_numOfInputDevices);
     }
-    if (pauseOutput)
-    {
-        pause(m_outputRtPacketInfo, m_numOfOutputDevices);
-    }
-
     WdfWaitLockRelease(m_rtPacketLock);
 }
 
@@ -199,32 +129,12 @@ void RtPacketObject::Resume(
     ULONG deviceIndex
 )
 {
-    RT_PACKET_INFO * rtPacketInfo = nullptr;
-    ULONG            numOfDevices = 0;
+    RT_PACKET_INFO * rtPacketInfo = m_rtPacketInfo[isInput];
 
-    if (isInput)
-    {
-        rtPacketInfo = m_inputRtPacketInfo;
-        numOfDevices = m_numOfInputDevices;
-    }
-    else
-    {
-        rtPacketInfo = m_outputRtPacketInfo;
-        numOfDevices = m_numOfOutputDevices;
-    }
-
-    if (deviceIndex < numOfDevices)
+    if (deviceIndex < Layout.StereoPairs)
     {
         rtPacketInfo[deviceIndex].Pause = false;
     }
-}
-
-_Use_decl_annotations_
-NONPAGED_CODE_SEG
-void RtPacketObject::FeedOutputWriteBytes(
-    ULONG /* ulByteCount */
-)
-{
 }
 
 _Use_decl_annotations_
@@ -241,23 +151,12 @@ RtPacketObject::SetRtPackets(
 )
 {
     NTSTATUS         status = STATUS_SUCCESS;
-    RT_PACKET_INFO * rtPacketInfo = nullptr;
-    ULONG            numOfDevices = 0;
 
     PAGED_CODE();
 
-    if (isInput)
-    {
-        rtPacketInfo = m_inputRtPacketInfo;
-        numOfDevices = m_numOfInputDevices;
-    }
-    else
-    {
-        rtPacketInfo = m_outputRtPacketInfo;
-        numOfDevices = m_numOfOutputDevices;
-    }
+    RT_PACKET_INFO * rtPacketInfo = m_rtPacketInfo[isInput];
 
-    RETURN_NTSTATUS_IF_TRUE(deviceIndex >= numOfDevices, STATUS_INVALID_PARAMETER);
+    RETURN_NTSTATUS_IF_TRUE(deviceIndex >= Layout.StereoPairs, STATUS_INVALID_PARAMETER);
     // The copying relies on whole frames.
     RETURN_NTSTATUS_IF_TRUE((numOfChannelsPerDevice == 0) || (rtPacketSize == 0) || ((rtPacketSize % (numOfChannelsPerDevice * Layout.BytesPerSample)) != 0), STATUS_INVALID_PARAMETER);
 
@@ -288,8 +187,6 @@ RtPacketObject::SetRtPackets(
 
     WdfWaitLockRelease(m_rtPacketLock);
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
-
     return status;
 }
 
@@ -301,23 +198,11 @@ void RtPacketObject::UnsetRtPackets(
     PVOID * rtPackets
 )
 {
-    RT_PACKET_INFO * rtPacketInfo = nullptr;
-    ULONG            numOfDevices = 0;
-
     PAGED_CODE();
 
-    if (isInput)
-    {
-        rtPacketInfo = m_inputRtPacketInfo;
-        numOfDevices = m_numOfInputDevices;
-    }
-    else
-    {
-        rtPacketInfo = m_outputRtPacketInfo;
-        numOfDevices = m_numOfOutputDevices;
-    }
+    RT_PACKET_INFO * rtPacketInfo = m_rtPacketInfo[isInput];
 
-    if (deviceIndex < numOfDevices)
+    if (deviceIndex < Layout.StereoPairs)
     {
         // Clear the slot only if it holds this stream's packets. A stream whose registration failed,
         // because another stream already holds the slot, must not detach that stream's packets.
@@ -345,9 +230,9 @@ void RtPacketObject::Ka6SetWrittenPacket(ULONG deviceIndex, ULONG packet, ULONG 
         InterlockedExchange(&m_deviceContext->Ka6BlockEndLength, static_cast<LONG>(endLength));
     }
 
-    if (deviceIndex < m_numOfOutputDevices)
+    if (deviceIndex < Layout.StereoPairs)
     {
-        InterlockedExchange(&m_outputRtPacketInfo[deviceIndex].LastWritten, static_cast<LONG>(packet));
+        InterlockedExchange(&m_rtPacketInfo[false][deviceIndex].LastWritten, static_cast<LONG>(packet));
     }
 }
 
@@ -357,9 +242,9 @@ void RtPacketObject::Ka6SetStopping(ULONG deviceIndex, bool stopping)
 {
     PAGED_CODE();
 
-    if (deviceIndex < m_numOfOutputDevices)
+    if (deviceIndex < Layout.StereoPairs)
     {
-        m_outputRtPacketInfo[deviceIndex].Stopping = stopping;
+        m_rtPacketInfo[false][deviceIndex].Stopping = stopping;
     }
 }
 
@@ -448,11 +333,12 @@ void RtPacketObject::Ka6SendNotifications()
 {
     PAGED_CODE();
 
-    for (ULONG index = 0; index < m_numOfInputDevices + m_numOfOutputDevices; ++index)
+    constexpr ULONG devices = Layout.StereoPairs;
+    for (ULONG index = 0; index < 2 * devices; ++index)
     {
-        const bool       isInput = index < m_numOfInputDevices;
-        const ULONG      deviceIndex = isInput ? index : (index - m_numOfInputDevices);
-        RT_PACKET_INFO * rtPacketInfo = isInput ? &m_inputRtPacketInfo[deviceIndex] : &m_outputRtPacketInfo[deviceIndex];
+        const bool       isInput = index < devices;
+        const ULONG      deviceIndex = index % devices;
+        RT_PACKET_INFO * rtPacketInfo = &m_rtPacketInfo[isInput][deviceIndex];
 
         // Only this thread queues them, so a look without the lock is enough to skip the devices that have none, which is nearly always.
         if (rtPacketInfo->Notifications == 0)
@@ -472,7 +358,7 @@ void RtPacketObject::Ka6SendNotifications()
         rtPacketInfo->Notifications = 0;
         WdfWaitLockRelease(m_rtPacketLock);
 
-        CStreamEngine * streamEngine = isInput ? static_cast<CStreamEngine *>(m_audioIsochronousEngine->GetCaptureStreamEngine(deviceIndex)) : static_cast<CStreamEngine *>(m_audioIsochronousEngine->GetRenderStreamEngine(deviceIndex));
+        CStreamEngine * streamEngine = m_audioIsochronousEngine->GetStreamEngine(isInput, deviceIndex);
         if ((count == 0) || (streamEngine == nullptr) || (streamEngine->GetCurrentState() != AcxStreamStateRun) || (streamEngine->GetACXStream() == nullptr))
         {
             continue;
@@ -571,11 +457,11 @@ void RtPacketObject::CopyFromRtPacketToOutputData(
 {
     PAGED_CODE();
 
-    if (deviceIndex >= m_numOfOutputDevices)
+    if (deviceIndex >= Layout.StereoPairs)
     {
         return;
     }
-    RT_PACKET_INFO * rtPacketInfo = &(m_outputRtPacketInfo[deviceIndex]);
+    RT_PACKET_INFO * rtPacketInfo = &(m_rtPacketInfo[false][deviceIndex]);
 
     WdfWaitLockAcquire(m_rtPacketLock, nullptr);
     if (Ka6CanCopy(rtPacketInfo, buffer, transferObject, usbBytesPerSample, usbChannels))
@@ -636,11 +522,11 @@ void RtPacketObject::CopyToRtPacketFromInputData(
 {
     PAGED_CODE();
 
-    if (deviceIndex >= m_numOfInputDevices)
+    if (deviceIndex >= Layout.StereoPairs)
     {
         return;
     }
-    RT_PACKET_INFO * rtPacketInfo = &(m_inputRtPacketInfo[deviceIndex]);
+    RT_PACKET_INFO * rtPacketInfo = &(m_rtPacketInfo[true][deviceIndex]);
 
     WdfWaitLockAcquire(m_rtPacketLock, nullptr);
     if (Ka6CanCopy(rtPacketInfo, buffer, transferObject, usbBytesPerSample, usbChannels))
@@ -690,55 +576,31 @@ RtPacketObject::GetCurrentPacket(
     PULONG currentPacket
 )
 {
-    NTSTATUS status = STATUS_SUCCESS;
-
     PAGED_CODE();
 
-    RETURN_NTSTATUS_IF_TRUE(deviceIndex >= (isInput ? m_numOfInputDevices : m_numOfOutputDevices), STATUS_INVALID_PARAMETER);
+    RETURN_NTSTATUS_IF_TRUE(deviceIndex >= Layout.StereoPairs, STATUS_INVALID_PARAMETER);
 
-    if (isInput)
-    {
-        *currentPacket = (ULONG)InterlockedCompareExchange((LONG *)&m_inputRtPacketInfo[deviceIndex].RtPacketCurrentPacket, -1, -1);
-    }
-    else
-    {
-        *currentPacket = (ULONG)InterlockedCompareExchange((LONG *)&m_outputRtPacketInfo[deviceIndex].RtPacketCurrentPacket, -1, -1);
-    }
+    *currentPacket = (ULONG)InterlockedCompareExchange((LONG *)&m_rtPacketInfo[isInput][deviceIndex].RtPacketCurrentPacket, -1, -1);
 
-    return status;
+    return STATUS_SUCCESS;
 }
 
 _Use_decl_annotations_
 PAGED_CODE_SEG
-NTSTATUS
-RtPacketObject::ResetCurrentPacket(
+void RtPacketObject::ResetCurrentPacket(
     bool  isInput,
     ULONG deviceIndex
 )
 {
-    NTSTATUS         status = STATUS_SUCCESS;
-    RT_PACKET_INFO * rtPacketInfo = nullptr;
-    ULONG            numOfDevices = 0;
-
     PAGED_CODE();
 
-    if (isInput)
+    if (deviceIndex < Layout.StereoPairs)
     {
-        rtPacketInfo = m_inputRtPacketInfo;
-        numOfDevices = m_numOfInputDevices;
+        RT_PACKET_INFO & rtPacketInfo = m_rtPacketInfo[isInput][deviceIndex];
+        InterlockedExchange((PLONG)&rtPacketInfo.RtPacketCurrentPacket, 0);
+        InterlockedExchange(&rtPacketInfo.LastWritten, -1);
+        InterlockedExchange64((LONG64 *)&rtPacketInfo.RtPacketPosition, 0);
     }
-    else
-    {
-        rtPacketInfo = m_outputRtPacketInfo;
-        numOfDevices = m_numOfOutputDevices;
-    }
-    RETURN_NTSTATUS_IF_TRUE(deviceIndex >= numOfDevices, STATUS_INVALID_PARAMETER);
-
-    InterlockedExchange((PLONG)&rtPacketInfo[deviceIndex].RtPacketCurrentPacket, 0);
-    InterlockedExchange(&rtPacketInfo[deviceIndex].LastWritten, -1);
-    InterlockedExchange64((LONG64 *)&rtPacketInfo[deviceIndex].RtPacketPosition, 0);
-
-    return status;
 }
 
 _Use_decl_annotations_
@@ -750,16 +612,14 @@ RtPacketObject::GetCapturePacket(
     PULONGLONG qpcPacketStart
 )
 {
-    NTSTATUS status = STATUS_SUCCESS;
-
     PAGED_CODE();
 
-    RETURN_NTSTATUS_IF_TRUE(deviceIndex >= m_numOfInputDevices, STATUS_INVALID_PARAMETER);
+    RETURN_NTSTATUS_IF_TRUE(deviceIndex >= Layout.StereoPairs, STATUS_INVALID_PARAMETER);
 
-    *lastCapturePacket = (ULONG)InterlockedCompareExchange((LONG *)&m_inputRtPacketInfo[deviceIndex].RtPacketCurrentPacket, -1, -1) - 1;
-    *qpcPacketStart = InterlockedCompareExchange64((LONG64 *)&m_inputRtPacketInfo[deviceIndex].LastPacketStartQpcPosition, -1, -1);
+    *lastCapturePacket = (ULONG)InterlockedCompareExchange((LONG *)&m_rtPacketInfo[true][deviceIndex].RtPacketCurrentPacket, -1, -1) - 1;
+    *qpcPacketStart = InterlockedCompareExchange64((LONG64 *)&m_rtPacketInfo[true][deviceIndex].LastPacketStartQpcPosition, -1, -1);
 
-    return status;
+    return STATUS_SUCCESS;
 }
 
 _Use_decl_annotations_
@@ -774,23 +634,12 @@ RtPacketObject::GetPresentationPosition(
 {
     NTSTATUS         status = STATUS_SUCCESS;
     ULONGLONG        qpcPositionNow = KeQueryPerformanceCounter(nullptr).QuadPart;
-    RT_PACKET_INFO * rtPacketInfo = nullptr;
-    ULONG            numOfDevices;
 
     PAGED_CODE();
 
-    if (isInput)
-    {
-        rtPacketInfo = m_inputRtPacketInfo;
-        numOfDevices = m_numOfInputDevices;
-    }
-    else
-    {
-        rtPacketInfo = m_outputRtPacketInfo;
-        numOfDevices = m_numOfOutputDevices;
-    }
+    RT_PACKET_INFO * rtPacketInfo = m_rtPacketInfo[isInput];
 
-    RETURN_NTSTATUS_IF_TRUE(deviceIndex >= numOfDevices, STATUS_INVALID_PARAMETER);
+    RETURN_NTSTATUS_IF_TRUE(deviceIndex >= Layout.StereoPairs, STATUS_INVALID_PARAMETER);
 
     ULONG     blockAlign = (Layout.BytesPerSample * rtPacketInfo[deviceIndex].Channels);
     ULONGLONG rtPacketPosition = InterlockedCompareExchange64((LONG64 *)&rtPacketInfo[deviceIndex].RtPacketPosition, -1, -1);
@@ -811,77 +660,3 @@ RtPacketObject::GetPresentationPosition(
     return status;
 }
 
-_Use_decl_annotations_
-PAGED_CODE_SEG
-NTSTATUS
-RtPacketObject::AssignDevices(
-    ULONG numOfInputDevices,
-    ULONG numOfOutputDevices
-)
-{
-    NTSTATUS              status = STATUS_SUCCESS;
-    RT_PACKET_INFO *      inputRtPacketInfo = nullptr;
-    RT_PACKET_INFO *      outputRtPacketInfo = nullptr;
-    WDFMEMORY             inputRtPacketInfoMemory = nullptr;
-    WDFMEMORY             outputRtPacketInfoMemory = nullptr;
-    WDF_OBJECT_ATTRIBUTES attributes;
-
-    PAGED_CODE();
-
-    auto assignDevicesScope = wil::scope_exit([&]() {
-        if (inputRtPacketInfoMemory != nullptr)
-        {
-            WdfObjectDelete(inputRtPacketInfoMemory);
-            inputRtPacketInfoMemory = nullptr;
-            inputRtPacketInfo = nullptr;
-        }
-
-        if (outputRtPacketInfoMemory != nullptr)
-        {
-            WdfObjectDelete(outputRtPacketInfoMemory);
-            outputRtPacketInfoMemory = nullptr;
-            outputRtPacketInfo = nullptr;
-        }
-    });
-
-    if (numOfInputDevices != 0)
-    {
-        WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
-        attributes.ParentObject = m_deviceContext->Device;
-
-        RETURN_NTSTATUS_IF_FAILED(WdfMemoryCreate(&attributes, NonPagedPoolNx, DRIVER_TAG, sizeof(RT_PACKET_INFO) * numOfInputDevices, &inputRtPacketInfoMemory, (PVOID *)&inputRtPacketInfo));
-        RtlZeroMemory(inputRtPacketInfo, sizeof(RT_PACKET_INFO) * numOfInputDevices);
-    }
-
-    if (numOfOutputDevices != 0)
-    {
-        WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
-        attributes.ParentObject = m_deviceContext->Device;
-
-        RETURN_NTSTATUS_IF_FAILED(WdfMemoryCreate(&attributes, NonPagedPoolNx, DRIVER_TAG, sizeof(RT_PACKET_INFO) * numOfOutputDevices, &outputRtPacketInfoMemory, (PVOID *)&outputRtPacketInfo));
-        RtlZeroMemory(outputRtPacketInfo, sizeof(RT_PACKET_INFO) * numOfOutputDevices);
-    }
-
-    m_inputRtPacketInfo = inputRtPacketInfo;
-    m_outputRtPacketInfo = outputRtPacketInfo;
-
-    m_inputRtPacketInfoMemory = inputRtPacketInfoMemory;
-    m_outputRtPacketInfoMemory = outputRtPacketInfoMemory;
-
-    inputRtPacketInfo = outputRtPacketInfo = nullptr;
-    inputRtPacketInfoMemory = outputRtPacketInfoMemory = nullptr;
-
-    if ((m_numOfInputDevices == 0) && (numOfInputDevices != 0))
-    {
-        m_numOfInputDevices = numOfInputDevices;
-    }
-
-    if ((m_numOfOutputDevices == 0) && (numOfOutputDevices != 0))
-    {
-        m_numOfOutputDevices = numOfOutputDevices;
-    }
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
-
-    return status;
-}

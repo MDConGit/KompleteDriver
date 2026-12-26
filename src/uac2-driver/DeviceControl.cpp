@@ -6,21 +6,7 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-    DeviceControl.cpp
-
-Abstract:
-
-    Implements control transfers for USB device.
-
-Environment:
-
-    Kernel-mode Driver Framework
-
---*/
+// Implements control transfers for USB device.
 
 #include "Driver.h"
 #include "Device.h"
@@ -35,352 +21,111 @@ Environment:
 #include "DeviceControl.tmh"
 #endif
 
-#define UsbMakeBmRequestType(Dir, Type, Recipient) (UCHAR)(((Dir & 0x1) << 7) | ((Type & 0x3) << 5) | (Recipient & 0x1f))
-
+// Reads or changes one setting of a clock or feature unit.
 __drv_maxIRQL(PASSIVE_LEVEL)
 PAGED_CODE_SEG
 static NTSTATUS
 ControlRequest(
-    _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ UCHAR           requestType,
-    _In_ UCHAR           request,
-    _In_ USHORT          value,
-    _In_ USHORT          index,
-    _Inout_ PVOID        dataBuffer,
-    _In_ ULONG           dataBufferLength,
-    _Out_opt_ PULONG     dataLength,
-    _In_ ULONG           msTimeout = 1000 // 0 = Infinite wait
+    _In_ PDEVICE_CONTEXT                         deviceContext,
+    _In_ bool                                    isRead,
+    _In_ UCHAR                                   entityID,
+    _In_ ULONG                                   controlSelector,
+    _In_ UCHAR                                   channel,
+    _Inout_updates_bytes_(dataBufferLength) PVOID dataBuffer,
+    _In_ ULONG                                   dataBufferLength
 )
 {
-    NTSTATUS  status = STATUS_SUCCESS;
-    PURB      urb = nullptr;
-    WDFMEMORY urbMemory = nullptr;
+    constexpr ULONG     maxRetry = 3;
+    constexpr ULONGLONG requestInterval = 10ULL * 10000ULL; // some devices answer wrongly without a pause between requests
+    const USHORT        value = static_cast<USHORT>((controlSelector << 8) | channel);
+    const USHORT        index = static_cast<USHORT>((entityID << 8) | Layout.ControlInterface);
+    NTSTATUS            status = STATUS_SUCCESS;
+    WDFMEMORY           urbMemory = nullptr;
+    ULONG               timeoutMs = 5000;
+    bool                babbled = false;
 
     PAGED_CODE();
 
-    RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
+    auto sleep = [](LONGLONG time) {
+        LARGE_INTEGER interval;
+        interval.QuadPart = -time;
+        KeDelayExecutionThread(KernelMode, FALSE, &interval);
+    };
 
-    auto controlRequestScope = wil::scope_exit([&]() {
-        if (urbMemory)
-        {
-            WdfObjectDelete(urbMemory);
-        }
-    });
+    RETURN_NTSTATUS_IF_FAILED(WdfUsbTargetDeviceCreateUrb(deviceContext->UsbDevice, nullptr, &urbMemory, nullptr));
+    auto deleteUrb = wil::scope_exit([&]() { WdfObjectDelete(urbMemory); });
+    PURB urb = static_cast<PURB>(WdfMemoryGetBuffer(urbMemory, nullptr));
 
-    if (dataLength != nullptr)
-    {
-        *dataLength = 0;
-    }
-
-    ULONG direction = (requestType >> 7) & 0x1;
-    ULONG type = requestType & 0x7f;
-
-    ULONG  requestTimeoutMs = 5000;
-    USHORT function;
-    switch (type)
-    {
-    case 0x00:
-        function = URB_FUNCTION_CLEAR_FEATURE_TO_DEVICE;
-        break;
-    case 0x01:
-        function = URB_FUNCTION_CLEAR_FEATURE_TO_INTERFACE;
-        break;
-    case 0x02:
-        function = URB_FUNCTION_CLEAR_FEATURE_TO_ENDPOINT;
-        break;
-    case 0x20:
-        function = URB_FUNCTION_CLASS_DEVICE;
-        break;
-    case 0x21:
-        function = URB_FUNCTION_CLASS_INTERFACE;
-        break;
-    case 0x22:
-        function = URB_FUNCTION_CLASS_ENDPOINT;
-        break;
-    case 0x40:
-        function = URB_FUNCTION_VENDOR_DEVICE;
-        break;
-    case 0x41:
-        function = URB_FUNCTION_VENDOR_INTERFACE;
-        break;
-    case 0x42:
-        function = URB_FUNCTION_VENDOR_ENDPOINT;
-        break;
-    default:
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    status = WdfUsbTargetDeviceCreateUrb(
-        deviceContext->UsbDevice,
-        nullptr,
-        &urbMemory,
-        nullptr
-    );
-    RETURN_NTSTATUS_IF_FAILED_MSG(status, "WdfUsbTargetDeviceCreateUrb failed");
-
-    size_t bufferSize = 0;
-    urb = (PURB)WdfMemoryGetBuffer(urbMemory, &bufferSize);
-    if (bufferSize < sizeof(struct _URB_CONTROL_DESCRIPTOR_REQUEST))
-    {
-        TraceEvents(TRACE_LEVEL_ERROR, TRACE_CTRLREQUEST, "The memory size allocated by WdfUsbTargetDeviceCreateUrb is small.");
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-
-    bool bubbleDetected = false;
-
-    ULONG maxRetry = 3;
     for (ULONG retry = 0; retry < maxRetry; ++retry)
     {
-        if (type < 0x10)
-        {
-            UsbBuildFeatureRequest(
-                urb,
-                function,
-                value,
-                index,
-                nullptr
-            );
-        }
-        else
-        {
-            UsbBuildVendorRequest(
-                urb,
-                function,
-                sizeof(_URB_CONTROL_VENDOR_OR_CLASS_REQUEST),
-                ((direction == 1) ? (USBD_SHORT_TRANSFER_OK | USBD_TRANSFER_DIRECTION_IN) : 0),
-                0,
-                request,
-                value,
-                index,
-                dataBuffer,
-                nullptr,
-                dataBufferLength,
-                nullptr
-            );
-        }
+        UsbBuildVendorRequest(
+            urb,
+            URB_FUNCTION_CLASS_INTERFACE,
+            sizeof(_URB_CONTROL_VENDOR_OR_CLASS_REQUEST),
+            isRead ? (USBD_SHORT_TRANSFER_OK | USBD_TRANSFER_DIRECTION_IN) : 0,
+            0,
+            NS_USBAudio0200::CUR,
+            value,
+            index,
+            dataBuffer,
+            nullptr,
+            dataBufferLength,
+            nullptr
+        );
 
-        //
-        // ince some devices may return incorrect responses when sending
-        // Vendor Requests in succession, an interval of 10 ms is required.
-        //
-        constexpr ULONGLONG requestInterval = 10ULL * 10000ULL;
-        const ULONGLONG     sinceLastRequest = KeQueryInterruptTime() - deviceContext->LastVendorRequestTime;
+        const ULONGLONG sinceLastRequest = KeQueryInterruptTime() - deviceContext->LastVendorRequestTime;
         if (sinceLastRequest < requestInterval)
         {
-            LARGE_INTEGER waitTime;
-            waitTime.QuadPart = -static_cast<LONGLONG>(requestInterval - sinceLastRequest);
-            KeDelayExecutionThread(KernelMode, FALSE, &waitTime);
+            sleep(requestInterval - sinceLastRequest);
         }
-
         deviceContext->LastVendorRequestTime = KeQueryInterruptTime();
 
-        if (requestTimeoutMs != 0)
+        status = SendUrbSyncWithTimeout(deviceContext, urb, timeoutMs);
+        if (NT_SUCCESS(status))
         {
-            status = SendUrbSyncWithTimeout(deviceContext, urb, requestTimeoutMs);
+            if (!babbled)
+            {
+                break;
+            }
+            // The device sent too much the last time. Let it settle and ask once more.
+            babbled = false;
+            sleep(100LL * 10000LL);
+            continue;
+        }
+
+        const USBD_STATUS urbStatus = urb->UrbControlVendorClassRequest.Hdr.Status;
+        TraceEvents(TRACE_LEVEL_ERROR, TRACE_CTRLREQUEST, "control request failed, read %d, value %04x, index %04x, Status %!STATUS! ,URB status 0x%x", isRead, value, index, status, urbStatus);
+        if (urbStatus == USBD_STATUS_STALL_PID)
+        {
+            break;
+        }
+        if (status != STATUS_DEVICE_BUSY)
+        {
+            deviceContext->ErrorStatistics->LogErrorOccurrence(ErrorStatus::VendorControlFailed, 0);
+        }
+        if ((status == STATUS_NO_SUCH_DEVICE) || (status == STATUS_DEVICE_DOES_NOT_EXIST))
+        {
+            break;
+        }
+        if (urbStatus == USBD_STATUS_BABBLE_DETECTED)
+        {
+            if (retry == maxRetry - 1)
+            {
+                status = STATUS_BUFFER_TOO_SMALL;
+                break;
+            }
+            babbled = true;
+            sleep(100LL * 10000LL);
+        }
+        else if (retry == 0)
+        {
+            timeoutMs = 1000;
         }
         else
         {
-            status = SendUrbSync(deviceContext, urb);
-        }
-
-        if (!NT_SUCCESS(status))
-        {
-            TraceEvents(TRACE_LEVEL_ERROR, TRACE_CTRLREQUEST, "Vendor control request failed, type %02x, request %02x, value %04x, index %04x, Status %!STATUS! ,URB status 0x%x", requestType, request, value, index, status, urb->UrbControlVendorClassRequest.Hdr.Status);
-            if (urb->UrbControlVendorClassRequest.Hdr.Status == USBD_STATUS_STALL_PID)
-            {
-                break;
-            }
-            if (status != STATUS_DEVICE_BUSY)
-            {
-                deviceContext->ErrorStatistics->LogErrorOccurrence(ErrorStatus::VendorControlFailed, 0);
-            }
-            if (status == STATUS_NO_SUCH_DEVICE || status == STATUS_DEVICE_DOES_NOT_EXIST)
-            {
-                break;
-            }
-            if (urb->UrbControlVendorClassRequest.Hdr.Status == USBD_STATUS_BABBLE_DETECTED)
-            {
-                if (retry == maxRetry - 1)
-                {
-                    status = STATUS_BUFFER_TOO_SMALL;
-                    break;
-                }
-                else
-                {
-                    LARGE_INTEGER sleepTime;
-                    sleepTime.QuadPart = -100LL * 10000LL;
-                    KeDelayExecutionThread(KernelMode, FALSE, &sleepTime);
-                    bubbleDetected = true;
-                    continue;
-                }
-            }
-            else
-            {
-                if (retry == 0)
-                {
-                    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CTRLREQUEST, "retry...");
-                    requestTimeoutMs = msTimeout;
-                }
-                else
-                {
-                    break;
-                }
-            }
-        }
-        if (NT_SUCCESS(status))
-        {
-            TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CTRLREQUEST, "Vendor control request success, type %02x, request %02x, value %04x, index %04x, Status %08x ,URB status %08x", requestType, request, value, index, status, urb->UrbControlVendorClassRequest.Hdr.Status);
-            if (bubbleDetected)
-            {
-                LARGE_INTEGER sleepTime;
-                sleepTime.QuadPart = -100LL * 10000LL;
-                KeDelayExecutionThread(KernelMode, FALSE, &sleepTime);
-                bubbleDetected = false;
-                continue;
-            }
-            if (dataLength != nullptr)
-            {
-                *dataLength = urb->UrbControlVendorClassRequest.TransferBufferLength;
-            }
-            if (retry != 0)
-            {
-                TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CTRLREQUEST, "retry succeed.");
-            }
             break;
         }
     }
-
-    return status;
-}
-
-// Layout 1 Parameter Block
-__drv_maxIRQL(PASSIVE_LEVEL)
-PAGED_CODE_SEG
-_Success_(NT_SUCCESS(return))
-static NTSTATUS GetCurrentSetting(
-    _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ UCHAR           interfaceNumber,
-    _In_ UCHAR           entityID,
-    _In_ ULONG           controlSelector,
-    _In_ UCHAR           channelNumber,
-    _Out_ UCHAR &        current
-)
-{
-    ULONG dataLength = 0;
-
-    PAGED_CODE();
-
-    RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-
-    current = 0;
-    NTSTATUS status = ControlRequest(
-        deviceContext,
-        UsbMakeBmRequestType(BMREQUEST_DEVICE_TO_HOST, BMREQUEST_CLASS, BMREQUEST_TO_INTERFACE),
-        NS_USBAudio0200::CUR,
-        (((USHORT)controlSelector) << 8) | channelNumber,
-        (((USHORT)entityID) << 8) | interfaceNumber,
-        &current,
-        sizeof(current),
-        &dataLength
-    );
-
-    return status;
-}
-
-// Layout 2 Parameter Block
-__drv_maxIRQL(PASSIVE_LEVEL)
-PAGED_CODE_SEG
-_Success_(NT_SUCCESS(return))
-static NTSTATUS GetCurrentSetting(
-    _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ UCHAR           interfaceNumber,
-    _In_ UCHAR           entityID,
-    _In_ ULONG           controlSelector,
-    _In_ UCHAR           channelNumber,
-    _Out_ ULONG &        current
-)
-{
-    ULONG dataLength = 0;
-    PAGED_CODE();
-
-    RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-
-    current = 0;
-
-    NTSTATUS status = ControlRequest(
-        deviceContext,
-        UsbMakeBmRequestType(BMREQUEST_DEVICE_TO_HOST, BMREQUEST_CLASS, BMREQUEST_TO_INTERFACE),
-        NS_USBAudio0200::CUR,
-        (((USHORT)controlSelector) << 8) | channelNumber,
-        (((USHORT)entityID) << 8) | interfaceNumber,
-        &current,
-        sizeof(current),
-        &dataLength
-    );
-
-    return status;
-}
-
-// Layout 1 Parameter Block
-__drv_maxIRQL(PASSIVE_LEVEL)
-PAGED_CODE_SEG
-static NTSTATUS SetCurrentSetting(
-    _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ UCHAR           interfaceNumber,
-    _In_ UCHAR           entityID,
-    _In_ ULONG           controlSelector,
-    _In_ UCHAR           channelNumber,
-    _In_ UCHAR           current
-)
-{
-    ULONG dataLength = 0;
-
-    PAGED_CODE();
-
-    RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-
-    NTSTATUS status = ControlRequest(
-        deviceContext,
-        UsbMakeBmRequestType(BMREQUEST_HOST_TO_DEVICE, BMREQUEST_CLASS, BMREQUEST_TO_INTERFACE),
-        NS_USBAudio0200::CUR,
-        (((USHORT)controlSelector) << 8) | channelNumber,
-        (((USHORT)entityID) << 8) | interfaceNumber,
-        &current,
-        sizeof(current),
-        &dataLength
-    );
-
-    return status;
-}
-
-// Layout 3 Parameter Block
-__drv_maxIRQL(PASSIVE_LEVEL)
-PAGED_CODE_SEG
-static NTSTATUS SetCurrentSetting(
-    _In_ PDEVICE_CONTEXT deviceContext,
-    _In_ UCHAR           interfaceNumber,
-    _In_ UCHAR           entityID,
-    _In_ ULONG           controlSelector,
-    _In_ UCHAR           channelNumber,
-    _In_ ULONG           current
-)
-{
-    ULONG dataLength = 0;
-
-    PAGED_CODE();
-
-    RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-
-    NTSTATUS status = ControlRequest(
-        deviceContext,
-        UsbMakeBmRequestType(BMREQUEST_HOST_TO_DEVICE, BMREQUEST_CLASS, BMREQUEST_TO_INTERFACE),
-        NS_USBAudio0200::CUR,
-        (((USHORT)controlSelector) << 8) | channelNumber,
-        (((USHORT)entityID) << 8) | interfaceNumber,
-        &current,
-        sizeof(current),
-        &dataLength
-    );
 
     return status;
 }
@@ -389,130 +134,69 @@ PAGED_CODE_SEG
 _Use_decl_annotations_
 NTSTATUS ControlRequestGetSampleFrequency(
     PDEVICE_CONTEXT deviceContext,
-    UCHAR           interfaceNumber,
-    UCHAR           entityID,
-    ULONG &         sampleRate
+    UCHAR           clockSourceID,
+    ULONG    &      sampleRate
 )
 {
     PAGED_CODE();
 
-    RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-
-    NTSTATUS status = GetCurrentSetting(
-        deviceContext,
-        interfaceNumber,
-        entityID,
-        NS_USBAudio0200::CS_SAM_FREQ_CONTROL,
-        0,
-        sampleRate
-    );
-
-    return status;
+    sampleRate = 0;
+    return ControlRequest(deviceContext, true, clockSourceID, NS_USBAudio0200::CS_SAM_FREQ_CONTROL, 0, &sampleRate, sizeof(sampleRate));
 }
 
 PAGED_CODE_SEG
 _Use_decl_annotations_
 NTSTATUS ControlRequestSetSampleFrequency(
     PDEVICE_CONTEXT deviceContext,
-    UCHAR           interfaceNumber,
-    UCHAR           entityID,
-    ULONG           desiredSampleRate
+    UCHAR           clockSourceID,
+    ULONG           sampleRate
 )
 {
     PAGED_CODE();
 
-    RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-
-    NTSTATUS status = SetCurrentSetting(
-        deviceContext,
-        interfaceNumber,
-        entityID,
-        NS_USBAudio0200::CS_SAM_FREQ_CONTROL,
-        0,
-        desiredSampleRate
-    );
-
-    return status;
+    return ControlRequest(deviceContext, false, clockSourceID, NS_USBAudio0200::CS_SAM_FREQ_CONTROL, 0, &sampleRate, sizeof(sampleRate));
 }
 
 PAGED_CODE_SEG
 _Use_decl_annotations_
 NTSTATUS ControlRequestGetClockSelector(
     PDEVICE_CONTEXT deviceContext,
-    UCHAR           interfaceNumber,
-    UCHAR           entityID,
-    UCHAR &         clockSelectorIndex
+    UCHAR           clockSelectorID,
+    UCHAR    &      clockSelectorIndex
 )
 {
     PAGED_CODE();
 
-    RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-
-    NTSTATUS status = GetCurrentSetting(
-        deviceContext,
-        interfaceNumber,
-        entityID,
-        NS_USBAudio0200::CX_CLOCK_SELECTOR_CONTROL,
-        0,
-        clockSelectorIndex
-    );
-
-    return status;
-}
-
-PAGED_CODE_SEG
-_Use_decl_annotations_
-NTSTATUS ControlRequestGetClockValid(
-    PDEVICE_CONTEXT deviceContext,
-    UCHAR           interfaceNumber,
-    UCHAR           clockSourceID,
-    bool &          isValid
-)
-{
-    UCHAR current = 0;
-
-    PAGED_CODE();
-
-    isValid = false;
-    RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-
-    NTSTATUS status = GetCurrentSetting(
-        deviceContext,
-        interfaceNumber,
-        clockSourceID,
-        NS_USBAudio0200::CS_CLOCK_VALID_CONTROL,
-        0,
-        current
-    );
-    if (NT_SUCCESS(status))
-    {
-        isValid = (current != 0);
-    }
-
-    return status;
+    clockSelectorIndex = 0;
+    return ControlRequest(deviceContext, true, clockSelectorID, NS_USBAudio0200::CX_CLOCK_SELECTOR_CONTROL, 0, &clockSelectorIndex, sizeof(clockSelectorIndex));
 }
 
 PAGED_CODE_SEG
 _Use_decl_annotations_
 NTSTATUS ControlRequestSetClockSelector(
     PDEVICE_CONTEXT deviceContext,
-    UCHAR           interfaceNumber,
-    UCHAR           entityID,
+    UCHAR           clockSelectorID,
     UCHAR           clockSelectorIndex
 )
 {
     PAGED_CODE();
 
-    RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
+    return ControlRequest(deviceContext, false, clockSelectorID, NS_USBAudio0200::CX_CLOCK_SELECTOR_CONTROL, 0, &clockSelectorIndex, sizeof(clockSelectorIndex));
+}
 
-    NTSTATUS status = SetCurrentSetting(
-        deviceContext,
-        interfaceNumber,
-        entityID,
-        NS_USBAudio0200::CX_CLOCK_SELECTOR_CONTROL,
-        0,
-        clockSelectorIndex
-    );
+PAGED_CODE_SEG
+_Use_decl_annotations_
+NTSTATUS ControlRequestGetClockValid(
+    PDEVICE_CONTEXT deviceContext,
+    UCHAR           clockSourceID,
+    bool     &      isValid
+)
+{
+    PAGED_CODE();
+
+    UCHAR current = 0;
+    const NTSTATUS status = ControlRequest(deviceContext, true, clockSourceID, NS_USBAudio0200::CS_CLOCK_VALID_CONTROL, 0, &current, sizeof(current));
+    isValid = NT_SUCCESS(status) ? (current != 0) : false;
 
     return status;
 }
@@ -521,34 +205,16 @@ PAGED_CODE_SEG
 _Use_decl_annotations_
 NTSTATUS ControlRequestGetMute(
     PDEVICE_CONTEXT deviceContext,
-    UCHAR           interfaceNumber,
-    UCHAR           entityID,
+    UCHAR           featureUnitID,
     UCHAR           channel,
-    bool &          mute
+    bool     &      mute
 )
 {
-    UCHAR current;
     PAGED_CODE();
 
-    RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-
-    NTSTATUS status = GetCurrentSetting(
-        deviceContext,
-        interfaceNumber,
-        entityID,
-        NS_USBAudio0200::FU_MUTE_CONTROL,
-        channel,
-        current
-    );
-
-    if (NT_SUCCESS(status))
-    {
-        mute = current ? true : false;
-    }
-    else
-    {
-        mute = true;
-    }
+    UCHAR current = 0;
+    const NTSTATUS status = ControlRequest(deviceContext, true, featureUnitID, NS_USBAudio0200::FU_MUTE_CONTROL, channel, &current, sizeof(current));
+    mute = NT_SUCCESS(status) ? (current != 0) : true;
 
     return status;
 }
@@ -557,26 +223,13 @@ PAGED_CODE_SEG
 _Use_decl_annotations_
 NTSTATUS ControlRequestSetMute(
     PDEVICE_CONTEXT deviceContext,
-    UCHAR           interfaceNumber,
-    UCHAR           entityID,
+    UCHAR           featureUnitID,
     UCHAR           channel,
     bool            mute
 )
 {
-    UCHAR current = mute ? 1 : 0;
-
     PAGED_CODE();
 
-    RETURN_NTSTATUS_IF_TRUE(deviceContext == nullptr, STATUS_INVALID_PARAMETER);
-
-    NTSTATUS status = SetCurrentSetting(
-        deviceContext,
-        interfaceNumber,
-        entityID,
-        NS_USBAudio0200::FU_MUTE_CONTROL,
-        channel,
-        current
-    );
-
-    return status;
+    UCHAR current = mute ? 1 : 0;
+    return ControlRequest(deviceContext, false, featureUnitID, NS_USBAudio0200::FU_MUTE_CONTROL, channel, &current, sizeof(current));
 }

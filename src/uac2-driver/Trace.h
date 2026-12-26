@@ -6,14 +6,6 @@
 // Further information: https://aka.ms/asio
 // ============================================================================
 
-/*++
-
-Module Name:
-
-Trace.h
-
---*/
-
 #pragma once
 
 #include <WppRecorder.h>
