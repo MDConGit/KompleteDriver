@@ -291,6 +291,9 @@ typedef struct _DEVICE_CONTEXT
     ULONG Ka6FeedbackLast; // latest speed report, samples per microframe in 16.16 format
     ULONG Ka6FeedbackMin;
     ULONG Ka6FeedbackMax;
+    ULONG Ka6DeviceRate; // Hz, counted from the input over a second
+    ULONG Ka6DeviceRateMin;
+    ULONG Ka6DeviceRateMax;
     WDFMEMORY     Ka6CaptureMemory; // test aid: records channel 1 of what is sent to the device
     volatile LONG Ka6CaptureActive;
     ULONG         Ka6CaptureCount;

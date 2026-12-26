@@ -702,6 +702,7 @@ class StreamObject
     LONGLONG m_ka6DriftStart{0};
     ULONG    m_ka6DriftCount{0};
     ULONG    m_ka6DriftWindows{0};
+    ULONG    m_ka6RateSeconds{0};
 
     ULONG m_inputLastProcessedIrpIndex{0};
     ULONG m_outputLastProcessedIrpIndex{0};

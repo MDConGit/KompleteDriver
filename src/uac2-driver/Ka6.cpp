@@ -482,12 +482,10 @@ VOID Ka6EvtStreamStatsProcessRequest(
         stats.DropoutClient = deviceContext->ErrorStatistics->GetErrorCount(ErrorStatus::DropoutDetectedLongClientProcessingTime);
         stats.IllegalBusTime = deviceContext->ErrorStatistics->GetErrorCount(ErrorStatus::IllegalBusTime);
 
-        // 16.16 samples per microframe, 8000 microframes a second.
-        auto toHz = [](ULONG feedback) { return static_cast<ULONG>((static_cast<ULONGLONG>(feedback) * 8000) >> 16); };
         stats.DriverRate = deviceContext->Ka6DriverRate;
-        stats.DeviceRate = toHz(deviceContext->Ka6FeedbackLast);
-        stats.DeviceRateMin = toHz(deviceContext->Ka6FeedbackMin);
-        stats.DeviceRateMax = toHz(deviceContext->Ka6FeedbackMax);
+        stats.DeviceRate = deviceContext->Ka6DeviceRate;
+        stats.DeviceRateMin = deviceContext->Ka6DeviceRateMin;
+        stats.DeviceRateMax = deviceContext->Ka6DeviceRateMax;
 
         stats.FifoUnderrun = deviceContext->Ka6FifoUnderrun;
         stats.FifoOverrun = deviceContext->Ka6FifoOverrun;

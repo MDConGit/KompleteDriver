@@ -1153,7 +1153,12 @@ void TransferObject::CompensateNonFeedbackOutput(
 {
     if (m_presendSamples != 0)
     {
-        m_streamObject->AddCompensateSamples((LONG)transferredSamplesInThisIrp - (LONG)m_presendSamples);
+        const LONG difference = static_cast<LONG>(transferredSamplesInThisIrp) - static_cast<LONG>(m_presendSamples);
+        const LONG most = static_cast<LONG>(m_numIsoPackets);
+        if ((difference >= -most) && (difference <= most)) // more than that is a transfer that was partly empty while the stream started
+        {
+            m_streamObject->AddCompensateSamples(difference);
+        }
         m_presendSamples = 0;
     }
 }

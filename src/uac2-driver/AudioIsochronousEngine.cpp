@@ -974,7 +974,8 @@ NTSTATUS AudioIsochronousEngine::StartIsoStream()
 
     for (ULONG i = 0; i < m_audioStreamPropertySet.InternalParameters.MaxIrpNumber; i++)
     {
-        if (m_feedbackInterfaceAndPipe.Pipe != nullptr)
+        // The input shows the speed of the KA6 exactly, so its speed reports are only needed without input. Each would cost an interrupt.
+        if ((m_feedbackInterfaceAndPipe.Pipe != nullptr) && (m_inputInterfaceAndPipe.Pipe == nullptr))
         {
             status = StartTransfer(m_streamObject, i, IsoDirection::Feedback);
             RETURN_NTSTATUS_IF_FAILED(status);

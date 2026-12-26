@@ -572,6 +572,13 @@ bool StreamObject::CalculateSampleRate(
         InterlockedExchangeAdd(nextMeasureFrames, packetsPerSec);
         LONG bytesOneSec = InterlockedExchange(bytesLastOneSec, 0);
         measuredSampleRate = bytesOneSec / bytesPerBlock;
+        if (input && (++m_ka6RateSeconds > 2)) // the stream is still settling in the first ones
+        {
+            m_deviceContext->Ka6DriverRate = m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SampleRate;
+            m_deviceContext->Ka6DeviceRate = measuredSampleRate;
+            m_deviceContext->Ka6DeviceRateMin = (m_deviceContext->Ka6DeviceRateMin == 0) ? measuredSampleRate : min(m_deviceContext->Ka6DeviceRateMin, measuredSampleRate);
+            m_deviceContext->Ka6DeviceRateMax = max(m_deviceContext->Ka6DeviceRateMax, measuredSampleRate);
+        }
     }
     return updated;
 }
@@ -610,6 +617,12 @@ StreamObject::CalculateTransferSizeAndSetURB(
         if (requiredSamples != 0)
         {
             m_inputTransferObject[irpIndex]->SetFeedbackSamples(0);
+        }
+        // While the stream starts, a transfer can be partly empty. The output must not copy that.
+        const LONGLONG nominal = static_cast<LONGLONG>(m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SampleRate) * m_audioIsochronousEngine->GetAudioStreamPropertySet().ClassicFramesPerIrp / 1000;
+        if ((requiredSamples < nominal - static_cast<LONG>(numPackets)) || (requiredSamples > nominal + static_cast<LONG>(numPackets)))
+        {
+            requiredSamples = 0;
         }
     }
 
@@ -1424,7 +1437,7 @@ void StreamObject::Ka6CheckDrift(ULONG samples)
     WdfSpinLockAcquire(m_positionSpinLock);
     m_ka6OutSamples += samples;
     ++m_ka6OutTransfers;
-    if (((m_streamStatus & toInt(c_ioStable)) == (ULONG)toInt(c_ioStable)) && m_feedbackStable)
+    if (Ka6IsSteady())
     {
         m_ka6DriftSum += (m_ka6OutSamples - m_ka6InSamples) * 1000 - (m_ka6OutTransfers - m_ka6InTransfers) * perTransfer;
         if (++m_ka6DriftCount == c_window)
