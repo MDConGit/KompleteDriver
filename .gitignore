@@ -28,3 +28,7 @@
 # Executables and Installers
 *.exe
 *.msi
+
+# Test programs and recordings
+/tools/out/
+*.f64

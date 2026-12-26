@@ -1,6 +1,6 @@
-# Komplete Audio 6 driver
+# KompleteDriver
 
-A Windows 11 (x64) driver for the Native Instruments Komplete Audio 6 Mk1 (USB `17CC:1001`), made for short delay. It is an independent project, not made or supported by Native Instruments or Microsoft.
+An unofficial Windows 11 (x64) driver for the Native Instruments Komplete Audio 6 Mk1 (USB `17CC:1001`), made for short delay. It is an independent project, not made or supported by Native Instruments or Microsoft.
 
 - Low delay in ordinary Windows programs, without ASIO
 - An ASIO driver for music programs
@@ -19,7 +19,13 @@ Measured in and back out through a cable, at 96 kHz on one PC:
 
 ## State
 
-The driver is not signed by Microsoft, so Windows only loads it with driver signature enforcement switched off. Some games with anti-cheat may refuse to run while it is loaded or enforcement is off.
+Early, and tested on one PC with one KA6. The Mk2 has not been tried.
+
+- **Windows will not load it normally.** The driver has no Microsoft signature, so it only loads with driver signature enforcement switched off. There are no ready-made downloads.
+- Games with anti-cheat may refuse to run while enforcement is off.
+- It is a kernel driver, so a bug can crash Windows. Save your work before trying it.
+- The lowest settings leave very little spare time. If you hear clicks, raise the send delay in the control panel.
+- MIDI and S/PDIF are written but have not been tested with real signals.
 
 ## Parts
 
@@ -31,17 +37,16 @@ The driver is not signed by Microsoft, so Windows only loads it with driver sign
 | `src/ka6-panel` | The control panel, and the helper that keeps Windows' delay low |
 | `src/ka6-package` | The INF file and the install scripts |
 | `src/shared` | Definitions that several parts use |
+| `tools` | Test programs: round trip delay, stress tests, settings and counters |
+| `docs/usb-notes.md` | How the KA6 is controlled over USB |
 
 ## Building
 
-You need Visual Studio 2022 with C++ and the Windows Driver Kit (10.0.26100). Restore the NuGet packages, which are only the Windows Implementation Library, then build `Release` `x64` of:
+You need Visual Studio 2022 with C++ and the Windows Driver Kit (10.0.26100). Then run `build.cmd`. It downloads one NuGet package, the Windows Implementation Library, and builds everything for x64.
 
-1. `src/uac2-driver/USBAudioAcxDriver.sln`
-2. `src/uac2-asio/USBAsio.sln`
-3. `src/ka6-midi/Ka6Midi.vcxproj`
-4. `src/ka6-panel/build.cmd`
+The results are in `src/vsfiles/out` and `tools/out`. Nothing is signed or installed. The Steinberg ASIO SDK is not needed: `src/uac2-asio/AsioInterface.h` describes the interface.
 
-The results are in `src/vsfiles/out`. The Steinberg ASIO SDK is not needed: `src/uac2-asio/AsioInterface.h` describes the interface.
+`src/ka6-package/install.ps1` installs a finished package. It expects the driver files next to it in `driver`, and the ASIO driver and control panel in `app`. `uninstall.ps1` removes it all again.
 
 ## Credits and licence
 

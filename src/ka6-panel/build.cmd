@@ -1,6 +1,6 @@
 @echo off
 rem Builds Ka6Panel.exe, and Ka6PanelDemo.exe with a made-up device.
-call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1
+where cl >nul 2>&1 || call "%~dp0..\..\vsenv.cmd" || exit /b 1
 cd /d %~dp0
 set O=%~dp0..\vsfiles\out\Ka6Panel\x64\Release
 if not exist %O%\demo mkdir %O%\demo
