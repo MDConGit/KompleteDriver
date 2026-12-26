@@ -46,6 +46,36 @@ constexpr Box  c_Boxes[] = {
     {IDC_TAB_DIAGNOSTICS, {272, 160, 453, 223}, L"Information"},
 };
 
+// Draws off screen and shows the result in one go, so that nothing flickers. Positions stay the same.
+class Canvas
+{
+  public:
+    Canvas(HDC screen, const RECT & area) : m_buffer(BeginBufferedPaint(screen, &area, BPBF_COMPATIBLEBITMAP, nullptr, &m_dc))
+    {
+        if (!m_buffer)
+        {
+            m_dc = screen;
+        }
+        m_saved = SaveDC(m_dc);
+    }
+    ~Canvas()
+    {
+        RestoreDC(m_dc, m_saved);
+        if (m_buffer)
+        {
+            EndBufferedPaint(m_buffer, TRUE);
+        }
+    }
+    Canvas(const Canvas &) = delete;
+    Canvas & operator=(const Canvas &) = delete;
+    operator HDC() const { return m_dc; }
+
+  private:
+    HDC          m_dc{};
+    HPAINTBUFFER m_buffer{};
+    int          m_saved{};
+};
+
 RECT Place(HWND window, RECT units)
 {
     MapDialogRect(window, &units);
@@ -138,10 +168,20 @@ int TabOf(int id)
     }
 }
 LRESULT CALLBACK ListProc(HWND list, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR);
+
+// Everything draws its own background, so Windows need not wipe it first.
+LRESULT CALLBACK NoEraseProc(HWND control, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR)
+{
+    return (message == WM_ERASEBKGND) ? TRUE : DefSubclassProc(control, message, wParam, lParam);
+}
 } // namespace
 
 void SetUpLists(HWND window)
 {
+    for (HWND control = GetWindow(window, GW_CHILD); control; control = GetWindow(control, GW_HWNDNEXT))
+    {
+        SetWindowSubclass(control, NoEraseProc, 2, 0);
+    }
     const int height = Place(window, {0, 0, 0, 12}).bottom; // like the boxes with values
     for (int id : {IDC_RATE, IDC_BUFFER, IDC_USB, IDC_EARLY, IDC_FAST, IDC_WINDOWS})
     {
@@ -173,15 +213,11 @@ void SetMessageKind(HWND window, MessageKind kind)
     }
 }
 
-// Drawn off screen and copied in one go, so nothing flickers.
 void PaintPanel(HWND window, HDC screen)
 {
     RECT all;
     GetClientRect(window, &all);
-    HDC       dc = CreateCompatibleDC(screen);
-    HBITMAP   bitmap = CreateCompatibleBitmap(screen, all.right, all.bottom);
-    const int saved = SaveDC(dc);
-    SelectObject(dc, bitmap);
+    const Canvas dc(screen, all);
     SetDCBrushColor(dc, c_Back);
     FillRect(dc, &all, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
 
@@ -209,10 +245,6 @@ void PaintPanel(HWND window, HDC screen)
     Fill(dc, message, problem ? c_Problem : c_Fine, problem ? c_ProblemLine : c_FineLine);
     message.right = Place(window, {0, 0, 108, 0}).right;
     Text(window, dc, message, problem ? L"!" : L"\x2713", Gdiplus::StringAlignmentCenter);
-    BitBlt(screen, 0, 0, all.right, all.bottom, dc, 0, 0, SRCCOPY);
-    RestoreDC(dc, saved);
-    DeleteObject(bitmap);
-    DeleteDC(dc);
 }
 
 namespace
@@ -220,33 +252,32 @@ namespace
 void DrawTab(const DRAWITEMSTRUCT & item)
 {
     const bool selected = (static_cast<int>(item.CtlID) == s_Tab);
-    const int  saved = SaveDC(item.hDC);
+    const Canvas dc(item.hDC, item.rcItem);
     wchar_t    text[40];
     GetWindowTextW(item.hwndItem, text, ARRAYSIZE(text));
     RECT r = item.rcItem;
-    SetDCBrushColor(item.hDC, c_Back);
-    FillRect(item.hDC, &r, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+    SetDCBrushColor(dc, c_Back);
+    FillRect(dc, &r, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
     if (!selected) // the page's edge passes behind the closed tabs
     {
         const HWND window = GetParent(item.hwndItem);
         const int  edge = Place(window, c_PagePlace).left - Place(window, c_HeaderPlace).left;
         const RECT line{edge, r.top, edge + 1, r.bottom}, page{edge + 1, r.top, r.right, r.bottom};
-        SetDCBrushColor(item.hDC, c_Line);
-        FillRect(item.hDC, &line, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
-        SetDCBrushColor(item.hDC, c_Page);
-        FillRect(item.hDC, &page, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+        SetDCBrushColor(dc, c_Line);
+        FillRect(dc, &line, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+        SetDCBrushColor(dc, c_Page);
+        FillRect(dc, &page, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
     }
     r.right += selected ? 6 : -4; // the open tab runs into its page
-    Fill(item.hDC, r, selected ? c_Page : c_Back, c_Line);
+    Fill(dc, r, selected ? c_Page : c_Back, c_Line);
     r.left += (r.bottom - r.top) / 3;
-    Text(item.hwndItem, item.hDC, r, text, Gdiplus::StringAlignmentNear);
+    Text(item.hwndItem, dc, r, text, Gdiplus::StringAlignmentNear);
     if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT))
     {
         RECT focus = item.rcItem;
         InflateRect(&focus, -4, -4);
-        DrawFocusRect(item.hDC, &focus);
+        DrawFocusRect(dc, &focus);
     }
-    RestoreDC(item.hDC, saved);
 }
 
 // One bar for each result, green, amber or red. The lines are at 1 and 2 ms, the top is 3 ms.
@@ -256,10 +287,7 @@ void DrawGraph(const DRAWITEMSTRUCT & item)
     const TestResults test = GetTestResults();
     const RECT        r = item.rcItem;
     const int         height = r.bottom - r.top, width = r.right - r.left;
-    HDC               dc = CreateCompatibleDC(item.hDC);
-    HBITMAP           bitmap = CreateCompatibleBitmap(item.hDC, width, height);
-    const int         saved = SaveDC(dc);
-    SelectObject(dc, bitmap);
+    const Canvas      dc(item.hDC, r);
     const HBRUSH brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
     const RECT   all{0, 0, width, height};
     SetDCBrushColor(dc, c_Page);
@@ -279,10 +307,6 @@ void DrawGraph(const DRAWITEMSTRUCT & item)
         SetDCBrushColor(dc, c_Bar);
         FillRect(dc, &line, brush);
     }
-    BitBlt(item.hDC, r.left, r.top, width, height, dc, 0, 0, SRCCOPY);
-    RestoreDC(dc, saved);
-    DeleteObject(bitmap);
-    DeleteDC(dc);
 }
 
 const wchar_t * ListText(HWND list, UINT line, wchar_t (&text)[100])
@@ -300,17 +324,16 @@ void DrawLabel(const DRAWITEMSTRUCT & item)
     const int id = static_cast<int>(item.CtlID);
     wchar_t   text[300];
     GetWindowTextW(item.hwndItem, text, ARRAYSIZE(text));
+    const Canvas dc(item.hDC, item.rcItem);
     if (IsValue(id))
     {
-        const int saved = SaveDC(item.hDC);
-        Paint(item.hDC, item.rcItem, c_Page);
-        Fill(item.hDC, item.rcItem, c_Page, c_Bar);
-        RestoreDC(item.hDC, saved);
-        Text(item.hwndItem, item.hDC, item.rcItem, text, Gdiplus::StringAlignmentCenter);
+        Paint(dc, item.rcItem, c_Page);
+        Fill(dc, item.rcItem, c_Page, c_Bar);
+        Text(item.hwndItem, dc, item.rcItem, text, Gdiplus::StringAlignmentCenter);
         return;
     }
-    Paint(item.hDC, item.rcItem, (id != IDC_STATUS) ? c_Page : (s_Message == MessageKind::Problem) ? c_Problem : c_Fine);
-    Text(item.hwndItem, item.hDC, item.rcItem, text, Gdiplus::StringAlignmentNear);
+    Paint(dc, item.rcItem, (id != IDC_STATUS) ? c_Page : (s_Message == MessageKind::Problem) ? c_Problem : c_Fine);
+    Text(item.hwndItem, dc, item.rcItem, text, Gdiplus::StringAlignmentNear);
 }
 
 // Only the lines of an open list. The closed box is drawn by PaintList.
@@ -322,8 +345,9 @@ void DrawListItem(const DRAWITEMSTRUCT & item)
         return;
     }
     wchar_t text[100];
-    Paint(item.hDC, item.rcItem, (item.itemState & ODS_SELECTED) ? c_Hot : c_Page);
-    Text(item.hwndItem, item.hDC, item.rcItem, ListText(item.hwndItem, item.itemID, text), Gdiplus::StringAlignmentCenter);
+    const Canvas dc(item.hDC, item.rcItem);
+    Paint(dc, item.rcItem, (item.itemState & ODS_SELECTED) ? c_Hot : c_Page);
+    Text(item.hwndItem, dc, item.rcItem, ListText(item.hwndItem, item.itemID, text), Gdiplus::StringAlignmentCenter);
 }
 
 // A flat box with the chosen line in the middle and a small arrow.
@@ -333,38 +357,33 @@ void PaintList(HWND list)
     HDC         screen = BeginPaint(list, &paint);
     RECT        all;
     GetClientRect(list, &all);
-    HDC        dc = CreateCompatibleDC(screen);
-    HBITMAP    bitmap = CreateCompatibleBitmap(screen, all.right, all.bottom);
-    const int  saved = SaveDC(dc);
     const bool enabled = IsWindowEnabled(list) != FALSE;
     const bool open = SendMessageW(list, CB_GETDROPPEDSTATE, 0, 0) != 0;
     const bool active = enabled && (open || (s_HotList == list) || (GetFocus() == list));
-    SelectObject(dc, bitmap);
-    Paint(dc, all, c_Page);
-    Fill(dc, all, !enabled ? c_Back : (open || (s_HotList == list)) ? c_Hot : c_Page, active ? c_Line : c_ListLine);
+    {
+        const Canvas dc(screen, all);
+        Paint(dc, all, c_Page);
+        Fill(dc, all, !enabled ? c_Back : (open || (s_HotList == list)) ? c_Hot : c_Page, active ? c_Line : c_ListLine);
 
-    wchar_t   text[100];
-    const int chosen = static_cast<int>(SendMessageW(list, CB_GETCURSEL, 0, 0));
-    const int size = MulDiv(4, GetDpiForWindow(list), 96), x = all.right - 3 * size, y = (all.bottom - size) / 2;
-    RECT      place = all;
-    place.right = x - size;
-    place.left = all.right - place.right; // so that the text is in the middle of the box
-    if (chosen >= 0)
-    {
-        Text(list, dc, place, ListText(list, chosen, text), Gdiplus::StringAlignmentCenter, enabled ? c_Ink : c_Off);
+        wchar_t   text[100];
+        const int chosen = static_cast<int>(SendMessageW(list, CB_GETCURSEL, 0, 0));
+        const int size = MulDiv(4, GetDpiForWindow(list), 96), x = all.right - 3 * size, y = (all.bottom - size) / 2;
+        RECT      place = all;
+        place.right = x - size;
+        place.left = all.right - place.right; // so that the text is in the middle of the box
+        if (chosen >= 0)
+        {
+            Text(list, dc, place, ListText(list, chosen, text), Gdiplus::StringAlignmentCenter, enabled ? c_Ink : c_Off);
+        }
+        {
+            Gdiplus::Graphics graphics(dc);
+            graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+            const COLORREF            colour = enabled ? c_Ink : c_Off;
+            const Gdiplus::SolidBrush brush(Gdiplus::Color(GetRValue(colour), GetGValue(colour), GetBValue(colour)));
+            const Gdiplus::Point      arrow[] = {{x - size, y}, {x + size, y}, {x, y + size}};
+            graphics.FillPolygon(&brush, arrow, 3);
+        }
     }
-    {
-        Gdiplus::Graphics graphics(dc);
-        graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        const COLORREF            colour = enabled ? c_Ink : c_Off;
-        const Gdiplus::SolidBrush brush(Gdiplus::Color(GetRValue(colour), GetGValue(colour), GetBValue(colour)));
-        const Gdiplus::Point      arrow[] = {{x - size, y}, {x + size, y}, {x, y + size}};
-        graphics.FillPolygon(&brush, arrow, 3);
-    }
-    BitBlt(screen, 0, 0, all.right, all.bottom, dc, 0, 0, SRCCOPY);
-    RestoreDC(dc, saved);
-    DeleteObject(bitmap);
-    DeleteDC(dc);
     EndPaint(list, &paint);
 }
 
@@ -385,11 +404,15 @@ LRESULT CALLBACK ListProc(HWND list, UINT message, WPARAM wParam, LPARAM lParam,
             TrackMouseEvent(&track);
             InvalidateRect(list, nullptr, FALSE);
         }
-        break;
+        if ((wParam & MK_LBUTTON) || SendMessageW(list, CB_GETDROPPEDSTATE, 0, 0))
+        {
+            break;
+        }
+        return 0; // Windows would draw its own highlight first
     case WM_MOUSELEAVE:
         s_HotList = nullptr;
         InvalidateRect(list, nullptr, FALSE);
-        break;
+        return 0;
     case WM_SETFOCUS:
     case WM_KILLFOCUS:
     case WM_ENABLE:
@@ -397,8 +420,18 @@ LRESULT CALLBACK ListProc(HWND list, UINT message, WPARAM wParam, LPARAM lParam,
     case WM_LBUTTONDOWN:
     case WM_LBUTTONUP:
     {
+        // Windows draws by itself here, so not until it is done.
+        const bool visible = IsWindowVisible(list) != FALSE;
+        if (visible)
+        {
+            DefSubclassProc(list, WM_SETREDRAW, FALSE, 0);
+        }
         const LRESULT result = DefSubclassProc(list, message, wParam, lParam);
-        InvalidateRect(list, nullptr, FALSE); // over anything that Windows drew by itself
+        if (visible)
+        {
+            DefSubclassProc(list, WM_SETREDRAW, TRUE, 0);
+        }
+        InvalidateRect(list, nullptr, FALSE);
         return result;
     }
     }
@@ -445,29 +478,30 @@ LRESULT DrawButton(const NMCUSTOMDRAW & draw)
     wchar_t text[100];
     GetWindowTextW(button, text, ARRAYSIZE(text));
     RECT   r = draw.rc;
+    const Canvas dc(draw.hdc, draw.rc);
     HTHEME theme = OpenThemeData(button, L"Button");
-    Paint(draw.hdc, r, c_Page);
+    Paint(dc, r, c_Page);
     if (push)
     {
-        DrawThemeBackground(theme, draw.hdc, BP_PUSHBUTTON, state, &r, nullptr);
-        Text(button, draw.hdc, r, text, Gdiplus::StringAlignmentCenter, disabled ? c_Off : c_Ink);
+        DrawThemeBackground(theme, dc, BP_PUSHBUTTON, state, &r, nullptr);
+        Text(button, dc, r, text, Gdiplus::StringAlignmentCenter, disabled ? c_Off : c_Ink);
     }
     else
     {
         const int part = radio ? BP_RADIOBUTTON : BP_CHECKBOX;
         SIZE      size{13, 13};
-        GetThemePartSize(theme, draw.hdc, part, state, nullptr, TS_DRAW, &size);
+        GetThemePartSize(theme, dc, part, state, nullptr, TS_DRAW, &size);
         const int  top = (r.top + r.bottom - size.cy) / 2;
         const RECT box{r.left, top, r.left + size.cx, top + size.cy};
-        DrawThemeBackground(theme, draw.hdc, part, state, &box, nullptr);
+        DrawThemeBackground(theme, dc, part, state, &box, nullptr);
         r.left = box.right + size.cx / 3;
-        Text(button, draw.hdc, r, text, Gdiplus::StringAlignmentNear, disabled ? c_Off : c_Ink);
+        Text(button, dc, r, text, Gdiplus::StringAlignmentNear, disabled ? c_Off : c_Ink);
     }
     CloseThemeData(theme);
     if ((draw.uItemState & CDIS_FOCUS) && !(SendMessageW(button, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))
     {
         InflateRect(&r, push ? -4 : 0, push ? -4 : 0);
-        DrawFocusRect(draw.hdc, &r);
+        DrawFocusRect(dc, &r);
     }
     return CDRF_SKIPDEFAULT;
 }
@@ -475,10 +509,12 @@ LRESULT DrawButton(const NMCUSTOMDRAW & draw)
 bool StartLook()
 {
     Gdiplus::GdiplusStartupInput input;
+    BufferedPaintInit();
     return Gdiplus::GdiplusStartup(&s_Gdiplus, &input, nullptr) == Gdiplus::Ok;
 }
 
 void StopLook()
 {
     Gdiplus::GdiplusShutdown(s_Gdiplus);
+    BufferedPaintUnInit();
 }
