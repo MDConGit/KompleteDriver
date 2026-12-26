@@ -1155,11 +1155,6 @@ NTSTATUS AudioIsochronousEngine::ProcessTransferIn(
 
     transferObject->CompensateNonFeedbackOutput(transferredSamplesInThisIrp);
 
-    if (NT_SUCCESS(status))
-    {
-        streamObject->WakeupMixingEngineThread();
-    }
-
     return status;
 }
 
@@ -1195,11 +1190,6 @@ NTSTATUS AudioIsochronousEngine::ProcessTransferOut(
         // streamObject.
         streamObject->UpdateCompletedPacket(FALSE, transferObject->GetIndex(), transferObject->GetNumberOfPacketsInThisIrp());
         streamObject->SetOutputStable();
-    }
-
-    if (NT_SUCCESS(status))
-    {
-        streamObject->WakeupMixingEngineThread();
     }
 
     return status;
@@ -1418,6 +1408,10 @@ bool AudioIsochronousEngine::IsoRequestCompletionRoutine(
             if (transferObject->GetDirection() == IsoDirection::Out)
             {
                 streamObject->SetOutputStreaming(transferObject->GetIndex());
+            }
+            if (transferObject->GetDirection() != IsoDirection::Feedback)
+            {
+                streamObject->Ka6WakeWhenBothDone();
             }
 
             // The processing above reads the URB, so the request is made ready to be sent again only now.

@@ -248,7 +248,7 @@ class StreamObject
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
     void
-    WakeupMixingEngineThread();
+    Ka6WakeWhenBothDone();
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
@@ -383,7 +383,7 @@ class StreamObject
     PAGED_CODE_SEG
     NTSTATUS Wait();
 
-    __drv_maxIRQL(PASSIVE_LEVEL)
+    __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
     StreamStatuses GetStreamStatuses(
         _Out_ bool & isProcessIo

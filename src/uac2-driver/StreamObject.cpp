@@ -778,9 +778,13 @@ void StreamObject::TerminateMixingEngineThread()
 
 _Use_decl_annotations_
 NONPAGED_CODE_SEG
-void StreamObject::WakeupMixingEngineThread()
+void StreamObject::Ka6WakeWhenBothDone()
 {
-    if (m_mixingEngineThread != nullptr)
+    // The thread only moves audio once the input and the output transfer of the same millisecond are finished, so the first of the two
+    // would wake it for nothing. Call this after the index of the finished transfer is stored, or the thread can miss it.
+    bool isProcessIo = false;
+    (void)GetStreamStatuses(isProcessIo);
+    if (isProcessIo && (m_mixingEngineThread != nullptr))
     {
         m_mixingEngineThread->WakeUp();
     }

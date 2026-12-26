@@ -951,7 +951,7 @@ ULONG TransferObject::Ka6TakeEarlyPackets(bool takeLast, ULONGLONG startQpc)
     if (takeLast && (usable > m_ka6EarlyCount))
     {
         // Only one or two samples of the newest packet can still be on their way, which takes about 1 us on the bus.
-        KeStallExecutionProcessor(5);
+        KeStallExecutionProcessor(2);
     }
     WdfSpinLockAcquire(m_spinLock);
     const ULONG tail = Ka6GetMarkOffset();

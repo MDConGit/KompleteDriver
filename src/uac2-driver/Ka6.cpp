@@ -616,7 +616,7 @@ void Ka6RecordWrite(PDEVICE_CONTEXT deviceContext, ULONG startFrame, ULONG packe
     {
         ++deviceContext->Ka6FramePhaseUs; // follow the drift between the two clocks
     }
-    if ((age < 1024) || (age % 8 == 0))
+    if ((age < 1024) || (age % 64 == 0))
     {
         const ULONG    frame = GetCurrentFrame(deviceContext);
         const LONGLONG readUs = static_cast<LONGLONG>(USBAudioAcxDriverStreamGetCurrentTimeUs(deviceContext, nullptr));
