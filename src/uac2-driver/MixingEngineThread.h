@@ -125,6 +125,8 @@ class MixingEngineThread : public WorkerThread
     ULONG m_classicFramesPerIrp{1};
 
     KAFFINITY      m_ka6FastCores{0};
+    KAFFINITY      m_ka6RecentCores[4]{}; // the last ones used for watching
+    ULONG          m_ka6CoreChanges{0};
     GROUP_AFFINITY m_ka6OldAffinity{};
     ULONGLONG      m_ka6ChangeCoreUs{0}; // when to move to another core. 0: not watching
     bool           m_ka6HasShortPause{false};

@@ -199,7 +199,7 @@ _Use_decl_annotations_
 PAGED_CODE_SEG
 bool MixingEngineThread::Ka6PrepareWatch()
 {
-    constexpr ULONG c_fewestCores = 4;
+    constexpr ULONG c_fewestCores = ARRAYSIZE(m_ka6RecentCores);
     ULONG           length = 0;
     ULONG           coreCount = 0;
     UCHAR           fastest = 0;
@@ -251,7 +251,8 @@ bool MixingEngineThread::Ka6PrepareWatch()
     return coreCount >= c_fewestCores;
 }
 
-// The thread has the highest priority, so whatever is tied to its core has to wait. Never stay on one for long.
+// The thread has the highest priority, so whatever is tied to its core has to wait. Never stay on one for long, and leave out the last few:
+// when all are busy, Windows would keep choosing the same two.
 _Use_decl_annotations_
 PAGED_CODE_SEG
 void MixingEngineThread::Ka6ChangeCore()
@@ -268,10 +269,19 @@ void MixingEngineThread::Ka6ChangeCore()
         return;
     }
     KeGetCurrentProcessorNumberEx(&current);
-    others.Mask = m_ka6FastCores;
     if (current.Group == 0)
     {
-        others.Mask &= ~(static_cast<KAFFINITY>(1) << current.Number);
+        m_ka6RecentCores[m_ka6CoreChanges++ % ARRAYSIZE(m_ka6RecentCores)] = static_cast<KAFFINITY>(1) << current.Number;
+    }
+    others.Mask = m_ka6FastCores;
+    for (ULONG age = 1; age <= min(m_ka6CoreChanges, ARRAYSIZE(m_ka6RecentCores)); ++age)
+    {
+        const KAFFINITY left = others.Mask & ~m_ka6RecentCores[(m_ka6CoreChanges - age) % ARRAYSIZE(m_ka6RecentCores)];
+        if (left == 0)
+        {
+            break; // with few cores, use the one that was left longest ago
+        }
+        others.Mask = left;
     }
     KeSetSystemGroupAffinityThread(&others, (m_ka6ChangeCoreUs == 0) ? &m_ka6OldAffinity : nullptr); // Windows picks an idle one if it can
     m_ka6ChangeCoreUs = nowUs + c_stayUs;
