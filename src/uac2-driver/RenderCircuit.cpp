@@ -284,8 +284,6 @@ Return Value:
 
     PAGED_CODE();
 
-    // TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Entry");
-
     auto retrieveNameScope = wil::scope_exit([&]() {
         if (memory != nullptr)
         {
@@ -328,8 +326,6 @@ Return Value:
         }
     }
 
-    // TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Exit");
-
     return status;
 }
 
@@ -339,7 +335,6 @@ VOID CodecR_EvtCircuitCleanup(
 )
 {
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Entry");
 
     ACXCIRCUIT circuit = (ACXCIRCUIT)Object;
 
@@ -353,8 +348,6 @@ VOID CodecR_EvtCircuitCleanup(
         circuitContext->AudioIsochronousEngine = nullptr;
     }
     circuitContext->NumOfDevices = 0;
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Exit");
 }
 
 PAGED_CODE_SEG
@@ -401,7 +394,6 @@ Return Value:
     ACXCIRCUIT renderCircuit = nullptr;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Entry");
 
     //
     // Create a render circuit associated with this child device.
@@ -409,8 +401,6 @@ Return Value:
     RETURN_NTSTATUS_IF_FAILED(CodecR_CreateRenderCircuit(Device, ComponentGuid, CircuitName, AudioIsochronousEngine, AudioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SupportedSampleRate /* & GetSampleRateMask(AudioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SampleRate) */, &renderCircuit));
 
     AudioIsochronousEngine->SetRenderCircuit(renderCircuit);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Exit");
 
     return status;
 }
@@ -445,7 +435,6 @@ Return Value:
     CODEC_CIRCUIT_CONTEXT * circuitContext = nullptr;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Entry");
 
     deviceContext = GetDeviceContext(Device);
     ASSERT(deviceContext != nullptr);
@@ -575,7 +564,6 @@ Return Value:
     RETURN_NTSTATUS_IF_FAILED(WdfMemoryCreate(&attributes, NonPagedPoolNx, DRIVER_TAG, sizeof(ACX_CONNECTION) * numOfConnections, &connectionsMemory, nullptr));
     connections = (ACX_CONNECTION *)WdfMemoryGetBuffer(connectionsMemory, nullptr);
     RtlZeroMemory(connections, sizeof(ACX_CONNECTION) * numOfConnections);
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CIRCUIT, " - num of connections = %u, num of devices = %u", numOfConnections, numOfDevices);
 
     circuitContext->NumOfDevices = numOfDevices;
 
@@ -626,7 +614,6 @@ Return Value:
             connections[connectionIndex].ToPin.Id = index * CodecRenderPinCount + CodecRenderBridgePin;
             connectionIndex++;
         }
-        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CIRCUIT, " - connection index = %u", connectionIndex);
         //
         // Add the connections linking circuit to elements.
         //
@@ -643,8 +630,6 @@ Return Value:
     //
     status = STATUS_SUCCESS;
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Exit");
-
     return status;
 }
 
@@ -658,7 +643,6 @@ CodecR_EvtCircuitPowerUp(
 )
 {
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Entry");
 
     NTSTATUS status = Ka6AdvertiseBlocks(Circuit, GetDeviceContext(AcxCircuitGetWdfDevice(Circuit))->Ka6WindowsBuffering);
 
@@ -677,9 +661,6 @@ CodecR_EvtCircuitPowerDown(
 )
 {
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Entry");
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Exit");
 
     return STATUS_SUCCESS;
 }
@@ -707,166 +688,9 @@ Return Value:
 
 --*/
 {
-    NTSTATUS                status;
-    PDEVICE_CONTEXT         deviceContext;
-    WDF_OBJECT_ATTRIBUTES   attributes{};
-    ACXSTREAM               stream;
-    STREAMENGINE_CONTEXT *  streamContext;
-    ACX_STREAM_CALLBACKS    streamCallbacks;
-    ACX_RT_STREAM_CALLBACKS rtCallbacks;
-    CRenderStreamEngine *   renderStreamEngine = nullptr;
-    CODEC_PIN_TYPE          codecPinType;
-    PCODEC_PIN_CONTEXT      pinContext;
-    ACX_PIN_TYPE            pinType;
-    CODEC_CIRCUIT_CONTEXT * circuitContext;
-    ACXDATAFORMAT           convertedDataFormat = nullptr;
-
-    auto circuitCreateStreamScope = wil::scope_exit([&]() {
-        if (convertedDataFormat != nullptr)
-        {
-            WdfObjectDelete(convertedDataFormat);
-            convertedDataFormat = nullptr;
-        }
-        if (renderStreamEngine != nullptr)
-        {
-            delete renderStreamEngine;
-            renderStreamEngine = nullptr;
-        }
-    });
-
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Entry");
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CIRCUIT, " - render pin id %u", AcxPinGetId(Pin));
 
-    TraceAcxDataFormat(TRACE_LEVEL_VERBOSE, StreamFormat);
-
-    // ASSERT(IsEqualGUID(*SignalProcessingMode, AUDIO_SIGNALPROCESSINGMODE_RAW));
-
-    ACXDATAFORMAT selectedDataFormat = StreamFormat;
-    if (GetFormatTagFromAcxDataFormat(StreamFormat) != WAVE_FORMAT_EXTENSIBLE)
-    {
-        status = ConvertWaveFormatExToWaveFormatExtensible(Device, Circuit, StreamFormat, convertedDataFormat);
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "ConvertWaveFormatExToWaveFormatExtensible %!STATUS!", status);
-        if (!NT_SUCCESS(status))
-        {
-            return status;
-        }
-        selectedDataFormat = convertedDataFormat;
-    }
-    //
-    // From here on, use selectedDataFormat only. StreamFormat is cleared so that it is not used by mistake.
-    // This only clears the local copy of the parameter; StreamFormat is owned by ACX and must not be deleted by the driver.
-    //
-    StreamFormat = nullptr;
-
-    ASSERT(Circuit != nullptr);
-    circuitContext = GetCircuitContext(Circuit);
-    ASSERT(circuitContext);
-    ASSERT(circuitContext->AudioIsochronousEngine);
-
-    deviceContext = GetDeviceContext(Device);
-    ASSERT(deviceContext != nullptr);
-
-    pinContext = GetCodecPinContext(Pin);
-    codecPinType = pinContext->CodecPinType;
-
-    pinType = AcxPinGetType(Pin);
-
-    if (circuitContext->AudioIsochronousEngine->HasAsioOwnership())
-    {
-        ACXDATAFORMAT dataFormat = nullptr;
-        ACXDATAFORMAT stereoDataFormat = nullptr;
-        auto          hasAsioOwnershipScope = wil::scope_exit([&]() {
-            if (stereoDataFormat != nullptr)
-            {
-                WdfObjectDelete(stereoDataFormat);
-                stereoDataFormat = nullptr;
-            }
-            if (dataFormat != nullptr)
-            {
-                WdfObjectDelete(dataFormat);
-                dataFormat = nullptr;
-            }
-        });
-
-        status = circuitContext->AudioIsochronousEngine->GetCurrentDataFormat(false, dataFormat);
-        RETURN_NTSTATUS_IF_FAILED(status);
-
-        RETURN_NTSTATUS_IF_FAILED(SplitAcxDataFormatByDeviceChannels(Device, Circuit, pinContext->NumOfChannelsPerDevice, stereoDataFormat, dataFormat));
-
-        if (!AcxDataFormatIsEqual(stereoDataFormat, selectedDataFormat))
-        {
-            status = STATUS_NOT_SUPPORTED;
-            TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Exit %!STATUS!", status);
-            return status;
-        }
-    }
-
-    //
-    // Init streaming callbacks.
-    //
-    ACX_STREAM_CALLBACKS_INIT(&streamCallbacks);
-    streamCallbacks.EvtAcxStreamPrepareHardware = EvtStreamPrepareHardware;
-    streamCallbacks.EvtAcxStreamReleaseHardware = EvtStreamReleaseHardware;
-    streamCallbacks.EvtAcxStreamRun = EvtStreamRun;
-    streamCallbacks.EvtAcxStreamPause = EvtStreamPause;
-
-    RETURN_NTSTATUS_IF_FAILED(AcxStreamInitAssignAcxStreamCallbacks(StreamInit, &streamCallbacks));
-
-    //
-    // Init RT streaming callbacks.
-    //
-    ACX_RT_STREAM_CALLBACKS_INIT(&rtCallbacks);
-    rtCallbacks.EvtAcxStreamGetHwLatency = EvtStreamGetHwLatency;
-    rtCallbacks.EvtAcxStreamAllocateRtPackets = EvtStreamAllocateRtPackets;
-    rtCallbacks.EvtAcxStreamFreeRtPackets = EvtStreamFreeRtPackets;
-    rtCallbacks.EvtAcxStreamSetRenderPacket = CodecR_EvtStreamSetRenderPacket;
-    rtCallbacks.EvtAcxStreamGetCurrentPacket = EvtStreamGetCurrentPacket;
-    rtCallbacks.EvtAcxStreamGetPresentationPosition = EvtStreamGetPresentationPosition;
-
-    RETURN_NTSTATUS_IF_FAILED(AcxStreamInitAssignAcxRtStreamCallbacks(StreamInit, &rtCallbacks));
-
-    //
-    // Buffer notifications are supported.
-    //
-    AcxStreamInitSetAcxRtStreamSupportsNotifications(StreamInit);
-
-    //
-    // Create the stream.
-    //
-    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attributes, STREAMENGINE_CONTEXT);
-    attributes.EvtDestroyCallback = EvtStreamDestroy;
-    RETURN_NTSTATUS_IF_FAILED(AcxRtStreamCreate(Device, Circuit, &attributes, &StreamInit, &stream));
-
-    if (convertedDataFormat != nullptr)
-    {
-        RETURN_NTSTATUS_IF_FAILED(DuplicateAcxDataFormat(Device, stream, selectedDataFormat, convertedDataFormat));
-    }
-
-    //
-    // Create the virtual streaming engine which will control
-    // streaming logic for the render circuit.
-    //
-    renderStreamEngine = new (POOL_FLAG_NON_PAGED, DRIVER_TAG) CRenderStreamEngine(deviceContext, circuitContext->AudioIsochronousEngine, stream, selectedDataFormat, pinContext->DeviceIndex, pinContext->Channel, pinContext->NumOfChannelsPerDevice, FALSE /* , nullptr */);
-    RETURN_NTSTATUS_IF_TRUE(renderStreamEngine == nullptr, STATUS_INSUFFICIENT_RESOURCES);
-
-    streamContext = GetStreamEngineContext(stream);
-    ASSERT(streamContext);
-    streamContext->StreamEngine = (PVOID)renderStreamEngine;
-    streamContext->DeviceIndex = pinContext->DeviceIndex;
-    streamContext->Channel = pinContext->Channel;
-    streamContext->NumOfChannelsPerDevice = pinContext->NumOfChannelsPerDevice;
-
-    renderStreamEngine = nullptr;
-
-    //
-    // Done.
-    //
-
-    status = STATUS_SUCCESS;
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Exit %!STATUS!", status);
-
-    return status;
+    return Codec_CreateStream(false, Device, Circuit, Pin, StreamInit, StreamFormat);
 }
 
 PAGED_CODE_SEG
@@ -882,15 +706,12 @@ CodecR_EvtStreamSetRenderPacket(
     CRenderStreamEngine * streamEngine = nullptr;
 
     PAGED_CODE();
-    // TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Entry");
 
     context = GetStreamEngineContext(Stream);
 
     streamEngine = static_cast<CRenderStreamEngine *>(context->StreamEngine);
 
     NTSTATUS status = streamEngine->SetRenderPacket(Packet, Flags, EosPacketLength);
-
-    // TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Exit");
 
     return status;
 }

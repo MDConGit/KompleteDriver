@@ -79,34 +79,14 @@ class TransferObject
     NTSTATUS
     Reset();
 
+    // Fills in the request for the direction of this object.
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
     NTSTATUS
-    SetUrbIsochronousParametersInput(
-        _In_ ULONG                          startFrame,
-        _In_ WDFUSBPIPE                     pipe,
-        _In_ bool                           asap,
-        _In_ EVT_WDF_OBJECT_CONTEXT_CLEANUP requestContextCleanup
-    );
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    NTSTATUS
-    SetUrbIsochronousParametersOutput(
-        _In_ ULONG                          startFrame,
-        _In_ WDFUSBPIPE                     pipe,
-        _In_ bool                           asap,
-        _In_ EVT_WDF_OBJECT_CONTEXT_CLEANUP requestContextCleanup
-    );
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    NTSTATUS
-    SetUrbIsochronousParametersFeedback(
-        _In_ ULONG                          startFrame,
-        _In_ WDFUSBPIPE                     pipe,
-        _In_ bool                           asap,
-        _In_ EVT_WDF_OBJECT_CONTEXT_CLEANUP requestContextCleanup
+    SetUrbIsochronousParameters(
+        _In_ ULONG      startFrame,
+        _In_ WDFUSBPIPE pipe,
+        _In_ bool       asap
     );
 
     __drv_maxIRQL(DISPATCH_LEVEL)
@@ -136,9 +116,7 @@ class TransferObject
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
     void CompleteRequest(
-        _In_ ULONGLONG completedTimeUs,
         _In_ ULONGLONG qpcPosition,
-        _In_ ULONGLONG periodUs,
         _In_ ULONGLONG periodQPCPosition
     );
 
@@ -277,14 +255,6 @@ class TransferObject
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
     ULONG GetStartFrameInThisIrp();
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    ULONGLONG GetQPCPosition();
-
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    ULONGLONG GetPeriodQPCPosition();
 
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG

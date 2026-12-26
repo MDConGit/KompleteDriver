@@ -18,7 +18,6 @@
 #include "Ka6.tmh"
 #endif
 
-
 // The monitor path runs through feature unit 0x0C. Its mute controls switch the path on and off.
 static constexpr UCHAR Ka6MonitorFeatureUnit = 0x0c;
 static constexpr UCHAR Ka6MonitorChannelMaster = 0;
@@ -209,6 +208,14 @@ void Ka6ProcessClockCheck(PDEVICE_CONTEXT deviceContext)
     {
         return;
     }
+    if ((reason & KA6_CLOCK_CHECK_STREAM_FAILED) != 0)
+    {
+        deviceContext->AudioEngine->Ka6RestartFailedStream();
+        if (reason == KA6_CLOCK_CHECK_STREAM_FAILED)
+        {
+            return;
+        }
+    }
 
     // Requests can fail while the clock is settling. Giving up at once could leave the audio stopped.
     const bool isPowerUp = (reason & KA6_CLOCK_CHECK_POWER_UP) != 0;
@@ -396,8 +403,6 @@ VOID Ka6EvtDirectMonitorProcessRequest(
 
     PAGED_CODE();
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
-
     ACX_REQUEST_PARAMETERS_INIT(&params);
     AcxRequestGetParameters(request, &params);
 
@@ -512,6 +517,8 @@ VOID Ka6EvtStreamStatsProcessRequest(
         stats.RepeatedBlocks = static_cast<ULONG>(deviceContext->Ka6RepeatedBlocks);
         stats.BlockFlags = static_cast<ULONG>(deviceContext->Ka6BlockFlags);
         stats.BlockEndLength = static_cast<ULONG>(deviceContext->Ka6BlockEndLength);
+        stats.StreamRestarts = static_cast<ULONG>(deviceContext->Ka6StreamRestarts);
+        stats.MixerStalls = static_cast<ULONG>(deviceContext->Ka6MixerStalls);
 
         RtlCopyMemory(params.Parameters.Property.Value, &stats, sizeof(stats));
         outDataCb = sizeof(stats);

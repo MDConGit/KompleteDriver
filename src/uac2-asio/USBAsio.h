@@ -193,6 +193,8 @@ class CUSBAsio : public IASIO, public CUnknown
     HANDLE                        m_deviceReadyEvent{nullptr};
     HANDLE                        m_stopEvent{nullptr};
     HANDLE                        m_workerThread{nullptr};
+    volatile LONG                 m_workerThreadId{0};
+    bool                          m_isWorkerLeftBehind{false}; // the last one was still in the application's callback when it was told to stop
     HANDLE                        m_asioResetEvent{nullptr};
     HANDLE                        m_terminateAsioResetEvent{nullptr};
     HANDLE                        m_asioResetThread{nullptr};
@@ -201,6 +203,7 @@ class CUSBAsio : public IASIO, public CUnknown
     static unsigned int __stdcall WorkerThread(
         _In_ void * Param
     );
+    const ASIOCallbacks * GetCallbacks();
     static unsigned int __stdcall AsioResetThread(
         _In_ void * Param
     );

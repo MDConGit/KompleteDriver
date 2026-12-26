@@ -16,7 +16,6 @@ Abstract:
 
     Implements a class that manages contiguous memory.
 
-
 Environment:
 
     Kernel-mode Driver Framework
@@ -54,11 +53,8 @@ ContiguousMemory::ContiguousMemory(
     : c_maxIrpNumber(maxIrpNumber)
 {
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
     ASSERT(c_maxIrpNumber <= UAC_MAX_IRP_NUMBER);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
 }
 
 _Use_decl_annotations_
@@ -66,9 +62,7 @@ PAGED_CODE_SEG
 ContiguousMemory::~ContiguousMemory()
 {
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
     Free();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
 }
 
 _Use_decl_annotations_
@@ -108,13 +102,10 @@ ContiguousMemory::Allocate(
 
     PAGED_CODE();
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
-
     lowestAcceptableAddress.QuadPart = 0;
     boundaryAddressMultiple.QuadPart = 0;
     highestAcceptableAddress.QuadPart = 0xffffffff;
 
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - this, m_contiguousMemory, %p, %p", this, m_contiguousMemory);
     for (ULONG direction = 0; direction < toULONG(IsoDirection::NumOfIsoDirection); ++direction)
     {
         ULONG maxPacketSize = GetMaxPacketSize(usbAudioStreamInterfaceGroup, static_cast<IsoDirection>(direction));
@@ -122,11 +113,9 @@ ContiguousMemory::Allocate(
         {
             return STATUS_UNSUCCESSFUL;
         }
-        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - maxPaccketSize %s = %d", GetDirectionString((IsoDirection)direction), maxPacketSize);
 
         // >>comment-001<<
         m_contiguousMemorySize[direction] = maxPacketSize * maxClassicFramesPerIrp * framesPerMs;
-        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - Max Contiguous Memory Size = %d", m_contiguousMemorySize[direction]);
 
         for (ULONG index = 0; index < c_maxIrpNumber; ++index)
         {
@@ -141,10 +130,7 @@ ContiguousMemory::Allocate(
 
             RtlZeroMemory(m_contiguousMemory[direction][index], m_contiguousMemorySize[direction]);
         }
-        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - m_contiguousMemory[%d], %p", direction, m_contiguousMemory[direction]);
     }
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
 
     return status;
 }
@@ -155,8 +141,6 @@ NTSTATUS
 ContiguousMemory::Free()
 {
     PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
     for (ULONG direction = 0; direction < toULONG(IsoDirection::NumOfIsoDirection); ++direction)
     {
@@ -170,8 +154,6 @@ ContiguousMemory::Free()
         }
     }
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
-
     return STATUS_SUCCESS;
 }
 
@@ -181,8 +163,6 @@ NTSTATUS
 ContiguousMemory::Clear()
 {
     PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
     for (ULONG direction = 0; direction < toULONG(IsoDirection::NumOfIsoDirection); ++direction)
     {
@@ -194,8 +174,6 @@ ContiguousMemory::Clear()
             }
         }
     }
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
 
     return STATUS_SUCCESS;
 }
@@ -270,8 +248,6 @@ ContiguousMemory::GetMaxPacketSize(
 {
     PAGED_CODE();
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
-
     if (usbAudioStreamInterfaceGroup == nullptr)
     {
         return 0;
@@ -283,8 +259,6 @@ ContiguousMemory::GetMaxPacketSize(
     {
         maxPacketSize = UAC_DEFAULT_MAX_PACKET_SIZE;
     }
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
 
     return maxPacketSize;
 }

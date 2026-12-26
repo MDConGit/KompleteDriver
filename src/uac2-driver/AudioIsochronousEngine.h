@@ -96,6 +96,16 @@ class AudioIsochronousEngine
     void
     SetTerminateStream();
 
+    // Starts the stream again after a transfer could not be sent.
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    void Ka6RestartFailedStream();
+
+    // Called when the hardware is released: nothing may use the device through this object afterwards.
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    void Ka6Close();
+
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
     void
@@ -635,10 +645,6 @@ class AudioIsochronousEngine
     PAGED_CODE_SEG
     void CleanupBeforeDestroy();
 
-    __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
-    void ReportInternalParameters();
-
     static __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     AudioIsochronousEngine * Create(
@@ -668,23 +674,7 @@ class AudioIsochronousEngine
 
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
-    NTSTATUS InitializeIsoUrbIn(
-        _In_ StreamObject *   streamObject,
-        _In_ TransferObject * transferObject,
-        _In_ ULONG            numPackets
-    );
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    NTSTATUS InitializeIsoUrbOut(
-        _In_ StreamObject *   streamObject,
-        _In_ TransferObject * transferObject,
-        _In_ ULONG            numPackets
-    );
-
-    __drv_maxIRQL(DISPATCH_LEVEL)
-    NONPAGED_CODE_SEG
-    NTSTATUS InitializeIsoUrbFeedback(
+    NTSTATUS InitializeIsoUrb(
         _In_ StreamObject *   streamObject,
         _In_ TransferObject * transferObject,
         _In_ ULONG            numPackets
@@ -757,6 +747,10 @@ class AudioIsochronousEngine
     void Ka6ApplySendSettings(
         _In_ bool isAsio
     );
+
+    __drv_maxIRQL(DISPATCH_LEVEL)
+    NONPAGED_CODE_SEG
+    StreamObject * Ka6DetachStream();
 
     // Starts the stream if clients are counted as running but an earlier start failed.
     __drv_maxIRQL(PASSIVE_LEVEL)
@@ -836,6 +830,10 @@ class AudioIsochronousEngine
     ContiguousMemory *             m_contiguousMemory{nullptr};
     RtPacketObject *               m_rtPacketObject{nullptr};
     StreamObject *                 m_streamObject{nullptr};
+    KSPIN_LOCK                     m_ka6StreamPointerLock{};   // for reading m_streamObject without the stream wait lock
+    bool                           m_ka6IsClosed{false};       // guarded by the stream wait lock, like the next two
+    ULONG                          m_ka6RestartsInRow{0};
+    ULONGLONG                      m_ka6RestartedAt{0};
     AUDIO_STREAM_PROPERTY_SET      m_audioStreamPropertySet{};
     SELECTED_INTERFACE_AND_PIPE    m_inputInterfaceAndPipe{};
     SELECTED_INTERFACE_AND_PIPE    m_outputInterfaceAndPipe{};

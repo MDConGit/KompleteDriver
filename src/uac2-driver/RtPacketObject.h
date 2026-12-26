@@ -100,7 +100,7 @@ class RtPacketObject
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    NTSTATUS
+    void
     CopyFromRtPacketToOutputData(
         _In_ ULONG                           deviceIndex,
         _Inout_updates_bytes_(length) PUCHAR buffer,
@@ -108,13 +108,12 @@ class RtPacketObject
         _In_ ULONG                           totalProcessedBytesSoFar,
         _In_ TransferObject *                transferObject,
         _In_ ULONG                           usbBytesPerSample,
-        _In_ ULONG                           usbValidBitsPerSample,
         _In_ ULONG                           usbChannels
     );
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    NTSTATUS
+    void
     CopyToRtPacketFromInputData(
         _In_ ULONG                      deviceIndex,
         _In_reads_bytes_(length) PUCHAR buffer,
@@ -122,7 +121,6 @@ class RtPacketObject
         _In_ ULONG                      totalProcessedBytesSoFar,
         _In_ TransferObject *           transferObject,
         _In_ ULONG                      usbBytesPerSample,
-        _In_ ULONG                      usbValidBitsPerSample,
         _In_ ULONG                      usbChannels
     );
 
@@ -201,7 +199,6 @@ class RtPacketObject
         ULONG     RtPacketsCount{0};  // This is retained regardless of Run/Stop.
         ULONG     RtPacketSize{0};    // This is retained regardless of Run/Stop.
         ULONGLONG RtPacketPosition{0ULL};
-        ULONGLONG RtPacketEstimatedPosition{0ULL};
         ULONG     RtPacketCurrentPacket{0};
         ULONGLONG LastPacketStartQpcPosition{0ULL};
         ULONG     UsbChannel{0}; // stereo 2nd stream will be 2
@@ -229,6 +226,18 @@ class RtPacketObject
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     static void Ka6QueueNotification(_Inout_ RT_PACKET_INFO * rtPacketInfo, _In_ ULONGLONG packet, _In_ ULONGLONG qpcPosition);
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    static bool Ka6CanCopy(_In_ const RT_PACKET_INFO * rtPacketInfo, _In_opt_ const UCHAR * buffer, _In_opt_ TransferObject * transferObject, _In_ ULONG usbBytesPerSample, _In_ ULONG usbChannels);
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    static void Ka6Advance(_Inout_ RT_PACKET_INFO * rtPacketInfo, _In_ TransferObject * transferObject, _In_ ULONG totalProcessedBytesSoFar, _In_ ULONG boundaryBytes, _In_ ULONG copiedBytes);
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    static void Ka6AddSamples(_Inout_ LONG * out, _In_ ULONG outStep, _In_ const volatile LONG * in, _In_ ULONG inStep, _In_ ULONG frames, _In_ bool missing, _In_ bool silence, _Inout_ ULONG & gain, _Inout_ LONG & held);
 
     const PDEVICE_CONTEXT    m_deviceContext;
     AudioIsochronousEngine * m_audioIsochronousEngine{nullptr};

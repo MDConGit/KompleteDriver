@@ -437,6 +437,17 @@ CodecC_CreateCaptureCircuit(
 
 PAGED_CODE_SEG
 _Success_(NT_SUCCESS(return))
+NTSTATUS Codec_CreateStream(
+    _In_ bool            isInput,
+    _In_ WDFDEVICE       Device,
+    _In_ ACXCIRCUIT      Circuit,
+    _In_ ACXPIN          Pin,
+    _In_ PACXSTREAM_INIT StreamInit,
+    _In_ ACXDATAFORMAT   StreamFormat
+);
+
+__drv_maxIRQL(PASSIVE_LEVEL)
+PAGED_CODE_SEG
 NTSTATUS Codec_CreateRenderPin(
     _In_ AudioIsochronousEngine * AudioIsochronousEngine,
     _In_ WDFDEVICE                Device,

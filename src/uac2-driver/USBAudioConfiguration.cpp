@@ -93,12 +93,8 @@ NTSTATUS USBAudioStreamInterfaceGroup::ActivateAudioInterface(
 
     PAGED_CODE();
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Entry");
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - desired sample rate %u", desiredSampleRate);
-
     RETURN_NTSTATUS_IF_FAILED(GetNearestSupportedSampleRate(audioStreamPropertySet, nearestSampleRate));
     RETURN_NTSTATUS_IF_TRUE(nearestSampleRate != desiredSampleRate, STATUS_INVALID_PARAMETER);
-
 
     RETURN_NTSTATUS_IF_FAILED(GetCurrentSampleFrequency(sampleRate));
 
@@ -371,8 +367,6 @@ USBAudioConfiguration::ParseDescriptors(PUSB_CONFIGURATION_DESCRIPTOR usbConfigu
 {
     PAGED_CODE();
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Entry");
-
     RETURN_NTSTATUS_IF_TRUE(usbConfigurationDescriptor == nullptr, STATUS_INVALID_PARAMETER);
     RETURN_NTSTATUS_IF_FAILED(CheckLayout(usbConfigurationDescriptor));
 
@@ -401,8 +395,6 @@ USBAudioConfiguration::ParseDescriptors(PUSB_CONFIGURATION_DESCRIPTOR usbConfigu
     m_deviceContext->InterruptMessageProperty.EndpointNumber = Layout.InterruptEndpoint;
     m_deviceContext->InterruptMessageProperty.Interval = Layout.InterruptInterval;
     m_isInterruptDataMessageInterfaceExists = true;
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Exit");
 
     return STATUS_SUCCESS;
 }
@@ -467,8 +459,6 @@ USBAudioConfiguration::GetStereoChannelName(
 
     memory = nullptr;
     channelName = nullptr;
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Entry");
 
     auto getStereoChannelNameScope = wil::scope_exit([&]() {
         if (leftMemory != nullptr)
@@ -541,10 +531,6 @@ USBAudioConfiguration::GetStereoChannelName(
             RtlStringCchCatNW(channelName, length, &(rightChannelName[indexLast]), rightLength - indexLast);
         }
     }
-
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DESCRIPTOR, " - channel names %u, channel %d, %ws, %ws, %ws", channelNames, channel, leftChannelName, rightChannelName, channelName);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DESCRIPTOR, "%!FUNC! Exit");
 
     return STATUS_SUCCESS;
 }

@@ -56,9 +56,6 @@ AsioBufferObject::AsioBufferObject(
     : m_deviceContext(deviceContext), m_audioIsochronousEngine(audioIsochronousEngine)
 {
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_ASIO, "%!FUNC! Entry");
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_ASIO, "%!FUNC! Exit");
 }
 
 _Use_decl_annotations_
@@ -66,14 +63,11 @@ PAGED_CODE_SEG
 AsioBufferObject::~AsioBufferObject()
 {
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_ASIO, "%!FUNC! Entry");
 
     ASSERT(m_playHeader == nullptr);
     ASSERT(m_recHeader == nullptr);
 
     UnsetBuffer();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_ASIO, "%!FUNC! Exit");
 }
 
 _Use_decl_annotations_
@@ -91,8 +85,6 @@ AsioBufferObject::LockAndGetSystemAddress(
     NTSTATUS status = STATUS_SUCCESS;
 
     PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_ASIO, "%!FUNC! Entry, isDriverWritable = %!bool!", isDriverWritable);
 
     mdl = nullptr;
     isLocked = false;
@@ -161,7 +153,6 @@ void AsioBufferObject::UnlockAndFreeSystemAddress(
 )
 {
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_ASIO, "%!FUNC! Entry");
 
     if (isLocked)
     {
@@ -174,8 +165,6 @@ void AsioBufferObject::UnlockAndFreeSystemAddress(
         mdl = nullptr;
     }
     systemAddress = nullptr;
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_ASIO, "%!FUNC! Exit");
 }
 
 _Use_decl_annotations_
@@ -196,9 +185,6 @@ AsioBufferObject::SetBuffer(
     PVOID                       systemAddress = nullptr;
     UAC_ASIO_PLAY_BUFFER_HEADER playBufferHeader{};
     UAC_ASIO_REC_BUFFER_HEADER  recBufferHeader{};
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_ASIO, "%!FUNC! Entry");
-    //    WdfWaitLockAcquire(m_deviceContext->StreamWaitLock, nullptr);
 
     auto setBufferScope = wil::scope_exit([&]() {
         if (!NT_SUCCESS(status) && (status != STATUS_DEVICE_BUSY))
@@ -402,7 +388,6 @@ AsioBufferObject::SetBuffer(
     m_audioIsochronousEngine->SetAsioBufferPeriod(m_bufferPeriod);
     m_audioIsochronousEngine->SetAsioDriverVersion(playBufferHeader.AsioDriverVersion);
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
     return status;
 }
 
@@ -415,7 +400,6 @@ AsioBufferObject::UnsetBuffer()
     PVOID    systemAddress = nullptr;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_ASIO, "%!FUNC! Entry");
 
     m_isReady = false;
     systemAddress = m_recHeader;
@@ -441,8 +425,6 @@ AsioBufferObject::UnsetBuffer()
         ObDereferenceObject(m_userNotificationEvent);
         m_userNotificationEvent = nullptr;
     }
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_ASIO, "%!FUNC! Exit");
 
     return status;
 }
@@ -553,8 +535,6 @@ AsioBufferObject::CopyFromAsioToOutputData(
 
     PAGED_CODE();
 
-    // TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_ASIO, "%!FUNC! Entry, %u, %u, %u", length, bytesPerBlock, usbBytesPerSample);
-
     ASSERT(outBuffer != nullptr);
     ASSERT(length != 0);
     ASSERT(m_deviceContext != nullptr);
@@ -589,7 +569,6 @@ AsioBufferObject::CopyFromAsioToOutputData(
         ULONG usbCh = asioCh;
         if (usbCh >= usbChannels)
         {
-            // TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_ASIO, "ASIO OUT channel %u is not mapped", asioCh);
             continue;
         }
         ULONG samplesFirst = samples;
@@ -615,7 +594,6 @@ AsioBufferObject::CopyFromAsioToOutputData(
     _InterlockedExchange64((volatile LONG64 *)&m_recHeader->PlayBufferPosition, asioPosition + samples);
 
 CopyFromAsioToOutputData_Exit:
-    // TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_ASIO, "%!FUNC! Exit");
 
     return status;
 }
@@ -633,8 +611,6 @@ AsioBufferObject::CopyToAsioFromInputData(
     NTSTATUS status = STATUS_SUCCESS;
 
     PAGED_CODE();
-
-    // TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_ASIO, "%!FUNC! Entry, %u, %u, %u", length, bytesPerBlock, usbBytesPerSample);
 
     ASSERT(inBuffer != nullptr);
     ASSERT(length != 0);
@@ -666,7 +642,6 @@ AsioBufferObject::CopyToAsioFromInputData(
         ULONG usbCh = asioCh;
         if (usbCh >= usbChannels)
         {
-            // TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_ASIO, "ASIO IN channel %u is not mapped", asioCh);
             continue;
         }
         if ((m_recChannelsMap & (1ULL << asioCh)) != 0)
@@ -693,7 +668,6 @@ AsioBufferObject::CopyToAsioFromInputData(
     _InterlockedExchange64((volatile LONG64 *)&m_recHeader->RecCurrentPosition, asioPosition + samples);
 
 CopyToAsioFromInputData_Exit:
-    // TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_ASIO, "%!FUNC! Exit");
 
     return status;
 }
@@ -735,7 +709,6 @@ bool AsioBufferObject::EvaluatePositionAndNotifyIfNeeded(
 
     if (asioNotify)
     {
-        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_ASIO, " - asio notify: write position %llu, read position %llu, notify position %llu, buffer period %u, current time %llu us, last asio notify %llu us, notify count %llu", m_writePosition, m_readPosition, m_notifyPosition, m_bufferPeriod, currentTimePCUs, lastAsioNotifyPCUs, asioNotifyCount);
         asioNotify = true;
         m_notifyPosition += m_bufferPeriod;
         // Notify the position before counting up.

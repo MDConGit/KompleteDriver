@@ -97,8 +97,6 @@ Return Value:
     //
     WPP_INIT_TRACING(driverObject, registryPath);
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
-
     auto exit = wil::scope_exit([&]() {
         if (!NT_SUCCESS(status))
         {
@@ -147,8 +145,6 @@ Return Value:
 
     // Locks the whole PAGE section, not only this function.
     g_Ka6LockedCode = MmLockPagableCodeSection(reinterpret_cast<PVOID>(USBAudioAcxDriverEvtDriverUnload));
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit");
 
     return status;
 }

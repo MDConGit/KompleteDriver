@@ -55,9 +55,6 @@ MixingEngineThread::MixingEngineThread(
     : WorkerThread(deviceContext), m_streamObject(streamObject), m_newTimerResolution(newTimerResolution)
 {
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
 }
 
 _Use_decl_annotations_
@@ -65,11 +62,8 @@ PAGED_CODE_SEG
 MixingEngineThread::~MixingEngineThread()
 {
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
     Terminate();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
 }
 
 _Use_decl_annotations_
@@ -80,8 +74,6 @@ MixingEngineThread::CreateThread(WORKER_THREAD_FUNCTION mixingEngineThreadFuncti
     NTSTATUS status = STATUS_SUCCESS;
 
     PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
     m_wakeUpIntervalUs = wakeUpIntervalUs;
     m_classicFramesPerIrp = classicFramesPerIrp;

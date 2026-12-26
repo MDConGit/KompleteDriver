@@ -325,6 +325,11 @@ ASIOError CUSBAsio::start()
         return ASE_NotPresent;
     }
 
+    if (m_isStarted)
+    {
+        return ASE_OK;
+    }
+
     if (m_callbacks)
     {
         m_samplePosition = 0;
@@ -779,9 +784,9 @@ ASIOError CUSBAsio::createBuffers(ASIOBufferInfo * bufferInfos, ASIOInt32 numCha
 
         if (m_isActive)
         {
+            // The caller's buffer pointers would stay unset. The buffers in use are left alone.
             info_print_(_T("createBuffers : already initialized.\n"));
-            error = ASE_OK;
-            return error;
+            return ASE_InvalidMode;
         }
 
         m_isActive = true;
@@ -1037,9 +1042,20 @@ ASIOError CUSBAsio::disposeBuffers()
         {
             auto lockDevice = m_deviceInfoCS.lock();
 
+            stop(); // first, because the worker thread uses the callbacks
             m_callbacks = nullptr;
-            stop();
             result = UnsetAsioBuffer(m_usbDeviceHandle);
+            if (m_isWorkerLeftBehind)
+            {
+                // It may still be inside the application's callback, using these. Losing a few kilobytes beats crashing the application.
+                m_driverPlayBufferWithKsProperty = nullptr;
+                m_driverPlayBuffer = nullptr;
+                {
+                    auto lockRecBuffer = m_recBufferCS.lock();
+                    m_driverRecBuffer = nullptr;
+                }
+                m_isWorkerLeftBehind = false;
+            }
             m_activeInputs = 0;
             m_activeOutputs = 0;
             if (m_driverPlayBufferWithKsProperty != nullptr)
@@ -1360,13 +1376,13 @@ bool CUSBAsio::RequestClockInfoChange()
             m_requireSampleRateChange = true;
             m_nextSampleRate = (ASIOSampleRate)(recHdr->CurrentSampleRate);
             SetEvent(m_asioResetEvent);
-            recHdr->DeviceStatus &= ~((ULONG)toInt(DeviceStatuses::SampleRateChanged));
+            InterlockedAnd((volatile LONG *)&recHdr->DeviceStatus, ~toInt(DeviceStatuses::SampleRateChanged)); // the kernel driver sets bits here too
         }
         if (recHdr != nullptr && (recHdr->DeviceStatus & toInt(DeviceStatuses::ResetRequired)) != 0)
         {
             m_isRequireAsioReset = true;
             SetEvent(m_asioResetEvent);
-            recHdr->DeviceStatus &= ~((ULONG)toInt(DeviceStatuses::ResetRequired));
+            InterlockedAnd((volatile LONG *)&recHdr->DeviceStatus, ~toInt(DeviceStatuses::ResetRequired)); // the kernel driver sets bits here too
         }
     }
     else
@@ -1383,6 +1399,13 @@ bool CUSBAsio::RequestClockInfoChange()
 }
 
 _Use_decl_annotations_
+// The lock is not held while the application is called: it may close its buffers from another thread and wait for that.
+const ASIOCallbacks * CUSBAsio::GetCallbacks()
+{
+    auto lockClient = m_clientInfoCS.lock();
+    return m_callbacks;
+}
+
 unsigned int __stdcall CUSBAsio::AsioResetThread(void * param)
 {
     CUSBAsio *     self = (CUSBAsio *)param;
@@ -1400,11 +1423,11 @@ unsigned int __stdcall CUSBAsio::AsioResetThread(void * param)
     {
         if (resetQueue > 0)
         {
-            auto lockClient = self->m_clientInfoCS.lock();
-            if (self->m_callbacks != nullptr && self->m_callbacks->asioMessage != nullptr)
+            const ASIOCallbacks * callbacks = self->GetCallbacks();
+            if (callbacks != nullptr && callbacks->asioMessage != nullptr)
             {
                 info_print_(_T("AsioResetThread: ASIO reset callback try %u, thread ID %u.\n"), resetExecuted, GetCurrentThreadId());
-                self->m_callbacks->asioMessage(kAsioResetRequest, 0, nullptr, nullptr);
+                callbacks->asioMessage(kAsioResetRequest, 0, nullptr, nullptr);
                 --resetQueue;
                 ++resetExecuted;
             }
@@ -1419,30 +1442,31 @@ unsigned int __stdcall CUSBAsio::AsioResetThread(void * param)
             if (self->m_requireSampleRateChange)
             {
                 self->m_requireSampleRateChange = false;
-                auto lockClient = self->m_clientInfoCS.lock();
-                if (self->m_callbacks != nullptr && self->m_callbacks->sampleRateDidChange != nullptr && oldSampleRate != self->m_nextSampleRate)
+                const ASIOCallbacks * callbacks = self->GetCallbacks();
+                if (callbacks != nullptr && callbacks->sampleRateDidChange != nullptr && oldSampleRate != self->m_nextSampleRate)
                 {
                     info_print_(_T("AsioResetThread: sample rate change callback, new %lf.\n"), self->m_nextSampleRate);
-                    self->m_callbacks->sampleRateDidChange(self->m_nextSampleRate);
+                    callbacks->sampleRateDidChange(self->m_nextSampleRate);
                     oldSampleRate = self->m_nextSampleRate;
                 }
             }
             if (InterlockedExchange(&self->m_isRequireReportDropout, FALSE) && self->m_isSupportDropoutDetection)
             {
-                auto lockClient = self->m_clientInfoCS.lock();
-                if (self->m_callbacks != nullptr && self->m_callbacks->asioMessage != nullptr)
+                const ASIOCallbacks * callbacks = self->GetCallbacks();
+                if (callbacks != nullptr && callbacks->asioMessage != nullptr)
                 {
                     info_print_(_T("AsioResetThread: dropout detect callback.\n"));
-                    self->m_callbacks->asioMessage(kAsioOverload, 0, nullptr, nullptr);
+                    callbacks->asioMessage(kAsioOverload, 0, nullptr, nullptr);
                 }
             }
             if (self->m_isRequireLatencyChange)
             {
                 self->m_isRequireLatencyChange = false;
-                if (self->m_callbacks != nullptr && self->m_callbacks->asioMessage != nullptr)
+                const ASIOCallbacks * callbacks = self->GetCallbacks();
+                if (callbacks != nullptr && callbacks->asioMessage != nullptr)
                 {
                     info_print_(_T("AsioResetThread: latency change callback.\n"));
-                    self->m_callbacks->asioMessage(kAsioLatenciesChanged, 0, nullptr, nullptr);
+                    callbacks->asioMessage(kAsioLatenciesChanged, 0, nullptr, nullptr);
                 }
             }
             if (self->m_isRequireAsioReset)
@@ -1472,13 +1496,15 @@ bool CUSBAsio::ThreadStart()
     {
         ResetEvent(m_notificationEvent);
     }
-    auto beginThreadResult = _beginthreadex(nullptr, 0, WorkerThread, this, 0, nullptr);
-    m_workerThread = (HANDLE)beginThreadResult;
+    unsigned int threadId = 0;
+    m_workerThread = (HANDLE)_beginthreadex(nullptr, 0, WorkerThread, this, CREATE_SUSPENDED, &threadId);
     if (m_workerThread == nullptr)
     {
         _tcscpy_s(m_errorMessage, ERROR_MESSAGE_LENGTH, _T("Could not create the ASIO audio thread."));
         return false;
     }
+    InterlockedExchange(&m_workerThreadId, static_cast<LONG>(threadId)); // the thread only runs while this is its own number
+    ResumeThread(m_workerThread);
     return true;
 }
 
@@ -1488,11 +1514,14 @@ void CUSBAsio::ThreadStop()
     SetEvent(m_stopEvent);
     if (m_workerThread != nullptr)
     {
-        DWORD timeout = (DWORD)(NOTIFICATION_TIMEOUT) * 2;
+        // The application may call this from inside its callback, on the worker thread. Waiting would then never end well.
+        const bool isWorker = (InterlockedExchange(&m_workerThreadId, 0) == static_cast<LONG>(GetCurrentThreadId()));
+        DWORD      timeout = isWorker ? 0 : (DWORD)(NOTIFICATION_TIMEOUT) * 2;
         status = WaitForSingleObject(m_workerThread, timeout);
         if (status != WAIT_OBJECT_0)
         {
-            // It is not killed: a thread that is stuck ends when the application exits.
+            // It is not killed: it ends by itself as soon as the application's callback returns.
+            m_isWorkerLeftBehind = true;
             error_print_(_T("the worker thread did not stop in time.\n"));
         }
         CloseHandle(m_workerThread);
@@ -1559,7 +1588,7 @@ unsigned int __stdcall CUSBAsio::WorkerThread(void * param)
             {
                 info_print_(_T("clock source change detected, new %u.\n"), curHdr.CurrentClockSource);
                 self->m_asioTime.timeInfo.flags |= kClockSourceChanged;
-                recHdr->DeviceStatus &= ~((ULONG)toInt(DeviceStatuses::ClockSourceChanged));
+                InterlockedAnd((volatile LONG *)&recHdr->DeviceStatus, ~toInt(DeviceStatuses::ClockSourceChanged)); // the kernel driver sets bits here too
             }
             if (((curHdr.DeviceStatus & toInt(DeviceStatuses::SampleRateChanged)) != 0 && curHdr.CurrentSampleRate != 0) ||
                 (curHdr.CurrentSampleRate != (ULONG)self->m_sampleRate))
@@ -1569,19 +1598,19 @@ unsigned int __stdcall CUSBAsio::WorkerThread(void * param)
                 self->m_requireSampleRateChange = true;
                 self->m_nextSampleRate = (ASIOSampleRate)curHdr.CurrentSampleRate;
                 setAsioResetEvent = true;
-                recHdr->DeviceStatus &= ~((ULONG)toInt(DeviceStatuses::SampleRateChanged));
+                InterlockedAnd((volatile LONG *)&recHdr->DeviceStatus, ~toInt(DeviceStatuses::SampleRateChanged)); // the kernel driver sets bits here too
             }
             if ((curHdr.DeviceStatus & toInt(DeviceStatuses::OverloadDetected)) != 0)
             {
                 info_print_(_T("overload detected.\n"));
-                recHdr->DeviceStatus &= ~((ULONG)toInt(DeviceStatuses::OverloadDetected));
+                InterlockedAnd((volatile LONG *)&recHdr->DeviceStatus, ~toInt(DeviceStatuses::OverloadDetected)); // the kernel driver sets bits here too
             }
             if ((curHdr.DeviceStatus & toInt(DeviceStatuses::LatencyChanged)) != 0)
             {
                 info_print_(_T("latency change detected.\n"));
                 self->m_isRequireLatencyChange = true;
                 setAsioResetEvent = true;
-                recHdr->DeviceStatus &= ~((ULONG)toInt(DeviceStatuses::LatencyChanged));
+                InterlockedAnd((volatile LONG *)&recHdr->DeviceStatus, ~toInt(DeviceStatuses::LatencyChanged)); // the kernel driver sets bits here too
             }
             if ((curHdr.DeviceStatus & toInt(DeviceStatuses::ResetRequired)) != 0 ||
                 (curHdr.CurrentSampleRate != (ULONG)self->m_sampleRate))
@@ -1590,7 +1619,7 @@ unsigned int __stdcall CUSBAsio::WorkerThread(void * param)
                 self->m_isRequireAsioReset = true;
                 setAsioResetEvent = true;
                 // To prevent "Ableton Live" from hanging, callbacks will be processed even after a reset request.
-                recHdr->DeviceStatus &= ~((ULONG)toInt(DeviceStatuses::ResetRequired));
+                InterlockedAnd((volatile LONG *)&recHdr->DeviceStatus, ~toInt(DeviceStatuses::ResetRequired)); // the kernel driver sets bits here too
             }
             if (self->m_outputReadyBlock)
             {
@@ -1617,6 +1646,8 @@ unsigned int __stdcall CUSBAsio::WorkerThread(void * param)
                 }
                 if (iteration > 3)
                 {
+                    // The blocks that are left out still count, or the application's position would fall behind the device for good.
+                    self->m_samplePosition += static_cast<double>(iteration - iteration % 2) * self->m_blockFrames;
                     iteration %= 2;
                 }
                 while (iteration > 0)
@@ -1662,6 +1693,9 @@ unsigned int __stdcall CUSBAsio::WorkerThread(void * param)
                 prevHdr = curHdr;
             }
             break;
+        case WAIT_FAILED:
+            done = true;
+            break;
         default:
             // If no notification is received from the kernel driver after waiting for a certain period of time,
             // it is assumed that an error has occurred, the thread is terminated, and the application is prompted to reset.
@@ -1680,7 +1714,7 @@ unsigned int __stdcall CUSBAsio::WorkerThread(void * param)
         {
             SetEvent(self->m_asioResetEvent);
         }
-    } while (!done);
+    } while (!done && (self->m_workerThreadId == static_cast<LONG>(GetCurrentThreadId())));
     info_print_(_T("exiting worker thread...\n"));
     return 0;
 }

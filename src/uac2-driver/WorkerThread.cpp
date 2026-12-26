@@ -50,17 +50,12 @@ WorkerThread::WorkerThread(
 )
     : m_deviceContext(deviceContext)
 {
-    // NTSTATUS              status = STATUS_SUCCESS;
-
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
     KeInitializeEvent(&m_threadStartEvent, NotificationEvent, FALSE);
     KeInitializeEvent(&m_threadReadyEvent, NotificationEvent, FALSE);
     KeInitializeEvent(&m_threadKillEvent, NotificationEvent, FALSE);
     KeInitializeEvent(&m_threadWakeUpEvent, SynchronizationEvent, FALSE);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
 }
 
 _Use_decl_annotations_
@@ -68,11 +63,8 @@ PAGED_CODE_SEG
 WorkerThread::~WorkerThread()
 {
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
     Terminate();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
 }
 
 _Use_decl_annotations_
@@ -88,8 +80,6 @@ WorkerThread::CreateThread(
     OBJECT_ATTRIBUTES objectAttributes;
 
     PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
     m_workerThreadFunction = workerThreadFunction;
 
@@ -128,7 +118,7 @@ WorkerThread::CreateThread(
     ZwClose(thread);
     thread = nullptr;
 
-    KeSetPriorityThread(m_thread, priority); // TBD
+    KeSetPriorityThread(m_thread, priority);
 
     m_threadEvents[0] = (PVOID)&m_threadReadyEvent;
     m_threadEvents[1] = (PVOID)m_thread;
@@ -153,7 +143,6 @@ WorkerThread::CreateThread(
     KeSetEvent(&m_threadStartEvent, EVENT_INCREMENT, FALSE);
 
 CreateThread_Exit:
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
     return status;
 }
 
@@ -162,7 +151,6 @@ PAGED_CODE_SEG
 void WorkerThread::Terminate()
 {
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
     if (m_thread != nullptr)
     {
@@ -178,8 +166,6 @@ void WorkerThread::Terminate()
         KeClearEvent(&m_threadStartEvent);
         KeClearEvent(&m_threadWakeUpEvent);
     }
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
 }
 
 _Use_decl_annotations_

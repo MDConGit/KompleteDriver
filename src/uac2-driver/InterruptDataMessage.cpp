@@ -65,7 +65,6 @@ NTSTATUS USBAudioAcxDriverStartInterruptDataReception(
     NTSTATUS status = STATUS_SUCCESS;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "%!FUNC! Entry");
 
     if (deviceContext->InterruptMessageProperty.IsValid && deviceContext->InterruptInterfaceAndPipe.Pipe != nullptr)
     {
@@ -98,7 +97,6 @@ NTSTATUS USBAudioAcxDriverStopInterruptDataReception(
     NTSTATUS status = STATUS_SUCCESS;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "%!FUNC! Entry");
 
     if (deviceContext->InterruptMessageProperty.IsValid && deviceContext->InterruptInterfaceAndPipe.Pipe != nullptr)
     {
@@ -127,10 +125,7 @@ VOID USBAudioAcxDriverEvtInterruptDataMessageCompletionRoutine(
 )
 {
     NTSTATUS status = STATUS_SUCCESS;
-    // WDFDEVICE       device;
     PDEVICE_CONTEXT deviceContext = (PDEVICE_CONTEXT)context;
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "%!FUNC! Entry, %llu bytes transferred.", numBytesTransferred);
 
     if (sizeof(NS_USBAudio0200::INTERRUPT_DATA_MESSAGE_FORMAT) <= numBytesTransferred)
     {
@@ -153,7 +148,6 @@ void InterruptMessageWorkerThreadFunction(
 )
 {
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "%!FUNC! Entry");
 
     for (;;)
     {
@@ -171,5 +165,4 @@ void InterruptMessageWorkerThreadFunction(
 
         Ka6ProcessClockCheck(deviceContext);
     }
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_INTERRUPTTRANSFER, "%!FUNC! Exit");
 }

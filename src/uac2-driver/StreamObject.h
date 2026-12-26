@@ -46,82 +46,54 @@ constexpr int toInt(StreamStatuses statuses)
     return static_cast<int>(statuses);
 }
 
-enum class PacketLoopReason
-{
-    ContinueLoop = 0,               // Continue looping
-    ExitLoopListCycleCompleted,     // I've completed one lap of the list.
-    ExitLoopAsioNotifyTimeExceeded, // The estimated time for ASIO notification has already passed.
-    ExitLoopPacketEstimateReached,  // Processing position reaches current position prediction
-    ExitLoopNoMoreAsioBuffers,      // No more ASIO buffers to process
-    ExitLoopAtAsioBoundary,         // Exit loop if ASIO buffer boundary is reached
-    ExitLoopAfterSafetyOffset,      // Exit the loop after processing a safety offset
-    ExitLoopAtInSync,               // Exit the loop when synchronized with IN
-    ExitLoopToPreventOutOverlap,    // Prevents OUT processing from going around once the buffer and reaching the currently processed position
-};
-
 typedef struct BUFFER_PROPERTY_
 {
     ULONG Irp;
     ULONG Packet;
-    ULONG PacketId;
-    // PUCHAR Header;
     PUCHAR Buffer;
-    // bool   Completed;
     ULONG            Offset; // Usually 0, but when an ASIO buffer boundary is reached, the number of bytes up to the boundary is filled in.
     ULONG            Length;
     ULONG            TotalProcessedBytesSoFar;
     TransferObject * TransferObject;
 } BUFFER_PROPERTY, *PBUFFER_PROPERTY;
 
-typedef struct UAC_STREAM_STATISTICS_
+// What the mixing thread knows. The first part is fixed, the second is kept from one wake-up to the next and the third is about this one.
+struct MIXING_STATE
 {
-    ULONG         Time;
-    ULONG         BusTime;
-    LARGE_INTEGER PerformanceCounter;
-    ULONG         InputEstimatedPacket;
-    ULONG         InputStartPacket;
-    ULONG         InputEndPacket;
-    ULONG         InputObtainedPackets;
-    ULONG         InputFilledPackets;
-    ULONG         OutputStartPacket;
-    ULONG         OutputEndPacket;
-    ULONG         OutputFilledPackets;
-    ULONG         Notify;
-    LONGLONG      InputAsioBytes;
-    LONGLONG      OutputAsioBytes;
-#ifdef MULTI_BUFFER_THREAD
-    ULONG ThreadIndex;
-#endif
-    LONGLONG OutReadyPos;
-    LONGLONG DueTime;
-    NTSTATUS WakeupReason;
-    ULONG    SpinCount;
-    //	UCHAR EvaluatedPacketSize[UAC_MAX_CLASSIC_FRAMES_PER_IRP * UAC_MAX_IRP_NUMBER * 8];
-    //	UCHAR ReportedPacketSize[UAC_MAX_CLASSIC_FRAMES_PER_IRP * UAC_MAX_IRP_NUMBER * 8];
-    ULONG    InputElapsedTimeAfterDpc;
-    ULONG    OutputElapsedTimeAfterDpc;
-    ULONG    AsioNotifyCount;
-    LONG     ClientProcessingTime;
-    LONG     SafetyOffset;
-    ULONG    FeedbackSamples;
-    LONG     IoSamplesDiff;
-    LONG     IfSamplesDiff;
-    ULONG    DpcCompleteStatus;
-    ULONG    MeasuredSampleRate;
-    ULONG    InputLoopExitReason;
-    ULONG    OutputLoopExitReason;
-    ULONG    IoStable;
-    LONGLONG AsioWritePosition;
-    LONGLONG AsioReadPosition;
-    LONG     OutputReady;
-    LONG     ReadyBuffers;
-    LONG     CallbackRemain;
-    LONG     AsioProcessStart;
-    LONG     AsioProcessComplete;
-    ULONG    LastSyncPacketId;
-    ULONG    LastTransferPacketId;
-    ULONG    WdmOutPosition;
-} UAC_STREAM_STATISTICS, *PUAC_STREAM_STATISTICS;
+    ULONG InputInterval;
+    ULONG OutputInterval;
+    ULONG InputPacketsPerMs;
+    ULONG InputPacketsPerIrp;
+    ULONG OutputPacketsPerIrp;
+    ULONG NumIrp;
+    ULONG InputLag; // how far the input position is behind the bus
+    bool  EarlyInput;
+    bool  TakeLastPacket;
+
+    BUFFER_PROPERTY InRemainder;
+    BUFFER_PROPERTY OutRemainder;
+    ULONGLONG       OutTotal;
+    ULONGLONG       LastInputUs;
+    ULONGLONG       LastAsioNotifyUs;
+    ULONGLONG       AsioNotifyCount;
+    LONG            AsioMeasuredPeriodUs;
+    LONG            ClientProcessingTimeUs;
+    ULONG           EarlyStatsAge;
+    bool            SafetyOffsetApplied;
+    bool            OutputReadyInThisPeriod;
+    bool            WaitedForApp; // the last wake-up had no output from the application left to send
+
+    StreamStatuses     Status;
+    AsioBufferObject * Asio;
+    ULONGLONG          NowUs;
+    LONGLONG           InCompletedPacket;
+    LONGLONG           EarlyPacket; // the input that has arrived, or 0 if that is not known
+    LONGLONG           PlayReadyPosition;
+    ULONG              SinceLastUs;
+    ULONG              InCount;
+    ULONG              OutCount;
+    bool               HandleAsio;
+};
 
 class StreamObject
 {
@@ -256,7 +228,6 @@ class StreamObject
     CalculateTransferSizeAndSetURB(
         _In_ const LONG  index,
         _In_ PURB        urb,
-        _In_ const ULONG startFrame,
         _In_ const ULONG numPackets,
         _In_ LONG *      asyncPacketsCount,
         _In_ LONG *      syncPacketsCount
@@ -297,7 +268,6 @@ class StreamObject
     bool CheckInputStability(
         _In_ ULONG index,
         _In_ ULONG numberOfPacketsInThisIrp,
-        _In_ ULONG startFrameInThisIrp,
         _In_ ULONG transferredBytesInThisIrp,
         _In_ ULONG invalidPacket
     );
@@ -336,10 +306,7 @@ class StreamObject
 
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
-    void SetFeedbackStale(
-        _In_ const ULONG startFrame,
-        _In_ const ULONG feedbackValue
-    );
+    void SetFeedbackStable();
 
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
@@ -359,6 +326,32 @@ class StreamObject
     __drv_maxIRQL(DISPATCH_LEVEL)
     NONPAGED_CODE_SEG
     void SetTerminateStream();
+
+    // Counts transfers that failed without a good one in between. True: too many.
+    __drv_maxIRQL(DISPATCH_LEVEL)
+    bool Ka6CountFailure()
+    {
+        return InterlockedIncrement(&m_ka6FailuresInRow) > c_Ka6MaximumFailures;
+    }
+
+    __drv_maxIRQL(DISPATCH_LEVEL)
+    void Ka6ClearFailures()
+    {
+        InterlockedExchange(&m_ka6FailuresInRow, 0);
+    }
+
+    // The stream has lost a transfer and has to be started again.
+    __drv_maxIRQL(DISPATCH_LEVEL)
+    void Ka6SetFailed()
+    {
+        InterlockedExchange(&m_ka6IsFailed, TRUE);
+    }
+
+    __drv_maxIRQL(DISPATCH_LEVEL)
+    bool Ka6IsFailed() const
+    {
+        return m_ka6IsFailed != FALSE;
+    }
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
@@ -512,13 +505,6 @@ class StreamObject
 
     static __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    void ReportPacketLoopReason(
-        _In_ LPCSTR           label,
-        _In_ PacketLoopReason packetLoopReason
-    );
-
-    static __drv_maxIRQL(PASSIVE_LEVEL)
-    PAGED_CODE_SEG
     void MixingEngineThreadFunction(
         _In_ PDEVICE_CONTEXT deviceContext,
         _In_ WorkerThread *  thisThread
@@ -526,9 +512,63 @@ class StreamObject
 
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
-    void MixingEngineThreadMain(
-        _In_ PDEVICE_CONTEXT deviceContext
-    );
+    void CheckInputDelay(_Inout_ MIXING_STATE & mix);
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    LONGLONG FindEarlyInput(_Inout_ MIXING_STATE & mix);
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    void FollowAsio(_Inout_ MIXING_STATE & mix);
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    void SplitAtAsioBlock(_Inout_ BUFFER_PROPERTY & buffer, _Inout_ BUFFER_PROPERTY & remainder, _In_ LONGLONG remainingBytes);
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    void CollectInput(_Inout_ MIXING_STATE & mix);
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    bool IsOutputFarEnough(_Inout_ MIXING_STATE & mix);
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    bool CollectOutput(_Inout_ MIXING_STATE & mix);
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    void CheckStall(_Inout_ MIXING_STATE & mix);
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    void CheckOutputLead(_Inout_ MIXING_STATE & mix);
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    void ReadInput(_Inout_ MIXING_STATE & mix);
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    void RecordWrite(_Inout_ MIXING_STATE & mix);
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    void WriteOutput(_Inout_ MIXING_STATE & mix);
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    void NotifyAsio(_Inout_ MIXING_STATE & mix);
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    void Mix(_Inout_ MIXING_STATE & mix);
+
+    __drv_maxIRQL(PASSIVE_LEVEL)
+    PAGED_CODE_SEG
+    void MixingEngineThreadMain();
 
     const PDEVICE_CONTEXT    m_deviceContext;
     AudioIsochronousEngine * m_audioIsochronousEngine{nullptr};
@@ -548,6 +588,9 @@ class StreamObject
 
     volatile ULONG m_streamStatus{toInt(StreamStatuses::NotStable)};
     volatile LONG  m_overloadDetected{FALSE};
+    volatile LONG  m_ka6FailuresInRow{0};
+    volatile LONG  m_ka6IsFailed{FALSE};
+    static constexpr LONG c_Ka6MaximumFailures = 64;
     bool           m_feedbackStable{false};
 
     LONG m_recoverActive{0};
@@ -605,7 +648,6 @@ class StreamObject
 
     LONGLONG m_asioReadyPosition{0LL};
     LONGLONG m_threadWakeUpCount{0LL};
-    ULONG    m_bufferProcessed{0};
 
     LONGLONG m_outputAsioBufferedPosition{0LL};
     LONGLONG m_inputAsioBufferedPosition{0LL};

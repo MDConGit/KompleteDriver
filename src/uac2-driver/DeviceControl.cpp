@@ -16,8 +16,6 @@ Abstract:
 
     Implements control transfers for USB device.
 
-
-
 Environment:
 
     Kernel-mode Driver Framework
@@ -165,12 +163,16 @@ ControlRequest(
         // ince some devices may return incorrect responses when sending
         // Vendor Requests in succession, an interval of 10 ms is required.
         //
-        LARGE_INTEGER waitTime;
-        waitTime.QuadPart = deviceContext->LastVendorRequestTime.QuadPart + (10LL * 10000LL);
+        constexpr ULONGLONG requestInterval = 10ULL * 10000ULL;
+        const ULONGLONG     sinceLastRequest = KeQueryInterruptTime() - deviceContext->LastVendorRequestTime;
+        if (sinceLastRequest < requestInterval)
+        {
+            LARGE_INTEGER waitTime;
+            waitTime.QuadPart = -static_cast<LONGLONG>(requestInterval - sinceLastRequest);
+            KeDelayExecutionThread(KernelMode, FALSE, &waitTime);
+        }
 
-        KeDelayExecutionThread(KernelMode, FALSE, &waitTime);
-
-        KeQuerySystemTime(&deviceContext->LastVendorRequestTime);
+        deviceContext->LastVendorRequestTime = KeQueryInterruptTime();
 
         if (requestTimeoutMs != 0)
         {
@@ -191,9 +193,6 @@ ControlRequest(
             if (status != STATUS_DEVICE_BUSY)
             {
                 deviceContext->ErrorStatistics->LogErrorOccurrence(ErrorStatus::VendorControlFailed, 0);
-                // InterlockedIncrement((PLONG)&deviceContext->TotalDriverError);
-                // InterlockedIncrement((PLONG)&deviceContext->DriverError[0]);
-                // InterlockedIncrement((PLONG)&deviceContext->DriverError[2]);
             }
             if (status == STATUS_NO_SUCH_DEVICE || status == STATUS_DEVICE_DOES_NOT_EXIST)
             {
@@ -284,7 +283,6 @@ static NTSTATUS GetCurrentSetting(
         sizeof(current),
         &dataLength
     );
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, "%!FUNC! %!STATUS!", status);
 
     return status;
 }
@@ -320,7 +318,6 @@ static NTSTATUS GetCurrentSetting(
         &dataLength
     );
 
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, "%!FUNC! %!STATUS!", status);
     return status;
 }
 
@@ -353,7 +350,6 @@ static NTSTATUS SetCurrentSetting(
         &dataLength
     );
 
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, "%!FUNC! %!STATUS!", status);
     return status;
 }
 
@@ -386,7 +382,6 @@ static NTSTATUS SetCurrentSetting(
         &dataLength
     );
 
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, "%!FUNC! %!STATUS!", status);
     return status;
 }
 
@@ -412,7 +407,6 @@ NTSTATUS ControlRequestGetSampleFrequency(
         sampleRate
     );
 
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, "%!FUNC! %!STATUS!, %d", status, sampleRate);
     return status;
 }
 
@@ -438,7 +432,6 @@ NTSTATUS ControlRequestSetSampleFrequency(
         desiredSampleRate
     );
 
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, "%!FUNC! %!STATUS!, %d", status, desiredSampleRate);
     return status;
 }
 
@@ -464,7 +457,6 @@ NTSTATUS ControlRequestGetClockSelector(
         clockSelectorIndex
     );
 
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, "%!FUNC! %!STATUS!", status);
     return status;
 }
 
@@ -497,7 +489,6 @@ NTSTATUS ControlRequestGetClockValid(
         isValid = (current != 0);
     }
 
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, "%!FUNC! %!STATUS!", status);
     return status;
 }
 
@@ -523,7 +514,6 @@ NTSTATUS ControlRequestSetClockSelector(
         clockSelectorIndex
     );
 
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, "%!FUNC! %!STATUS!", status);
     return status;
 }
 
@@ -560,7 +550,6 @@ NTSTATUS ControlRequestGetMute(
         mute = true;
     }
 
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, "%!FUNC! %!STATUS!, mute %!bool!", status, mute);
     return status;
 }
 
@@ -589,6 +578,5 @@ NTSTATUS ControlRequestSetMute(
         current
     );
 
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CTRLREQUEST, "%!FUNC! %!STATUS!, mute %u", status, current);
     return status;
 }

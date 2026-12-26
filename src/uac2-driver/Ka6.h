@@ -14,6 +14,7 @@ static constexpr ULONGLONG KA6_STALE_RATE_TIME = 2ULL * 10000000;
 // Why the clock is checked.
 static constexpr LONG KA6_CLOCK_CHECK_REPORTED = 1; // the device reported a change: follow it
 static constexpr LONG KA6_CLOCK_CHECK_POWER_UP = 2; // the device may have forgotten its settings: put them back
+static constexpr LONG KA6_CLOCK_CHECK_STREAM_FAILED = 4; // not the clock: a transfer was lost, so start the stream again
 
 NONPAGED_CODE_SEG
 bool Ka6IsDevice(_In_ PDEVICE_CONTEXT deviceContext);

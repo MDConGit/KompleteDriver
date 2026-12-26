@@ -281,7 +281,7 @@ typedef struct _DEVICE_CONTEXT
     UCHAR                              DeviceClass;
     UCHAR                              DeviceProtocol;
     LONG                               IsIdleStopSucceeded;
-    LARGE_INTEGER                      LastVendorRequestTime;
+    ULONGLONG                          LastVendorRequestTime; // interrupt time, which changing the clock does not move
     ULONG Ka6MonitorOutput12; // KA6 monitor routing, kept while direct monitoring is off
     ULONG Ka6MonitorOutput34;
     LONG  Ka6FeedbackPackets; // speed reports expected from the device, and how many never arrived
@@ -336,6 +336,8 @@ typedef struct _DEVICE_CONTEXT
     volatile LONG   Ka6EarlyWrong;
     volatile LONG   Ka6InputBehind;
     volatile LONG   Ka6EarlyRestarts;
+    volatile LONG   Ka6StreamRestarts; // see KA6_STREAM_STATS
+    volatile LONG   Ka6MixerStalls;
     ULONG           Ka6EarlyInput[KA6_EARLY_ROWS][KA6_EARLY_COLUMNS]; // test aid, see KA6_STREAM_STATS
     ULONG           Ka6WindowsBuffering; // KA6_WINDOWS_BUFFERING
     WDFWAITLOCK     Ka6ControlLock;      // monitor and clock requests. Lock order: Ka6ControlLock -> stream wait lock
@@ -349,7 +351,6 @@ typedef struct _DEVICE_CONTEXT
     bool                               IsPrepareHardwareSucceeded;
     WDFSPINLOCK                        IsochronousRequestSpinLock; // Lock order: TransferObject::m_spinLock -> IsochronousRequestSpinLock. Never acquire in reverse.
     ErrorStatistics *                  ErrorStatistics;
-    LARGE_INTEGER                      ResetEnableTime;
     const UAC_LATENCY_OFFSET_LIST *    LatencyOffsetList;
     ULONG                              HubCount;
 } DEVICE_CONTEXT, *PDEVICE_CONTEXT;
@@ -460,7 +461,6 @@ EVT_WDF_DEVICE_D0_ENTRY         USBAudioAcxDriverEvtDeviceD0Entry;            //
 EVT_WDF_DEVICE_D0_EXIT          USBAudioAcxDriverEvtDeviceD0Exit;             // PASSIVE_LEVEL
 EVT_WDF_OBJECT_CONTEXT_CLEANUP  USBAudioAcxDriverEvtDeviceContextCleanup;     // PASSIVE_LEVEL, https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdfobject/nc-wdfobject-evt_wdf_object_context_cleanup
 EVT_WDF_OBJECT_CONTEXT_CLEANUP  USBAudioAcxDriverEvtPipeContextCleanup;       // IRQL <= DISPATCH_LEVEL, https://learn.microsoft.com/ja-jp/windows-hardware/drivers/ddi/wdfobject/nc-wdfobject-evt_wdf_object_context_cleanup
-EVT_WDF_OBJECT_CONTEXT_CLEANUP  USBAudioAcxDriverEvtIsoRequestContextCleanup; // IRQL <= DISPATCH_LEVEL, https://learn.microsoft.com/ja-jp/windows-hardware/drivers/ddi/wdfobject/nc-wdfobject-evt_wdf_object_context_cleanup
 EVT_WDF_OBJECT_CONTEXT_CLEANUP  USBAudioAcxDriverEvtFileCleanup;              // PASSIVE_LEVEL
 
 __drv_maxIRQL(PASSIVE_LEVEL)

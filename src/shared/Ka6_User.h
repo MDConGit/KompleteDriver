@@ -146,4 +146,6 @@ typedef struct KA6_STREAM_STATS_
     ULONG RepeatedBlocks;   // blocks in which Windows' mixer handed over its last scrap of sound again. Silenced
     ULONG BlockFlags;       // all the flags Windows has ever sent with a block
     ULONG BlockEndLength;   // and the latest end-of-stream length that was not 0
+    ULONG StreamRestarts;   // times the stream was started again because a transfer was lost
+    ULONG MixerStalls;      // times the mixing thread was held up for longer than the queued transfers last
 } KA6_STREAM_STATS, *PKA6_STREAM_STATS;

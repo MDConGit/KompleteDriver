@@ -67,34 +67,6 @@ EXTERN_C_START
 // Number of msec for idle timeout.
 #define IDLE_POWER_TIMEOUT                   5000
 
-//
-// Define CODEC device context.
-//
-// Do not use CODEC_DEVICE_CONTEXT, use DEVICE_CONTEXT.
-// typedef struct _CODEC_DEVICE_CONTEXT
-// {
-//     ACXCIRCUIT    Render;
-//     ACXCIRCUIT    Capture;
-//     WDF_TRI_STATE ExcludeD3Cold;
-// } CODEC_DEVICE_CONTEXT, *PCODEC_DEVICE_CONTEXT;
-
-//
-// Codec driver prototypes.
-//
-// EVT_WDF_DRIVER_DEVICE_ADD Codec_EvtBusDeviceAdd;
-// DRIVER_INITIALIZE         DriverEntry;
-// EVT_WDF_DRIVER_UNLOAD     AudioCodecDriverUnload;
-
-//
-// Codec device callbacks.
-//
-// EVT_WDF_DEVICE_PREPARE_HARDWARE Codec_EvtDevicePrepareHardware;
-// EVT_WDF_DEVICE_RELEASE_HARDWARE Codec_EvtDeviceReleaseHardware;
-// EVT_WDF_DEVICE_D0_ENTRY         Codec_EvtDeviceD0Entry;
-// EVT_WDF_DEVICE_D0_EXIT          Codec_EvtDeviceD0Exit;
-
-// WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(CODEC_DEVICE_CONTEXT, GetCodecDeviceContext)
-
 /* make internal prototypes usable from C++ */
 #ifdef __cplusplus
 EXTERN_C_END

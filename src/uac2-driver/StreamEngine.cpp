@@ -74,19 +74,12 @@ CStreamEngine::CStreamEngine(
     PAGED_CODE();
     GUID ksDataFormatSubType = AcxDataFormatGetSubFormat(StreamFormat);
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Entry, %p, isInput = %!bool!, Stream = %p, StreamFormat = %p", this, Input, Stream, StreamFormat);
-
     m_audioIsochronousEngine->AddRef();
 
     RtlZeroMemory(m_packets, sizeof(m_packets));
 
     // The packet position of this stream's endpoint is reset when the stream registers its packets
     // (RtPacketObject::SetRtPackets). Another stream may still be running on the endpoint here.
-
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CIRCUIT, "this = %p, m_streamFormat = %p", this, m_streamFormat);
-    TraceAcxDataFormat(TRACE_LEVEL_VERBOSE, m_streamFormat);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Exit");
 }
 
 _Use_decl_annotations_
@@ -94,15 +87,12 @@ PAGED_CODE_SEG
 CStreamEngine::~CStreamEngine()
 {
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Entry, %p", this);
 
     if (m_audioIsochronousEngine != nullptr)
     {
         m_audioIsochronousEngine->Release();
         m_audioIsochronousEngine = nullptr;
     }
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CIRCUIT, "%!FUNC! Exit");
 }
 
 _Use_decl_annotations_
@@ -124,7 +114,6 @@ CStreamEngine::AllocateRtPackets(
     size_t        packetsSize = 0;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry, PacketCount = %d, PacketSize = %d", PacketCount, PacketSize);
 
     if (PacketCount > MAX_PACKET_COUNT)
     {
@@ -237,7 +226,6 @@ VOID CStreamEngine::FreeRtPackets(
     PVOID buffer;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
 
     m_audioIsochronousEngine->StreamUnsetRtPackets(m_input, m_deviceIndex, m_packetTopAddresses);
 
@@ -253,7 +241,6 @@ VOID CStreamEngine::FreeRtPackets(
 
     delete[] Packets;
     Packets = nullptr;
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit");
 }
 
 _Use_decl_annotations_
@@ -262,12 +249,8 @@ NTSTATUS
 CStreamEngine::PrepareHardware()
 {
     NTSTATUS status = STATUS_UNSUCCESSFUL;
-    // WDF_TIMER_CONFIG      timerConfig;
-    // WDF_OBJECT_ATTRIBUTES timerAttributes;
-    // PSTREAM_TIMER_CONTEXT timerContext;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
 
     //
     // If already in this state, do nothing.
@@ -304,7 +287,6 @@ NTSTATUS
 CStreamEngine::ReleaseHardware()
 {
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
 
     //
     // If already in this state, do nothing.
@@ -324,7 +306,6 @@ CStreamEngine::ReleaseHardware()
     m_currentState = AcxStreamStateStop;
 
 exit:
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit");
     return STATUS_SUCCESS;
 }
 
@@ -336,7 +317,6 @@ CStreamEngine::Pause()
     NTSTATUS status = STATUS_UNSUCCESSFUL;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
 
     if (m_currentState == AcxStreamStatePause)
     {
@@ -374,7 +354,6 @@ CStreamEngine::Run()
     NTSTATUS status = STATUS_UNSUCCESSFUL;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
 
     if (m_currentState == AcxStreamStateRun)
     {
@@ -388,8 +367,6 @@ CStreamEngine::Run()
         status = STATUS_INVALID_STATE_TRANSITION;
         goto exit;
     }
-
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CIRCUIT, "this = %p, m_streamFormat = %p", this, m_streamFormat);
 
     if (!m_input)
     {
@@ -417,7 +394,6 @@ CStreamEngine::GetPresentationPosition(
     NTSTATUS status = STATUS_SUCCESS;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, "%!FUNC! Entry");
 
     if (m_currentState == AcxStreamStateRun)
     {
@@ -429,7 +405,6 @@ CStreamEngine::GetPresentationPosition(
         *QPCPosition = KeQueryPerformanceCounter(nullptr).QuadPart;
     }
 
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
     return status;
 }
 
@@ -442,12 +417,13 @@ CStreamEngine::GetHWLatency(
 )
 {
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
+
+    // The delay between the driver and the sockets, in units of 100 ns.
+    const ULONG sampleRate = m_audioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SampleRate;
+    const ULONG samples = m_input ? m_audioIsochronousEngine->GetUsbLatency().InputLatency : m_audioIsochronousEngine->GetUsbLatency().OutputLatency;
 
     *FifoSize = 128;
-    *Delay = 0;
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit");
+    *Delay = (sampleRate != 0) ? static_cast<ULONG>(static_cast<ULONGLONG>(samples) * 10000000ULL / sampleRate) : 0;
 
     return STATUS_SUCCESS;
 }
@@ -462,16 +438,8 @@ CStreamEngine::GetCurrentPacket(
     NTSTATUS status = STATUS_SUCCESS;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, "%!FUNC! Entry");
 
-    // currentPacket  = (ULONG)InterlockedCompareExchange((LONG *)&m_CurrentPacket, -1, -1);
-
-    // *CurrentPacket = currentPacket;
     status = m_audioIsochronousEngine->StreamGetCurrentPacket(m_input, m_deviceIndex, CurrentPacket);
-
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, " - *CurrentPacket = %d", *CurrentPacket);
-
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, "%!FUNC! Exit");
 
     return status;
 }
@@ -491,9 +459,6 @@ CRenderStreamEngine::CRenderStreamEngine(
     : CStreamEngine(FALSE, DeviceContext, AudioIsochronousEngine, Stream, StreamFormat, DeviceIndex, Channel, NumOfChannelsPerDevice, Offload)
 {
     PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit");
 }
 
 _Use_decl_annotations_
@@ -501,8 +466,6 @@ PAGED_CODE_SEG
 CRenderStreamEngine::~CRenderStreamEngine()
 {
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit");
 }
 
 _Use_decl_annotations_
@@ -513,7 +476,6 @@ CRenderStreamEngine::PrepareHardware()
     NTSTATUS status = STATUS_SUCCESS;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
 
     auto prepareHardwareScope = wil::scope_exit([&]() {
         if (!NT_SUCCESS(status))
@@ -527,9 +489,6 @@ CRenderStreamEngine::PrepareHardware()
 
     status = m_audioIsochronousEngine->StreamPrepareHardware(false, m_deviceIndex, this);
     RETURN_NTSTATUS_IF_FAILED(status);
-
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CIRCUIT, "this = %p, m_streamFormat = %p", this, m_streamFormat);
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CIRCUIT, " - %u, %llu, %u, %u, %u, %u, %u, %u, %u", AcxDataFormatGetChannelsCount(m_streamFormat), AcxDataFormatGetChannelMask(m_streamFormat), AcxDataFormatGetSampleSize(m_streamFormat), AcxDataFormatGetBitsPerSample(m_streamFormat), AcxDataFormatGetValidBitsPerSample(m_streamFormat), AcxDataFormatGetSamplesPerBlock(m_streamFormat), AcxDataFormatGetBlockAlign(m_streamFormat), AcxDataFormatGetSampleRate(m_streamFormat), AcxDataFormatGetAverageBytesPerSec(m_streamFormat));
 
     //
     // Apply the stream data format to the device here, not in Run().
@@ -563,15 +522,9 @@ NTSTATUS
 CRenderStreamEngine::ReleaseHardware()
 {
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
-
-    // m_SaveData.WaitAllWorkItems();
-    // m_SaveData.Cleanup();
 
     m_audioIsochronousEngine->StreamResetCurrentPacket(false, m_deviceIndex);
     m_audioIsochronousEngine->StreamReleaseHardware(false, m_deviceIndex, this);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit");
 
     return CStreamEngine::ReleaseHardware();
 }
@@ -589,7 +542,6 @@ CRenderStreamEngine::SetRenderPacket(
     ULONG    currentPacket;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, "%!FUNC! Entry, Packet = %u, Flags = 0x%x, EosPacketLength = %u", Packet, Flags, EosPacketLength);
 
     status = m_audioIsochronousEngine->StreamGetCurrentPacket(m_input, m_deviceIndex, &currentPacket);
     if (!NT_SUCCESS(status))
@@ -597,23 +549,18 @@ CRenderStreamEngine::SetRenderPacket(
         goto SetRenderPacket_Exit;
     }
 
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, " - currentPacket = %u", currentPacket);
-
     m_audioIsochronousEngine->Ka6StreamSetWrittenPacket(m_deviceIndex, Packet, Flags, EosPacketLength);
 
     if (Packet <= currentPacket)
     {
-        // ASSERT(FALSE);
         status = STATUS_DATA_LATE_ERROR;
     }
     else if (Packet > currentPacket + 1)
     {
-        // ASSERT(FALSE);
         status = STATUS_DATA_OVERRUN;
     }
 
 SetRenderPacket_Exit:
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
 
     return status;
 }
@@ -632,9 +579,6 @@ CCaptureStreamEngine::CCaptureStreamEngine(
     : CStreamEngine(TRUE, DeviceContext, AudioIsochronousEngine, Stream, StreamFormat, DeviceIndex, Channel, NumOfChannelsPerDevice, FALSE)
 {
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit");
 }
 
 _Use_decl_annotations_
@@ -642,8 +586,6 @@ PAGED_CODE_SEG
 CCaptureStreamEngine::~CCaptureStreamEngine()
 {
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit");
 }
 
 _Use_decl_annotations_
@@ -655,7 +597,6 @@ CCaptureStreamEngine::PrepareHardware()
     PWAVEFORMATEXTENSIBLE pwfext = nullptr;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
 
     auto prepareHardwareScope = wil::scope_exit([&]() {
         if (!NT_SUCCESS(status))
@@ -677,9 +618,6 @@ CCaptureStreamEngine::PrepareHardware()
         status = STATUS_NO_MATCH;
         RETURN_NTSTATUS_IF_FAILED(status);
     }
-
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CIRCUIT, "this = %p, m_streamFormat = %p", this, m_streamFormat);
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_CIRCUIT, " - %u, %llu, %u, %u, %u, %u, %u, %u, %u", AcxDataFormatGetChannelsCount(m_streamFormat), AcxDataFormatGetChannelMask(m_streamFormat), AcxDataFormatGetSampleSize(m_streamFormat), AcxDataFormatGetBitsPerSample(m_streamFormat), AcxDataFormatGetValidBitsPerSample(m_streamFormat), AcxDataFormatGetSamplesPerBlock(m_streamFormat), AcxDataFormatGetBlockAlign(m_streamFormat), AcxDataFormatGetSampleRate(m_streamFormat), AcxDataFormatGetAverageBytesPerSec(m_streamFormat));
 
     //
     // Apply the stream data format to the device here, not in Run().
@@ -713,12 +651,9 @@ NTSTATUS
 CCaptureStreamEngine::ReleaseHardware()
 {
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
 
     m_audioIsochronousEngine->StreamResetCurrentPacket(true, m_deviceIndex);
     m_audioIsochronousEngine->StreamReleaseHardware(true, m_deviceIndex, this);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit");
 
     return CStreamEngine::ReleaseHardware();
 }
@@ -733,22 +668,12 @@ CCaptureStreamEngine::GetCapturePacket(
 )
 {
     NTSTATUS status = STATUS_SUCCESS;
-    // ULONG    currentPacket;
-    // LONGLONG qpcPacketStart;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, "%!FUNC! Entry");
 
-    status = m_audioIsochronousEngine->StreamGetCapturePacket(m_deviceIndex, LastCapturePacket, QPCPacketStart); // TBD. How to handle ModeData
+    status = m_audioIsochronousEngine->StreamGetCapturePacket(m_deviceIndex, LastCapturePacket, QPCPacketStart);
 
-    // currentPacket      = (ULONG)InterlockedCompareExchange((LONG *)&m_CurrentPacket, -1, -1);
-    // qpcPacketStart     = InterlockedCompareExchange64(&m_LastPacketStart.QuadPart, -1, -1);
-
-    // *LastCapturePacket = currentPacket - 1;
-    // *QPCPacketStart    = (ULONGLONG)qpcPacketStart;
     *MoreData = FALSE;
-
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
 
     return status;
 }
@@ -776,7 +701,6 @@ VOID EvtStreamDestroy(
 )
 {
     // PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
 
     PSTREAMENGINE_CONTEXT context;
     CStreamEngine *       streamEngine = nullptr;
@@ -786,8 +710,6 @@ VOID EvtStreamDestroy(
     streamEngine = (CStreamEngine *)context->StreamEngine;
     context->StreamEngine = nullptr;
     delete streamEngine;
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit");
 }
 
 PAGED_CODE_SEG
@@ -802,13 +724,10 @@ EvtStreamGetHwLatency(
     CStreamEngine *       streamEngine = nullptr;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
 
     context = GetStreamEngineContext(Stream);
 
     streamEngine = (CStreamEngine *)context->StreamEngine;
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit");
 
     return streamEngine->GetHWLatency(FifoSize, Delay);
 }
@@ -826,7 +745,6 @@ EvtStreamAllocateRtPackets(
     CStreamEngine *       streamEngine = nullptr;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
 
     context = GetStreamEngineContext(Stream);
 
@@ -850,15 +768,12 @@ VOID EvtStreamFreeRtPackets(
     CStreamEngine *       streamEngine = nullptr;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
 
     context = GetStreamEngineContext(Stream);
 
     streamEngine = (CStreamEngine *)context->StreamEngine;
 
     streamEngine->FreeRtPackets(Packets, PacketCount);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit");
 }
 
 PAGED_CODE_SEG
@@ -872,7 +787,6 @@ EvtStreamPrepareHardware(
     NTSTATUS              status = STATUS_SUCCESS;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
 
     context = GetStreamEngineContext(Stream);
 
@@ -895,7 +809,6 @@ EvtStreamReleaseHardware(
     CStreamEngine *       streamEngine = nullptr;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
 
     context = GetStreamEngineContext(Stream);
 
@@ -921,7 +834,6 @@ EvtStreamRun(
     CStreamEngine *       streamEngine = nullptr;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
 
     context = GetStreamEngineContext(Stream);
 
@@ -944,7 +856,6 @@ EvtStreamPause(
     CStreamEngine *       streamEngine = nullptr;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
 
     context = GetStreamEngineContext(Stream);
 
@@ -968,15 +879,12 @@ EvtStreamGetCurrentPacket(
     CStreamEngine *       streamEngine = nullptr;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, "%!FUNC! Entry");
 
     context = GetStreamEngineContext(Stream);
 
     streamEngine = static_cast<CStreamEngine *>(context->StreamEngine);
 
     NTSTATUS status = streamEngine->GetCurrentPacket(CurrentPacket);
-
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
 
     return status;
 }
@@ -993,15 +901,12 @@ EvtStreamGetPresentationPosition(
     CStreamEngine *       streamEngine = nullptr;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, "%!FUNC! Entry");
 
     context = GetStreamEngineContext(Stream);
 
     streamEngine = static_cast<CStreamEngine *>(context->StreamEngine);
 
     NTSTATUS status = streamEngine->GetPresentationPosition(PositionInBlocks, QPCPosition);
-
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
 
     return status;
 }

@@ -136,12 +136,6 @@ static NTSTATUS SetInterruptPipeInformation(
     _In_ PDEVICE_CONTEXT deviceContext
 );
 
-__drv_maxIRQL(PASSIVE_LEVEL)
-PAGED_CODE_SEG
-static void ReportInternalParameters(
-    PDEVICE_CONTEXT deviceContext
-);
-
 PAGED_CODE_SEG
 _Use_decl_annotations_
 NTSTATUS
@@ -218,8 +212,6 @@ Return Value:
 
     PAGED_CODE();
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Entry");
-
     status = USBAudioAcxDriverCreateDevice(deviceInit);
 
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "%!FUNC! Exit %!STATUS!", status);
@@ -263,7 +255,6 @@ Return Value:
 
     PAGED_CODE();
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
     //
     // The driver calls this DDI in its AddDevice callback before creating the PnP device.
     // ACX uses this call to add default/standard settings for the device to be created.
@@ -411,8 +402,6 @@ Return Value:
     WDF_USB_DEVICE_CREATE_CONFIG createParams;
 
     PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
     status = STATUS_SUCCESS;
     deviceContext = GetDeviceContext(device);
@@ -563,10 +552,7 @@ Return Value:
         // called once).
         //
         RETURN_NTSTATUS_IF_FAILED(deviceContext->AudioEngine->AddCaptureCircuit(device));
-
-        deviceContext->AudioEngine->ReportInternalParameters();
     }
-    ReportInternalParameters(deviceContext);
 
     if (deviceContext->InterruptMessageProperty.IsValid)
     {
@@ -619,8 +605,6 @@ Return Value:
 
     PAGED_CODE();
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
-
     deviceContext = GetDeviceContext(device);
     NT_ASSERT(deviceContext != nullptr);
 
@@ -631,18 +615,33 @@ Return Value:
     Ka6SetHardwareReady(deviceContext, false);
     Ka6MidiReleaseHardware(deviceContext);
 
-    if (deviceContext->AudioEngine != nullptr)
+    // An application closing its handle uses the engine under the same lock (USBAudioAcxDriverEvtFileCleanup).
+    if (deviceContext->Ka6ControlLock != nullptr)
+    {
+        WdfWaitLockAcquire(deviceContext->Ka6ControlLock, nullptr);
+    }
+    AudioIsochronousEngine * audioEngine = deviceContext->AudioEngine;
+    deviceContext->AudioEngine = nullptr;
+    if (audioEngine != nullptr)
+    {
+        audioEngine->Ka6Close();
+    }
+    if (deviceContext->Ka6ControlLock != nullptr)
+    {
+        WdfWaitLockRelease(deviceContext->Ka6ControlLock);
+    }
+
+    if (audioEngine != nullptr)
     {
         //
         // The driver uses this DDI to delete a circuit from the current device.
         //
         // Release the device's reference to the engine. Additional references held by circuit, pin, and request contexts ensure that the object remains alive until all users have completed their cleanup.
         //
-        deviceContext->AudioEngine->RemoveRenderCircuit(device);
-        deviceContext->AudioEngine->RemoveCaptureCircuit(device);
-        deviceContext->AudioEngine->CleanupBeforeDestroy();
-        deviceContext->AudioEngine->Release();
-        deviceContext->AudioEngine = nullptr;
+        audioEngine->RemoveRenderCircuit(device);
+        audioEngine->RemoveCaptureCircuit(device);
+        audioEngine->CleanupBeforeDestroy();
+        audioEngine->Release();
     }
 
     if (deviceContext->UsbAudioConfiguration != nullptr)
@@ -704,8 +703,6 @@ VOID USBAudioAcxDriverEvtDeviceSurpriseRemoval(
 
     PAGED_CODE();
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
-
     deviceContext = GetDeviceContext(device);
     NT_ASSERT(deviceContext != nullptr);
 
@@ -713,8 +710,6 @@ VOID USBAudioAcxDriverEvtDeviceSurpriseRemoval(
     {
         deviceContext->AudioEngine->SetTerminateStream();
     }
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
 }
 
 NONPAGED_CODE_SEG
@@ -729,8 +724,6 @@ USBAudioAcxDriverEvtDeviceD0Entry(
 
     // PASSIVE_LEVEL, but you should not make this callback function pageable.
     // PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, FLAG_POWER, "%!FUNC! Entry, previousState = %u", previousState);
 
     deviceContext = GetDeviceContext(device);
     ASSERT(deviceContext != nullptr);
@@ -755,8 +748,6 @@ USBAudioAcxDriverEvtDeviceD0Entry(
         Ka6RequestClockCheck(deviceContext, KA6_CLOCK_CHECK_POWER_UP);
     }
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, FLAG_POWER, "%!FUNC! Exit");
-
     return STATUS_SUCCESS;
 }
 
@@ -773,7 +764,6 @@ USBAudioAcxDriverEvtDeviceD0Exit(
     PDEVICE_CONTEXT deviceContext;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, FLAG_POWER, "%!FUNC! Entry, targetState = %u", targetState);
 
     powerAction = WdfDeviceGetSystemPowerAction(device);
 
@@ -842,7 +832,6 @@ Codec_SetPowerPolicy(
 
     PAGED_CODE();
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, FLAG_POWER, "%!FUNC! Entry");
     deviceContext = GetDeviceContext(device);
     NT_ASSERT(deviceContext != nullptr);
 
@@ -862,8 +851,6 @@ Codec_SetPowerPolicy(
         //
         idleSettings.Enabled = WdfFalse;
         idleSettings.UserControlOfIdleSettings = IdleDoNotAllowUserControl;
-        TraceEvents(TRACE_LEVEL_VERBOSE, FLAG_POWER, " - WDF_DEVICE_POWER_POLICY_IDLE_SETTINGS::Enable WdfFalse");
-        TraceEvents(TRACE_LEVEL_VERBOSE, FLAG_POWER, " - IdleDoNotAllowUserControl");
     }
     else
     {
@@ -879,8 +866,6 @@ Codec_SetPowerPolicy(
         //
         idleSettings.Enabled = WdfUseDefault;
         idleSettings.UserControlOfIdleSettings = IdleAllowUserControl;
-        TraceEvents(TRACE_LEVEL_VERBOSE, FLAG_POWER, " - WDF_DEVICE_POWER_POLICY_IDLE_SETTINGS::Enable WdfUseDefault");
-        TraceEvents(TRACE_LEVEL_VERBOSE, FLAG_POWER, " - IdleAllowUserControl");
     }
 
     RETURN_NTSTATUS_IF_FAILED(WdfDeviceAssignS0IdleSettings(device, &idleSettings));
@@ -902,8 +887,6 @@ RetrieveDeviceInformation(
     NTSTATUS                   status;
     PAGED_CODE();
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
-
     deviceContext = GetDeviceContext(device);
 
     WDF_USB_DEVICE_INFORMATION_INIT(&info);
@@ -918,7 +901,6 @@ RetrieveDeviceInformation(
         TraceEvents(TRACE_LEVEL_ERROR, TRACE_DEVICE, "%!FUNC! failed %!STATUS!", status);
         return status;
     }
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - HcdPortCapabilities = 0x%x, Traits = 0x%x", info.HcdPortCapabilities, info.Traits);
     if ((info.Traits & WDF_USB_DEVICE_TRAIT_AT_HIGH_SPEED) == 0)
     {
         // Everything after this counts on eight packets per millisecond. An old USB 1.1 hub would cause this.
@@ -930,8 +912,6 @@ RetrieveDeviceInformation(
     deviceContext->IsDeviceRemoteWakeable = (info.Traits & WDF_USB_DEVICE_TRAIT_REMOTE_WAKE_CAPABLE) ? true : false;
 
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, " - IsDeviceRemoteWakeable: %!bool!", deviceContext->IsDeviceRemoteWakeable);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
 
     return STATUS_SUCCESS;
 }
@@ -965,7 +945,6 @@ Return Value:
     PDEVICE_CONTEXT deviceContext;
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
     //
     //  initialize variables
@@ -1047,8 +1026,6 @@ Return Value:
     PUCHAR                        offset = nullptr;
 
     PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
     //
     //  initialize the variables
@@ -1147,13 +1124,9 @@ Return Value:
 
     PAGED_CODE();
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
-
     device = (WDFDEVICE)wdfDevice;
 
     pDevContext = GetDeviceContext(device);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
 }
 
 VOID USBAudioAcxDriverEvtPipeContextCleanup(
@@ -1178,7 +1151,6 @@ Return Value:
     //
     // EvtCleanupCallback for WDFUSBPIPE is always called at IRQL <= DISPATCH_LEVEL
     //
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
     WDFUSBPIPE    pipe;
     PPIPE_CONTEXT pipeContext = nullptr;
@@ -1193,7 +1165,6 @@ Return Value:
         pipeContext->SelectedInterfaceAndPipe->MaximumTransferSize = 0;
         pipeContext->SelectedInterfaceAndPipe->Pipe = nullptr;
     }
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
 }
 
 NONPAGED_CODE_SEG
@@ -1227,8 +1198,6 @@ NTSTATUS SelectConfiguration(
     _IRQL_limited_to_(PASSIVE_LEVEL);
 
     PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
     auto selectConfigurationScope = wil::scope_exit([&]() {
         if (settingPairs != nullptr)
@@ -1289,8 +1258,6 @@ NTSTATUS SelectConfiguration(
     // USBD_CreateConfigurationRequestEx is not necessary.
     //
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
-
     return status;
 }
 
@@ -1303,8 +1270,6 @@ NTSTATUS SetInterruptPipeInformation(
     NTSTATUS status = STATUS_SUCCESS;
 
     PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
     if (deviceContext->InterruptMessageProperty.IsValid && deviceContext->InterruptInterfaceAndPipe.Pipe == nullptr)
     {
@@ -1344,15 +1309,12 @@ NTSTATUS SetInterruptPipeInformation(
                                                                                                                                                                                                                                                : "unknown");
                 if (pipe != nullptr)
                 {
-                    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_INTERRUPTTRANSFER, " - [%u], EndpointAddress 0x%x Interrupt EndpointNumber 0x%x", pipeIndex, pipeInfo.EndpointAddress, deviceContext->InterruptMessageProperty.EndpointNumber);
                     if (pipeInfo.EndpointAddress == deviceContext->InterruptMessageProperty.EndpointNumber)
                     {
                         WdfUsbTargetPipeSetNoMaximumPacketSizeCheck(pipe);
                         deviceContext->InterruptInterfaceAndPipe.Pipe = pipe;
                         deviceContext->InterruptInterfaceAndPipe.PipeInfo = pipeInfo;
                         deviceContext->InterruptInterfaceAndPipe.MaximumTransferSize = 0;
-                        // PPIPE_CONTEXT pipeContext = GetPipeContext(pipe);
-                        // pipeContext->SelectedInterfaceAndPipe = &(deviceContext->InterruptInterfaceAndPipe);
                         break;
                     }
                 }
@@ -1373,11 +1335,7 @@ NTSTATUS SendUrbSync(
 {
     NTSTATUS status = STATUS_SUCCESS;
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
-
     status = WdfUsbTargetDeviceSendUrbSynchronously(deviceContext->UsbDevice, nullptr, nullptr, urb);
-
-    // status = SendUrbSyncWithTimeout(deviceContext, urb, 1000);
 
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
 
@@ -1396,8 +1354,6 @@ NTSTATUS SendUrbSyncWithTimeout(
     WDF_REQUEST_SEND_OPTIONS sendOptions;
 
     // PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
     WDF_REQUEST_SEND_OPTIONS_INIT(&sendOptions, WDF_REQUEST_SEND_OPTION_TIMEOUT);
 
@@ -1467,7 +1423,6 @@ GetCurrentFrame(
         goto GetCurrentFrame_Exit;
     }
 
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! frameNumber %u", currentFrameNumber);
 GetCurrentFrame_Exit:
     return currentFrameNumber;
 }
@@ -1508,31 +1463,73 @@ USBAudioAcxDriverStreamGetCurrentTimeUs(
     return currentTime;
 }
 
-NONPAGED_CODE_SEG
-_Use_decl_annotations_
-VOID USBAudioAcxDriverEvtIsoRequestContextCleanup(
-    WDFOBJECT /* request */
+//
+// What a property may carry in one of its two buffers.
+//
+struct Ka6Buffer
+{
+    ULONG Minimum;
+    ULONG Maximum;
+};
+static constexpr Ka6Buffer c_Ka6None{0, 0};
+static constexpr Ka6Buffer c_Ka6Any{0, MAXULONG}; // a size of 0 asks how much is needed
+
+template <typename T>
+static constexpr Ka6Buffer c_Ka6Exactly{sizeof(T), sizeof(T)};
+
+template <typename T>
+static constexpr Ka6Buffer c_Ka6AtLeast{sizeof(T), MAXULONG};
+
+PAGED_CODE_SEG
+static bool Ka6IsBufferAllowed(_In_opt_ const void * buffer, _In_ ULONG size, _In_ const Ka6Buffer & allowed)
+{
+    PAGED_CODE();
+
+    return (size >= allowed.Minimum) && (size <= allowed.Maximum) && ((buffer != nullptr) || (size == 0)) && ((buffer == nullptr) || (allowed.Maximum != 0));
+}
+
+//
+// Checks a property request and returns the engine it is for, or nullptr with the reason in status.
+//
+PAGED_CODE_SEG
+static AudioIsochronousEngine * Ka6OpenProperty(
+    _In_ WDFOBJECT                 object,
+    _In_ WDFREQUEST                request,
+    _In_ ACX_PROPERTY_VERB         verb,
+    _In_ const Ka6Buffer &         control,
+    _In_ const Ka6Buffer &         value,
+    _Out_ ACX_REQUEST_PARAMETERS & params,
+    _Out_ NTSTATUS &               status
 )
 {
-    //
-    // EvtCleanupCallback for WDFDEVICE is always called at PASSIVE_LEVEL
-    //
-    // _IRQL_limited_to_(PASSIVE_LEVEL);
+    PAGED_CODE();
 
-    // PAGED_CODE();
+    ACX_REQUEST_PARAMETERS_INIT(&params);
+    AcxRequestGetParameters(request, &params);
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
+    const CODEC_CIRCUIT_CONTEXT * circuitContext = GetCircuitContext(static_cast<ACXCIRCUIT>(object));
+    const auto &                  property = params.Parameters.Property;
+    if ((circuitContext == nullptr) || (params.Type != AcxRequestTypeProperty) || (property.Verb != verb) ||
+        !Ka6IsBufferAllowed(property.Control, property.ControlCb, control) || !Ka6IsBufferAllowed(property.Value, property.ValueCb, value))
+    {
+        ASSERT(FALSE);
+        status = STATUS_INVALID_PARAMETER;
+        return nullptr;
+    }
+    status = STATUS_NOT_SUPPORTED;
+    return circuitContext->AudioIsochronousEngine;
+}
 
-    // Do not release it here, but do it with ProcessTransferOut / ProcessTransferIn.
-    //
-    // PISOCHRONOUS_REQUEST_CONTEXT requestContext = GetIsochronousRequestContext(request);
-    //
-    // if ((requestContext != nullptr) && (requestContext->transferObject != nullptr))
-    // {
-    //     requestContext->transferObject->Free();
-    // }
+PAGED_CODE_SEG
+static void Ka6CloseProperty(_In_ WDFREQUEST request, _In_ NTSTATUS status, _In_ ULONG_PTR outDataCb, _In_z_ const char * name)
+{
+    PAGED_CODE();
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit");
+    if (!NT_SUCCESS(status))
+    {
+        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%s %!STATUS!", name, status);
+    }
+    WdfRequestCompleteWithInformation(request, status, outDataCb);
 }
 
 PAGED_CODE_SEG
@@ -1542,53 +1539,25 @@ VOID EvtUSBAudioAcxDriverGetAudioProperty(
     WDFREQUEST request
 )
 {
-    NTSTATUS               status = STATUS_NOT_SUPPORTED;
-    ACX_REQUEST_PARAMETERS params{};
+    NTSTATUS               status = STATUS_SUCCESS;
     ULONG_PTR              outDataCb = 0;
-    const ULONG            minValueSize = static_cast<ULONG>(sizeof(UAC_AUDIO_PROPERTY));
-    PUAC_AUDIO_PROPERTY    audioProperty = nullptr;
-
-    CODEC_CIRCUIT_CONTEXT * circuitContext = GetCircuitContext((ACXCIRCUIT)object);
-    ASSERT(circuitContext != nullptr);
+    ACX_REQUEST_PARAMETERS params{};
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
-    ACX_REQUEST_PARAMETERS_INIT(&params);
-    AcxRequestGetParameters(request, &params);
-
-    ASSERT(params.Type == AcxRequestTypeProperty);
-    ASSERT(params.Parameters.Property.Verb == AcxPropertyVerbGet);
-    ASSERT(params.Parameters.Property.Control == nullptr);
-    ASSERT(params.Parameters.Property.ControlCb == 0);
-    ASSERT(params.Parameters.Property.Value != nullptr);
-    ASSERT(params.Parameters.Property.ValueCb == minValueSize);
-
-    IF_TRUE_ACTION_JUMP(((circuitContext == nullptr) ||
-                         (params.Parameters.Property.Verb != AcxPropertyVerbGet) ||
-                         (params.Parameters.Property.Control != nullptr) ||
-                         (params.Parameters.Property.ControlCb != 0) ||
-                         (params.Parameters.Property.Value == nullptr) ||
-                         (params.Parameters.Property.ValueCb < minValueSize)),
-                        ASSERT(FALSE);
-                        outDataCb = 0; status = STATUS_INVALID_PARAMETER;,
-                                                                         Exit);
-
-    audioProperty = static_cast<PUAC_AUDIO_PROPERTY>(params.Parameters.Property.Value);
-
-    RtlZeroMemory(audioProperty, minValueSize);
-    if (circuitContext->AudioIsochronousEngine != nullptr)
+    AudioIsochronousEngine * audioEngine = Ka6OpenProperty(object, request, AcxPropertyVerbGet, c_Ka6None, c_Ka6AtLeast<UAC_AUDIO_PROPERTY>, params, status);
+    if (audioEngine != nullptr)
     {
-        status = circuitContext->AudioIsochronousEngine->GetAudioProperty(*audioProperty);
+        PUAC_AUDIO_PROPERTY audioProperty = static_cast<PUAC_AUDIO_PROPERTY>(params.Parameters.Property.Value);
+        RtlZeroMemory(audioProperty, sizeof(*audioProperty));
+        status = audioEngine->GetAudioProperty(*audioProperty);
         if (NT_SUCCESS(status))
         {
             audioProperty->ProductName[UAC_MAX_PRODUCT_NAME_LENGTH - 1] = L'\0';
-            outDataCb = minValueSize;
+            outDataCb = sizeof(*audioProperty);
         }
     }
-Exit:
-    WdfRequestCompleteWithInformation(request, status, outDataCb);
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
+    Ka6CloseProperty(request, status, outDataCb, "GetAudioProperty");
 }
 
 PAGED_CODE_SEG
@@ -1598,49 +1567,25 @@ VOID EvtUSBAudioAcxDriverGetChannelInfo(
     WDFREQUEST request
 )
 {
-    NTSTATUS               status = STATUS_NOT_SUPPORTED;
-    ACX_REQUEST_PARAMETERS params{};
+    NTSTATUS               status = STATUS_SUCCESS;
     ULONG_PTR              outDataCb = 0;
-    // ACXSTREAM              stream = static_cast<ACXSTREAM>(object);
-    // ASSERT(stream != nullptr);
+    ACX_REQUEST_PARAMETERS params{};
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
-    CODEC_CIRCUIT_CONTEXT * circuitContext = GetCircuitContext((ACXCIRCUIT)object);
-    ASSERT(circuitContext != nullptr);
-
-    ACX_REQUEST_PARAMETERS_INIT(&params);
-    AcxRequestGetParameters(request, &params);
-
-    ASSERT(params.Type == AcxRequestTypeProperty);
-    ASSERT(params.Parameters.Property.Verb == AcxPropertyVerbGet);
-    ASSERT(params.Parameters.Property.Control == nullptr);
-    ASSERT(params.Parameters.Property.ControlCb == 0);
-
-    IF_TRUE_ACTION_JUMP(((circuitContext == nullptr) ||
-                         (params.Parameters.Property.Verb != AcxPropertyVerbGet) ||
-                         (params.Parameters.Property.Control != nullptr) ||
-                         (params.Parameters.Property.ControlCb != 0) ||
-                         ((params.Parameters.Property.ValueCb != 0) && (params.Parameters.Property.Value == nullptr))),
-                        ASSERT(FALSE);
-                        outDataCb = 0; status = STATUS_INVALID_PARAMETER;,
-                                                                         Exit);
-
-    if (circuitContext->AudioIsochronousEngine != nullptr)
+    AudioIsochronousEngine * audioEngine = Ka6OpenProperty(object, request, AcxPropertyVerbGet, c_Ka6None, c_Ka6Any, params, status);
+    if (audioEngine != nullptr)
     {
         ULONG                         minValueSize = 0;
         PUAC_GET_CHANNEL_INFO_CONTEXT channelInfo = static_cast<PUAC_GET_CHANNEL_INFO_CONTEXT>(params.Parameters.Property.Value);
 
-        status = circuitContext->AudioIsochronousEngine->GetChannelInfo(channelInfo, params.Parameters.Property.ValueCb, minValueSize);
+        status = audioEngine->GetChannelInfo(channelInfo, params.Parameters.Property.ValueCb, minValueSize);
         if (NT_SUCCESS(status) || (status == STATUS_BUFFER_OVERFLOW) || (status == STATUS_BUFFER_TOO_SMALL))
         {
             outDataCb = minValueSize;
         }
     }
-Exit:
-    WdfRequestCompleteWithInformation(request, status, outDataCb);
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
+    Ka6CloseProperty(request, status, outDataCb, "GetChannelInfo");
 }
 
 PAGED_CODE_SEG
@@ -1650,50 +1595,25 @@ VOID EvtUSBAudioAcxDriverGetClockInfo(
     WDFREQUEST request
 )
 {
-    NTSTATUS               status = STATUS_NOT_SUPPORTED;
-    ACX_REQUEST_PARAMETERS params{};
+    NTSTATUS               status = STATUS_SUCCESS;
     ULONG_PTR              outDataCb = 0;
-    // ACXSTREAM              stream = static_cast<ACXSTREAM>(object);
-    // ASSERT(stream != nullptr);
+    ACX_REQUEST_PARAMETERS params{};
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
-    CODEC_CIRCUIT_CONTEXT * circuitContext = GetCircuitContext((ACXCIRCUIT)object);
-    ASSERT(circuitContext != nullptr);
-
-    ACX_REQUEST_PARAMETERS_INIT(&params);
-    AcxRequestGetParameters(request, &params);
-
-    ASSERT(params.Type == AcxRequestTypeProperty);
-    ASSERT(params.Parameters.Property.Verb == AcxPropertyVerbGet);
-    ASSERT(params.Parameters.Property.Control == nullptr);
-    ASSERT(params.Parameters.Property.ControlCb == 0);
-
-    IF_TRUE_ACTION_JUMP(((circuitContext == nullptr) ||
-                         (params.Parameters.Property.Verb != AcxPropertyVerbGet) ||
-                         (params.Parameters.Property.Control != nullptr) ||
-                         (params.Parameters.Property.ControlCb != 0) ||
-                         ((params.Parameters.Property.ValueCb != 0) && (params.Parameters.Property.Value == nullptr))),
-                        ASSERT(FALSE);
-                        outDataCb = 0; status = STATUS_INVALID_PARAMETER;,
-                                                                         Exit);
-
-    if (circuitContext->AudioIsochronousEngine != nullptr)
+    AudioIsochronousEngine * audioEngine = Ka6OpenProperty(object, request, AcxPropertyVerbGet, c_Ka6None, c_Ka6Any, params, status);
+    if (audioEngine != nullptr)
     {
         ULONG                       minValueSize = 0;
         PUAC_GET_CLOCK_INFO_CONTEXT clockInfo = (PUAC_GET_CLOCK_INFO_CONTEXT)(params.Parameters.Property.Value);
 
-        status = circuitContext->AudioIsochronousEngine->GetClockInfo(clockInfo, params.Parameters.Property.ValueCb, minValueSize);
+        status = audioEngine->GetClockInfo(clockInfo, params.Parameters.Property.ValueCb, minValueSize);
         if (NT_SUCCESS(status) || (status == STATUS_BUFFER_OVERFLOW) || (status == STATUS_BUFFER_TOO_SMALL))
         {
             outDataCb = minValueSize;
         }
     }
-Exit:
-    WdfRequestCompleteWithInformation(request, status, outDataCb);
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
+    Ka6CloseProperty(request, status, outDataCb, "GetClockInfo");
 }
 
 PAGED_CODE_SEG
@@ -1703,50 +1623,22 @@ VOID EvtUSBAudioAcxDriverSetClockSource(
     WDFREQUEST request
 )
 {
-    NTSTATUS               status = STATUS_NOT_SUPPORTED;
-    ACX_REQUEST_PARAMETERS params{};
+    NTSTATUS               status = STATUS_SUCCESS;
     ULONG_PTR              outDataCb = 0;
-    // ACXSTREAM              stream = static_cast<ACXSTREAM>(object);
-    // ASSERT(stream != nullptr);
+    ACX_REQUEST_PARAMETERS params{};
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
-    CODEC_CIRCUIT_CONTEXT * circuitContext = GetCircuitContext((ACXCIRCUIT)object);
-    ASSERT(circuitContext != nullptr);
-
-    ACX_REQUEST_PARAMETERS_INIT(&params);
-    AcxRequestGetParameters(request, &params);
-
-    ASSERT(params.Type == AcxRequestTypeProperty);
-    ASSERT(params.Parameters.Property.Verb == AcxPropertyVerbSet);
-    ASSERT(params.Parameters.Property.Control == nullptr);
-    ASSERT(params.Parameters.Property.ControlCb == 0);
-    ASSERT(params.Parameters.Property.Value != nullptr);
-    ASSERT(params.Parameters.Property.ValueCb >= sizeof(UAC_SET_CLOCK_SOURCE_CONTEXT));
-
-    IF_TRUE_ACTION_JUMP(((circuitContext == nullptr) ||
-                         (params.Parameters.Property.Verb != AcxPropertyVerbSet) ||
-                         (params.Parameters.Property.Control != nullptr) ||
-                         (params.Parameters.Property.ControlCb != 0) ||
-                         (params.Parameters.Property.Value == nullptr) ||
-                         (params.Parameters.Property.ValueCb < sizeof(UAC_SET_CLOCK_SOURCE_CONTEXT))),
-                        ASSERT(FALSE);
-                        outDataCb = 0; status = STATUS_INVALID_PARAMETER;,
-                                                                         Exit);
-
-    if (circuitContext->AudioIsochronousEngine != nullptr)
+    AudioIsochronousEngine * audioEngine = Ka6OpenProperty(object, request, AcxPropertyVerbSet, c_Ka6None, c_Ka6AtLeast<UAC_SET_CLOCK_SOURCE_CONTEXT>, params, status);
+    if (audioEngine != nullptr)
     {
         ULONG                         minValueSize = 0;
         PUAC_SET_CLOCK_SOURCE_CONTEXT clockSource = (PUAC_SET_CLOCK_SOURCE_CONTEXT)params.Parameters.Property.Value;
 
-        status = circuitContext->AudioIsochronousEngine->SetClockSource(clockSource, params.Parameters.Property.ValueCb, minValueSize);
+        status = audioEngine->SetClockSource(clockSource, params.Parameters.Property.ValueCb, minValueSize);
         outDataCb = minValueSize;
     }
-
-Exit:
-    WdfRequestCompleteWithInformation(request, status, outDataCb);
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
+    Ka6CloseProperty(request, status, outDataCb, "SetClockSource");
 }
 
 PAGED_CODE_SEG
@@ -1756,55 +1648,20 @@ VOID EvtUSBAudioAcxDriverChangeSampleRate(
     WDFREQUEST request
 )
 {
-    NTSTATUS               status = STATUS_NOT_SUPPORTED;
-    ACX_REQUEST_PARAMETERS params{};
+    NTSTATUS               status = STATUS_SUCCESS;
     ULONG_PTR              outDataCb = 0;
-    // ACXSTREAM              stream = static_cast<ACXSTREAM>(object);
-    // ASSERT(stream != nullptr);
-
-    CODEC_CIRCUIT_CONTEXT * circuitContext = GetCircuitContext((ACXCIRCUIT)object);
-    ASSERT(circuitContext != nullptr);
+    ACX_REQUEST_PARAMETERS params{};
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
-    ACX_REQUEST_PARAMETERS_INIT(&params);
-    AcxRequestGetParameters(request, &params);
-
-    ASSERT(params.Type == AcxRequestTypeProperty);
-    ASSERT(params.Parameters.Property.Verb == AcxPropertyVerbSet);
-    ASSERT(params.Parameters.Property.Control == nullptr);
-    ASSERT(params.Parameters.Property.ControlCb == 0);
-    ASSERT(params.Parameters.Property.Value != nullptr);
-    ASSERT(params.Parameters.Property.ValueCb >= sizeof(ULONG));
-
-    IF_TRUE_ACTION_JUMP(((circuitContext == nullptr) ||
-                         (params.Parameters.Property.Verb != AcxPropertyVerbSet) ||
-                         (params.Parameters.Property.Control != nullptr) ||
-                         (params.Parameters.Property.ControlCb != 0) ||
-                         (params.Parameters.Property.Value == nullptr) ||
-                         (params.Parameters.Property.ValueCb < sizeof(ULONG))),
-                        ASSERT(FALSE);
-                        outDataCb = 0; status = STATUS_INVALID_PARAMETER;,
-                                                                         Exit);
-
-    if (circuitContext->AudioIsochronousEngine != nullptr)
+    AudioIsochronousEngine * audioEngine = Ka6OpenProperty(object, request, AcxPropertyVerbSet, c_Ka6None, c_Ka6AtLeast<ULONG>, params, status);
+    if (audioEngine != nullptr)
     {
         const ULONG desiredSampleRate = *(static_cast<ULONG *>(params.Parameters.Property.Value));
-
-        IF_TRUE_ACTION_JUMP(
-            ((circuitContext->AudioIsochronousEngine->GetAudioStreamPropertySet().AudioProperty.SupportedSampleRate & GetSampleRateMask(desiredSampleRate)) == 0),
-            status = STATUS_INVALID_PARAMETER;
-            ,
-            Exit
-        );
-
-        status = circuitContext->AudioIsochronousEngine->ChangeSampleRate(desiredSampleRate);
+        const bool  isSupported = (audioEngine->GetAudioStreamPropertySet().AudioProperty.SupportedSampleRate & GetSampleRateMask(desiredSampleRate)) != 0;
+        status = isSupported ? audioEngine->ChangeSampleRate(desiredSampleRate) : STATUS_INVALID_PARAMETER;
     }
-
-Exit:
-    WdfRequestCompleteWithInformation(request, status, outDataCb);
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
+    Ka6CloseProperty(request, status, outDataCb, "ChangeSampleRate");
 }
 
 PAGED_CODE_SEG
@@ -1813,59 +1670,19 @@ VOID EvtUSBAudioAcxDriverGetAsioOwnership(
     WDFOBJECT  object,
     WDFREQUEST request
 )
-/*++
-
-Routine Description:
-
-    This routine acquires ASIO ownership.
-
-Return Value:
-
-    VOID
-
---*/
 {
-    NTSTATUS               status = STATUS_NOT_SUPPORTED;
-    ACX_REQUEST_PARAMETERS params{};
+    NTSTATUS               status = STATUS_SUCCESS;
     ULONG_PTR              outDataCb = 0;
-    LARGE_INTEGER          systemTime = {0};
-    // ACXSTREAM              stream = static_cast<ACXSTREAM>(object);
-    // ASSERT(stream != nullptr);
-
-    CODEC_CIRCUIT_CONTEXT * circuitContext = GetCircuitContext((ACXCIRCUIT)object);
-    ASSERT(circuitContext != nullptr);
+    ACX_REQUEST_PARAMETERS params{};
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
-    ACX_REQUEST_PARAMETERS_INIT(&params);
-    AcxRequestGetParameters(request, &params);
-
-    ASSERT(params.Type == AcxRequestTypeProperty);
-    ASSERT(params.Parameters.Property.Verb == AcxPropertyVerbSet);
-    ASSERT(params.Parameters.Property.Control == nullptr);
-    ASSERT(params.Parameters.Property.ControlCb == 0);
-    ASSERT(params.Parameters.Property.Value == nullptr);
-    ASSERT(params.Parameters.Property.ValueCb == 0);
-
-    IF_TRUE_ACTION_JUMP(((circuitContext == nullptr) ||
-                         (params.Parameters.Property.Verb != AcxPropertyVerbSet) ||
-                         (params.Parameters.Property.Control != nullptr) ||
-                         (params.Parameters.Property.ControlCb != 0) ||
-                         (params.Parameters.Property.Value != nullptr) ||
-                         (params.Parameters.Property.ValueCb != 0)),
-                        ASSERT(FALSE);
-                        outDataCb = 0; status = STATUS_INVALID_PARAMETER;,
-                                                                         Exit);
-
-    if (circuitContext->AudioIsochronousEngine != nullptr)
+    AudioIsochronousEngine * audioEngine = Ka6OpenProperty(object, request, AcxPropertyVerbSet, c_Ka6None, c_Ka6None, params, status);
+    if (audioEngine != nullptr)
     {
-        status = circuitContext->AudioIsochronousEngine->GetAsioOwnership(WdfRequestGetFileObject(request));
+        status = audioEngine->GetAsioOwnership(WdfRequestGetFileObject(request));
     }
-
-Exit:
-    WdfRequestCompleteWithInformation(request, status, outDataCb);
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
+    Ka6CloseProperty(request, status, outDataCb, "GetAsioOwnership");
 }
 
 PAGED_CODE_SEG
@@ -1875,45 +1692,18 @@ VOID EvtUSBAudioAcxDriverStartAsioStream(
     WDFREQUEST request
 )
 {
-    NTSTATUS               status = STATUS_NOT_SUPPORTED;
-    ACX_REQUEST_PARAMETERS params{};
+    NTSTATUS               status = STATUS_SUCCESS;
     ULONG_PTR              outDataCb = 0;
-    // ACXSTREAM              stream = static_cast<ACXSTREAM>(object);
-    // ASSERT(stream != nullptr);
-
-    CODEC_CIRCUIT_CONTEXT * circuitContext = GetCircuitContext((ACXCIRCUIT)object);
-    ASSERT(circuitContext != nullptr);
+    ACX_REQUEST_PARAMETERS params{};
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
-    ACX_REQUEST_PARAMETERS_INIT(&params);
-    AcxRequestGetParameters(request, &params);
-
-    ASSERT(params.Type == AcxRequestTypeProperty);
-    ASSERT(params.Parameters.Property.Verb == AcxPropertyVerbSet);
-    ASSERT(params.Parameters.Property.Control == nullptr);
-    ASSERT(params.Parameters.Property.ControlCb == 0);
-    ASSERT(params.Parameters.Property.Value == nullptr);
-    ASSERT(params.Parameters.Property.ValueCb == 0);
-
-    IF_TRUE_ACTION_JUMP(((circuitContext == nullptr) ||
-                         (params.Parameters.Property.Verb != AcxPropertyVerbSet) ||
-                         (params.Parameters.Property.Control != nullptr) ||
-                         (params.Parameters.Property.ControlCb != 0) ||
-                         (params.Parameters.Property.Value != nullptr) ||
-                         (params.Parameters.Property.ValueCb != 0)),
-                        ASSERT(FALSE);
-                        outDataCb = 0; status = STATUS_INVALID_PARAMETER;,
-                                                                         Exit);
-
-    if (circuitContext->AudioIsochronousEngine != nullptr)
+    AudioIsochronousEngine * audioEngine = Ka6OpenProperty(object, request, AcxPropertyVerbSet, c_Ka6None, c_Ka6None, params, status);
+    if (audioEngine != nullptr)
     {
-        status = circuitContext->AudioIsochronousEngine->StartAsioStream(WdfRequestGetFileObject(request));
+        status = audioEngine->StartAsioStream(WdfRequestGetFileObject(request));
     }
-Exit:
-    WdfRequestCompleteWithInformation(request, status, outDataCb);
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
+    Ka6CloseProperty(request, status, outDataCb, "StartAsioStream");
 }
 
 PAGED_CODE_SEG
@@ -1923,46 +1713,18 @@ VOID EvtUSBAudioAcxDriverStopAsioStream(
     WDFREQUEST request
 )
 {
-    NTSTATUS               status = STATUS_NOT_SUPPORTED;
-    ACX_REQUEST_PARAMETERS params{};
+    NTSTATUS               status = STATUS_SUCCESS;
     ULONG_PTR              outDataCb = 0;
-    // ACXSTREAM              stream = static_cast<ACXSTREAM>(object);
-    // ASSERT(stream != nullptr);
-
-    CODEC_CIRCUIT_CONTEXT * circuitContext = GetCircuitContext((ACXCIRCUIT)object);
-    ASSERT(circuitContext != nullptr);
+    ACX_REQUEST_PARAMETERS params{};
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
-    ACX_REQUEST_PARAMETERS_INIT(&params);
-    AcxRequestGetParameters(request, &params);
-
-    ASSERT(params.Type == AcxRequestTypeProperty);
-    ASSERT(params.Parameters.Property.Verb == AcxPropertyVerbSet);
-    ASSERT(params.Parameters.Property.Control == nullptr);
-    ASSERT(params.Parameters.Property.ControlCb == 0);
-    ASSERT(params.Parameters.Property.Value == nullptr);
-    ASSERT(params.Parameters.Property.ValueCb == 0);
-
-    IF_TRUE_ACTION_JUMP(((circuitContext == nullptr) ||
-                         (params.Parameters.Property.Verb != AcxPropertyVerbSet) ||
-                         (params.Parameters.Property.Control != nullptr) ||
-                         (params.Parameters.Property.ControlCb != 0) ||
-                         (params.Parameters.Property.Value != nullptr) ||
-                         (params.Parameters.Property.ValueCb != 0)),
-                        ASSERT(FALSE);
-                        outDataCb = 0; status = STATUS_INVALID_PARAMETER;,
-                                                                         Exit);
-
-    if (circuitContext->AudioIsochronousEngine != nullptr)
+    AudioIsochronousEngine * audioEngine = Ka6OpenProperty(object, request, AcxPropertyVerbSet, c_Ka6None, c_Ka6None, params, status);
+    if (audioEngine != nullptr)
     {
-        status = circuitContext->AudioIsochronousEngine->StopAsioStream(WdfRequestGetFileObject(request));
+        status = audioEngine->StopAsioStream(WdfRequestGetFileObject(request));
     }
-
-Exit:
-    WdfRequestCompleteWithInformation(request, status, outDataCb);
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
+    Ka6CloseProperty(request, status, outDataCb, "StopAsioStream");
 }
 
 PAGED_CODE_SEG
@@ -1972,57 +1734,32 @@ VOID EvtUSBAudioAcxDriverSetAsioBuffer(
     WDFREQUEST request
 )
 {
-    NTSTATUS               status = STATUS_NOT_SUPPORTED;
-    ACX_REQUEST_PARAMETERS params{};
+    NTSTATUS               status = STATUS_SUCCESS;
     ULONG_PTR              outDataCb = 0;
-    // ACXSTREAM              stream = static_cast<ACXSTREAM>(object);
-    // ASSERT(stream != nullptr);
-
-    CODEC_CIRCUIT_CONTEXT * circuitContext = GetCircuitContext((ACXCIRCUIT)object);
-    ASSERT(circuitContext != nullptr);
+    ACX_REQUEST_PARAMETERS params{};
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
-    ACX_REQUEST_PARAMETERS_INIT(&params);
-    AcxRequestGetParameters(request, &params);
+    AudioIsochronousEngine * audioEngine = Ka6OpenProperty(object, request, AcxPropertyVerbSet, c_Ka6AtLeast<UAC_ASIO_PLAY_BUFFER_HEADER>, c_Ka6AtLeast<UAC_ASIO_REC_BUFFER_HEADER>, params, status);
+    if (audioEngine != nullptr)
+    {
+        PIRP irp = WdfRequestWdmGetIrp(request);
 
-    ASSERT(params.Type == AcxRequestTypeProperty);
-    ASSERT(params.Parameters.Property.Verb == AcxPropertyVerbSet);
-    ASSERT(params.Parameters.Property.Control != nullptr);
-    ASSERT(params.Parameters.Property.ControlCb >= sizeof(UAC_ASIO_PLAY_BUFFER_HEADER));
-    ASSERT(params.Parameters.Property.Value != nullptr);
-    ASSERT(params.Parameters.Property.ValueCb >= sizeof(UAC_ASIO_REC_BUFFER_HEADER));
+        IF_TRUE_ACTION_JUMP(irp == nullptr, status = STATUS_INVALID_PARAMETER;, Exit);
+        IF_TRUE_ACTION_JUMP(irp->RequestorMode != UserMode, status = STATUS_INVALID_USER_BUFFER;, Exit);
 
-    IF_TRUE_ACTION_JUMP(((circuitContext == nullptr) ||
-                         (params.Parameters.Property.Verb != AcxPropertyVerbSet) ||
-                         (params.Parameters.Property.Control == nullptr) ||
-                         (params.Parameters.Property.ControlCb < sizeof(UAC_ASIO_PLAY_BUFFER_HEADER)) ||
-                         (params.Parameters.Property.Value == nullptr) ||
-                         (params.Parameters.Property.ValueCb < sizeof(UAC_ASIO_REC_BUFFER_HEADER))),
-                        ASSERT(FALSE);
-                        outDataCb = 0; status = STATUS_INVALID_PARAMETER;,
-                                                                         Exit);
-
-    PIRP irp = WdfRequestWdmGetIrp(request);
-
-    IF_TRUE_ACTION_JUMP(irp == nullptr, ASSERT(FALSE); outDataCb = 0; status = STATUS_INVALID_PARAMETER;, Exit);
-    IF_TRUE_ACTION_JUMP(irp->RequestorMode != UserMode, ASSERT(FALSE); outDataCb = 0; status = STATUS_INVALID_USER_BUFFER;, Exit);
-
-    PIO_STACK_LOCATION irpStack = IoGetCurrentIrpStackLocation(irp);
-    PBYTE              inBuffer = (PBYTE)irpStack->Parameters.DeviceIoControl.Type3InputBuffer;
-    PBYTE              outBuffer = (PBYTE)irp->UserBuffer;
-    ULONG              inBufferLength = irpStack->Parameters.DeviceIoControl.InputBufferLength;
-    ULONG              outBufferLength = irpStack->Parameters.DeviceIoControl.OutputBufferLength;
+        PIO_STACK_LOCATION irpStack = IoGetCurrentIrpStackLocation(irp);
+        PBYTE              inBuffer = (PBYTE)irpStack->Parameters.DeviceIoControl.Type3InputBuffer;
+        PBYTE              outBuffer = (PBYTE)irp->UserBuffer;
+        ULONG              inBufferLength = irpStack->Parameters.DeviceIoControl.InputBufferLength;
+        ULONG              outBufferLength = irpStack->Parameters.DeviceIoControl.OutputBufferLength;
 #ifdef _WIN64
-    const bool is32bitProcess = (IoIs32bitProcess(irp) != FALSE);
+        const bool is32bitProcess = (IoIs32bitProcess(irp) != FALSE);
 #else // _WIN64
-    const bool is32bitProcess = true;
+        const bool is32bitProcess = true;
 #endif
 
-    if (circuitContext->AudioIsochronousEngine != nullptr)
-    {
-        status = circuitContext->AudioIsochronousEngine->SetAsioBuffer(
+        status = audioEngine->SetAsioBuffer(
             WdfRequestGetFileObject(request),
             is32bitProcess,
             static_cast<ULONG>(outBufferLength),
@@ -2039,9 +1776,7 @@ VOID EvtUSBAudioAcxDriverSetAsioBuffer(
     }
 
 Exit:
-
-    WdfRequestCompleteWithInformation(request, status, outDataCb);
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
+    Ka6CloseProperty(request, status, outDataCb, "SetAsioBuffer");
 }
 
 PAGED_CODE_SEG
@@ -2051,47 +1786,18 @@ VOID EvtUSBAudioAcxDriverUnsetAsioBuffer(
     WDFREQUEST request
 )
 {
-    NTSTATUS               status = STATUS_NOT_SUPPORTED;
-    ACX_REQUEST_PARAMETERS params{};
+    NTSTATUS               status = STATUS_SUCCESS;
     ULONG_PTR              outDataCb = 0;
-    // ACXSTREAM              stream = static_cast<ACXSTREAM>(object);
-    // ASSERT(stream != nullptr);
-
-    CODEC_CIRCUIT_CONTEXT * circuitContext = GetCircuitContext((ACXCIRCUIT)object);
-    ASSERT(circuitContext != nullptr);
+    ACX_REQUEST_PARAMETERS params{};
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
-    ACX_REQUEST_PARAMETERS_INIT(&params);
-    AcxRequestGetParameters(request, &params);
-
-    ASSERT(params.Type == AcxRequestTypeProperty);
-    ASSERT(params.Parameters.Property.Verb == AcxPropertyVerbSet);
-    ASSERT(params.Parameters.Property.Control == nullptr);
-    ASSERT(params.Parameters.Property.ControlCb == 0);
-    ASSERT(params.Parameters.Property.Value == nullptr);
-    ASSERT(params.Parameters.Property.ValueCb == 0);
-
-    IF_TRUE_ACTION_JUMP(((circuitContext == nullptr) ||
-                         (params.Parameters.Property.Verb != AcxPropertyVerbSet) ||
-                         (params.Parameters.Property.Control != nullptr) ||
-                         (params.Parameters.Property.ControlCb != 0) ||
-                         (params.Parameters.Property.Value != nullptr) ||
-                         (params.Parameters.Property.ValueCb != 0)),
-                        ASSERT(FALSE);
-                        outDataCb = 0; status = STATUS_INVALID_PARAMETER;,
-                                                                         Exit);
-
-    if (circuitContext->AudioIsochronousEngine != nullptr)
+    AudioIsochronousEngine * audioEngine = Ka6OpenProperty(object, request, AcxPropertyVerbSet, c_Ka6None, c_Ka6None, params, status);
+    if (audioEngine != nullptr)
     {
-        status = circuitContext->AudioIsochronousEngine->UnsetAsioBuffer(WdfRequestGetFileObject(request));
+        status = audioEngine->UnsetAsioBuffer(WdfRequestGetFileObject(request));
     }
-
-Exit:
-
-    WdfRequestCompleteWithInformation(request, status, outDataCb);
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
+    Ka6CloseProperty(request, status, outDataCb, "UnsetAsioBuffer");
 }
 
 PAGED_CODE_SEG
@@ -2100,59 +1806,19 @@ VOID EvtUSBAudioAcxDriverReleaseAsioOwnership(
     WDFOBJECT  object,
     WDFREQUEST request
 )
-/*++
-
-Routine Description:
-
-    This routine releases ASIO ownership.
-
-Return Value:
-
-    VOID
-
---*/
 {
-    NTSTATUS               status = STATUS_NOT_SUPPORTED;
-    ACX_REQUEST_PARAMETERS params{};
+    NTSTATUS               status = STATUS_SUCCESS;
     ULONG_PTR              outDataCb = 0;
-    // ACXSTREAM              stream = static_cast<ACXSTREAM>(object);
-    // ASSERT(stream != nullptr);
-
-    CODEC_CIRCUIT_CONTEXT * circuitContext = GetCircuitContext((ACXCIRCUIT)object);
-    ASSERT(circuitContext != nullptr);
+    ACX_REQUEST_PARAMETERS params{};
 
     PAGED_CODE();
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
 
-    ACX_REQUEST_PARAMETERS_INIT(&params);
-    AcxRequestGetParameters(request, &params);
-
-    ASSERT(params.Type == AcxRequestTypeProperty);
-    ASSERT(params.Parameters.Property.Verb == AcxPropertyVerbSet);
-    ASSERT(params.Parameters.Property.Control == nullptr);
-    ASSERT(params.Parameters.Property.ControlCb == 0);
-    ASSERT(params.Parameters.Property.Value == nullptr);
-    ASSERT(params.Parameters.Property.ValueCb == 0);
-
-    IF_TRUE_ACTION_JUMP(((circuitContext == nullptr) ||
-                         (params.Parameters.Property.Verb != AcxPropertyVerbSet) ||
-                         (params.Parameters.Property.Control != nullptr) ||
-                         (params.Parameters.Property.ControlCb != 0) ||
-                         (params.Parameters.Property.Value != nullptr) ||
-                         (params.Parameters.Property.ValueCb != 0)),
-                        ASSERT(FALSE);
-                        outDataCb = 0; status = STATUS_INVALID_PARAMETER;,
-                                                                         Exit);
-
-    if (circuitContext->AudioIsochronousEngine != nullptr)
+    AudioIsochronousEngine * audioEngine = Ka6OpenProperty(object, request, AcxPropertyVerbSet, c_Ka6None, c_Ka6None, params, status);
+    if (audioEngine != nullptr)
     {
-        status = circuitContext->AudioIsochronousEngine->ReleaseAsioOwnership(WdfRequestGetFileObject(request));
+        status = audioEngine->ReleaseAsioOwnership(WdfRequestGetFileObject(request));
     }
-
-Exit:
-
-    WdfRequestCompleteWithInformation(request, status, outDataCb);
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
+    Ka6CloseProperty(request, status, outDataCb, "ReleaseAsioOwnership");
 }
 
 PAGED_CODE_SEG
@@ -2162,59 +1828,25 @@ VOID EvtUSBAudioAcxDriverGetBufferPeriod(
     WDFREQUEST request
 )
 {
+    NTSTATUS               status = STATUS_SUCCESS;
+    ULONG_PTR              outDataCb = 0;
+    ACX_REQUEST_PARAMETERS params{};
+
     PAGED_CODE();
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
-
-    NTSTATUS  status = STATUS_NOT_SUPPORTED;
-    ULONG_PTR outDataCb = 0;
-
-    ACX_REQUEST_PARAMETERS params{};
-    ACX_REQUEST_PARAMETERS_INIT(&params);
-    AcxRequestGetParameters(request, &params);
-
-    ASSERT(params.Type == AcxRequestTypeProperty);
-    ASSERT(params.Parameters.Property.Verb == AcxPropertyVerbGet);
-    ASSERT(params.Parameters.Property.Control == nullptr);
-    ASSERT(params.Parameters.Property.ControlCb == 0);
-    ASSERT(params.Parameters.Property.Value != nullptr);
-    ASSERT(params.Parameters.Property.ValueCb == sizeof(ULONG));
-
-    CODEC_CIRCUIT_CONTEXT * circuitContext = GetCircuitContext((ACXCIRCUIT)object);
-    ASSERT(circuitContext != nullptr);
-
-    IF_TRUE_ACTION_JUMP(
-        (
-            (params.Parameters.Property.Verb != AcxPropertyVerbGet) ||
-            (circuitContext == nullptr) ||
-            (params.Parameters.Property.Control != nullptr) ||
-            (params.Parameters.Property.ControlCb != 0) ||
-            (params.Parameters.Property.Value == nullptr) ||
-            (params.Parameters.Property.ValueCb != sizeof(ULONG))
-        ),
-        ASSERT(FALSE);
-        outDataCb = 0;
-        status = STATUS_INVALID_PARAMETER;,
-                                          Exit
-    );
-
-    if (circuitContext->AudioIsochronousEngine != nullptr)
+    AudioIsochronousEngine * audioEngine = Ka6OpenProperty(object, request, AcxPropertyVerbGet, c_Ka6None, c_Ka6Exactly<ULONG>, params, status);
+    if (audioEngine != nullptr)
     {
         ULONG * bufferPeriod = static_cast<ULONG *>(params.Parameters.Property.Value);
 
         *bufferPeriod = 0;
-        status = circuitContext->AudioIsochronousEngine->GetBufferPeriod(*bufferPeriod);
+        status = audioEngine->GetBufferPeriod(*bufferPeriod);
         if (NT_SUCCESS(status))
         {
             outDataCb = sizeof(ULONG);
         }
     }
-
-Exit:
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
-
-    WdfRequestCompleteWithInformation(request, status, outDataCb);
+    Ka6CloseProperty(request, status, outDataCb, "GetBufferPeriod");
 }
 
 PAGED_CODE_SEG
@@ -2224,63 +1856,20 @@ VOID EvtUSBAudioAcxDriverSetBufferPeriod(
     WDFREQUEST request
 )
 {
+    NTSTATUS               status = STATUS_SUCCESS;
+    ULONG_PTR              outDataCb = 0;
+    ACX_REQUEST_PARAMETERS params{};
+
     PAGED_CODE();
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
-
-    NTSTATUS  status = STATUS_NOT_SUPPORTED;
-    ULONG_PTR outDataCb = 0;
-
-    ACX_REQUEST_PARAMETERS params{};
-    ACX_REQUEST_PARAMETERS_INIT(&params);
-    AcxRequestGetParameters(request, &params);
-
-    ASSERT(params.Type == AcxRequestTypeProperty);
-    ASSERT(params.Parameters.Property.Verb == AcxPropertyVerbSet);
-    ASSERT(params.Parameters.Property.Control == nullptr);
-    ASSERT(params.Parameters.Property.ControlCb == 0);
-    ASSERT(params.Parameters.Property.Value != nullptr);
-    ASSERT(params.Parameters.Property.ValueCb == sizeof(ULONG));
-
-    CODEC_CIRCUIT_CONTEXT * circuitContext = GetCircuitContext((ACXCIRCUIT)object);
-    ASSERT(circuitContext != nullptr);
-
-    IF_TRUE_ACTION_JUMP(
-        (
-            (circuitContext == nullptr) ||
-            (params.Parameters.Property.Verb != AcxPropertyVerbSet) ||
-            (params.Parameters.Property.Control != nullptr) ||
-            (params.Parameters.Property.ControlCb != 0) ||
-            (params.Parameters.Property.Value == nullptr) ||
-            (params.Parameters.Property.ValueCb != sizeof(ULONG))
-        ),
-        ASSERT(FALSE);
-        outDataCb = 0;
-        status = STATUS_INVALID_PARAMETER;,
-                                          Exit
-    );
-
-    if (circuitContext->AudioIsochronousEngine != nullptr)
+    AudioIsochronousEngine * audioEngine = Ka6OpenProperty(object, request, AcxPropertyVerbSet, c_Ka6None, c_Ka6Exactly<ULONG>, params, status);
+    if (audioEngine != nullptr)
     {
         const ULONG bufferPeriod = *static_cast<ULONG *>(params.Parameters.Property.Value);
-
-        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "BufferPeriod = %u", bufferPeriod);
-
-        IF_TRUE_ACTION_JUMP(
-            ((bufferPeriod < UAC_MIN_ASIO_PERIOD_SAMPLES) || (bufferPeriod > UAC_MAX_ASIO_PERIOD_SAMPLES)),
-            status = STATUS_INVALID_PARAMETER;
-            ,
-            Exit
-        );
-
-        status = circuitContext->AudioIsochronousEngine->SetBufferPeriod(bufferPeriod);
+        const bool  isSupported = (bufferPeriod >= UAC_MIN_ASIO_PERIOD_SAMPLES) && (bufferPeriod <= UAC_MAX_ASIO_PERIOD_SAMPLES);
+        status = isSupported ? audioEngine->SetBufferPeriod(bufferPeriod) : STATUS_INVALID_PARAMETER;
     }
-
-Exit:
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
-
-    WdfRequestCompleteWithInformation(request, status, outDataCb);
+    Ka6CloseProperty(request, status, outDataCb, "SetBufferPeriod");
 }
 
 PAGED_CODE_SEG
@@ -2290,60 +1879,21 @@ VOID EvtUSBAudioAcxDriverGetInputLatency(
     WDFREQUEST request
 )
 {
+    NTSTATUS               status = STATUS_SUCCESS;
+    ULONG_PTR              outDataCb = 0;
+    ACX_REQUEST_PARAMETERS params{};
+
     PAGED_CODE();
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
-
-    NTSTATUS  status = STATUS_NOT_SUPPORTED;
-    ULONG_PTR outDataCb = 0;
-
-    ACX_REQUEST_PARAMETERS params{};
-    ACX_REQUEST_PARAMETERS_INIT(&params);
-    AcxRequestGetParameters(request, &params);
-
-    ASSERT(params.Type == AcxRequestTypeProperty);
-    ASSERT(params.Parameters.Property.Verb == AcxPropertyVerbGet);
-    ASSERT(params.Parameters.Property.Control == nullptr);
-    ASSERT(params.Parameters.Property.ControlCb == 0);
-    ASSERT(params.Parameters.Property.Value != nullptr);
-    ASSERT(params.Parameters.Property.ValueCb == sizeof(LONG));
-
-    CODEC_CIRCUIT_CONTEXT * circuitContext = GetCircuitContext((ACXCIRCUIT)object);
-    ASSERT(circuitContext != nullptr);
-
-    IF_TRUE_ACTION_JUMP(
-        (
-            (circuitContext == nullptr) ||
-            (params.Parameters.Property.Verb != AcxPropertyVerbGet) ||
-            (params.Parameters.Property.Control != nullptr) ||
-            (params.Parameters.Property.ControlCb != 0) ||
-            (params.Parameters.Property.Value == nullptr) ||
-            (params.Parameters.Property.ValueCb != sizeof(LONG))
-        ),
-        ASSERT(FALSE);
-        outDataCb = 0;
-        status = STATUS_INVALID_PARAMETER;,
-                                          Exit
-    );
-
-    if (circuitContext->AudioIsochronousEngine != nullptr)
+    AudioIsochronousEngine * audioEngine = Ka6OpenProperty(object, request, AcxPropertyVerbGet, c_Ka6None, c_Ka6Exactly<LONG>, params, status);
+    if (audioEngine != nullptr)
     {
-        LONG * inputLatency = static_cast<LONG *>(params.Parameters.Property.Value);
-
-        *inputLatency = 0;
-        status = circuitContext->AudioIsochronousEngine->GetInputLatency(*inputLatency);
-        if (NT_SUCCESS(status))
-        {
-            TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "InputLatency = %d", *inputLatency);
-            outDataCb = sizeof(LONG);
-        }
+        LONG * latency = static_cast<LONG *>(params.Parameters.Property.Value);
+        *latency = 0;
+        status = audioEngine->GetInputLatency(*latency);
+        outDataCb = NT_SUCCESS(status) ? sizeof(LONG) : 0;
     }
-
-Exit:
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
-
-    WdfRequestCompleteWithInformation(request, status, outDataCb);
+    Ka6CloseProperty(request, status, outDataCb, "GetInputLatency");
 }
 
 PAGED_CODE_SEG
@@ -2353,60 +1903,21 @@ VOID EvtUSBAudioAcxDriverGetOutputLatency(
     WDFREQUEST request
 )
 {
+    NTSTATUS               status = STATUS_SUCCESS;
+    ULONG_PTR              outDataCb = 0;
+    ACX_REQUEST_PARAMETERS params{};
+
     PAGED_CODE();
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
-
-    NTSTATUS  status = STATUS_NOT_SUPPORTED;
-    ULONG_PTR outDataCb = 0;
-
-    ACX_REQUEST_PARAMETERS params{};
-    ACX_REQUEST_PARAMETERS_INIT(&params);
-    AcxRequestGetParameters(request, &params);
-
-    ASSERT(params.Type == AcxRequestTypeProperty);
-    ASSERT(params.Parameters.Property.Verb == AcxPropertyVerbGet);
-    ASSERT(params.Parameters.Property.Control == nullptr);
-    ASSERT(params.Parameters.Property.ControlCb == 0);
-    ASSERT(params.Parameters.Property.Value != nullptr);
-    ASSERT(params.Parameters.Property.ValueCb == sizeof(LONG));
-
-    CODEC_CIRCUIT_CONTEXT * circuitContext = GetCircuitContext((ACXCIRCUIT)object);
-    ASSERT(circuitContext != nullptr);
-
-    IF_TRUE_ACTION_JUMP(
-        (
-            (circuitContext == nullptr) ||
-            (params.Parameters.Property.Verb != AcxPropertyVerbGet) ||
-            (params.Parameters.Property.Control != nullptr) ||
-            (params.Parameters.Property.ControlCb != 0) ||
-            (params.Parameters.Property.Value == nullptr) ||
-            (params.Parameters.Property.ValueCb != sizeof(LONG))
-        ),
-        ASSERT(FALSE);
-        outDataCb = 0;
-        status = STATUS_INVALID_PARAMETER;,
-                                          Exit
-    );
-
-    if (circuitContext->AudioIsochronousEngine != nullptr)
+    AudioIsochronousEngine * audioEngine = Ka6OpenProperty(object, request, AcxPropertyVerbGet, c_Ka6None, c_Ka6Exactly<LONG>, params, status);
+    if (audioEngine != nullptr)
     {
-        LONG * outputLatency = static_cast<LONG *>(params.Parameters.Property.Value);
-
-        *outputLatency = 0;
-        status = circuitContext->AudioIsochronousEngine->GetOutputLatency(*outputLatency);
-        if (NT_SUCCESS(status))
-        {
-            TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "OutputLatency = %d", *outputLatency);
-            outDataCb = sizeof(LONG);
-        }
+        LONG * latency = static_cast<LONG *>(params.Parameters.Property.Value);
+        *latency = 0;
+        status = audioEngine->GetOutputLatency(*latency);
+        outDataCb = NT_SUCCESS(status) ? sizeof(LONG) : 0;
     }
-
-Exit:
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
-
-    WdfRequestCompleteWithInformation(request, status, outDataCb);
+    Ka6CloseProperty(request, status, outDataCb, "GetOutputLatency");
 }
 
 PAGED_CODE_SEG
@@ -2416,42 +1927,14 @@ VOID EvtUSBAudioAcxDriverSetAsioDevice(
     WDFREQUEST request
 )
 {
-    NTSTATUS status = STATUS_NOT_SUPPORTED;
+    NTSTATUS               status = STATUS_SUCCESS;
+    ULONG_PTR              outDataCb = 0;
+    ACX_REQUEST_PARAMETERS params{};
 
     PAGED_CODE();
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
-
-    ACX_REQUEST_PARAMETERS params{};
-    ACX_REQUEST_PARAMETERS_INIT(&params);
-    AcxRequestGetParameters(request, &params);
-
-    ASSERT(params.Type == AcxRequestTypeProperty);
-    ASSERT(params.Parameters.Property.Verb == AcxPropertyVerbSet);
-    ASSERT(params.Parameters.Property.Control == nullptr);
-    ASSERT(params.Parameters.Property.ControlCb == 0);
-    ASSERT(params.Parameters.Property.Value != nullptr);
-    ASSERT(0 < params.Parameters.Property.ValueCb);
-
-    CODEC_CIRCUIT_CONTEXT * circuitContext = GetCircuitContext((ACXCIRCUIT)object);
-    ASSERT(circuitContext != nullptr);
-
-    IF_TRUE_ACTION_JUMP(
-        (
-            (circuitContext == nullptr) ||
-            (params.Parameters.Property.Verb != AcxPropertyVerbSet) ||
-            (params.Parameters.Property.Control != nullptr) ||
-            (params.Parameters.Property.ControlCb != 0) ||
-            (params.Parameters.Property.Value == nullptr) ||
-            (params.Parameters.Property.ValueCb == 0) ||
-            (params.Parameters.Property.ValueCb > g_MaxAsioDevicePathCb)
-        ),
-        ASSERT(FALSE);
-        status = STATUS_INVALID_PARAMETER;,
-                                          Exit
-    );
-
-    if (circuitContext->AudioIsochronousEngine != nullptr)
+    AudioIsochronousEngine * audioEngine = Ka6OpenProperty(object, request, AcxPropertyVerbSet, c_Ka6None, Ka6Buffer{1, g_MaxAsioDevicePathCb}, params, status);
+    if (audioEngine != nullptr)
     {
         WDFSTRING             asioDeviceString = nullptr;
         UNICODE_STRING        asioDevice{};
@@ -2487,21 +1970,18 @@ VOID EvtUSBAudioAcxDriverSetAsioDevice(
 
         IF_TRUE_ACTION_JUMP((asioDevice.Length == 0), status = STATUS_INVALID_PARAMETER;, Exit);
 
-        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - asio device %wZ", &asioDevice);
-
         WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
         attributes.ParentObject = request;
 
         status = WdfStringCreate(&asioDevice, &attributes, &asioDeviceString);
         if (NT_SUCCESS(status))
         {
-            status = circuitContext->AudioIsochronousEngine->SetAsioDevice(asioDeviceString);
+            status = audioEngine->SetAsioDevice(asioDeviceString);
         }
     }
-Exit:
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
 
-    WdfRequestCompleteWithInformation(request, status, 0);
+Exit:
+    Ka6CloseProperty(request, status, outDataCb, "SetAsioDevice");
 }
 
 PAGED_CODE_SEG
@@ -2511,41 +1991,14 @@ VOID EvtUSBAudioAcxDriverGetAsioDevice(
     WDFREQUEST request
 )
 {
+    NTSTATUS               status = STATUS_SUCCESS;
+    ULONG_PTR              outDataCb = 0;
+    ACX_REQUEST_PARAMETERS params{};
+
     PAGED_CODE();
 
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
-
-    ULONG_PTR outDataCb = 0;
-
-    ACX_REQUEST_PARAMETERS params{};
-    ACX_REQUEST_PARAMETERS_INIT(&params);
-    AcxRequestGetParameters(request, &params);
-
-    ASSERT(params.Type == AcxRequestTypeProperty);
-    ASSERT(params.Parameters.Property.Verb == AcxPropertyVerbGet);
-    ASSERT(params.Parameters.Property.Control == nullptr);
-    ASSERT(params.Parameters.Property.ControlCb == 0);
-
-    CODEC_CIRCUIT_CONTEXT * circuitContext = GetCircuitContext((ACXCIRCUIT)object);
-    ASSERT(circuitContext != nullptr);
-
-    NTSTATUS status = STATUS_NOT_SUPPORTED;
-
-    IF_TRUE_ACTION_JUMP(
-        (
-            (circuitContext == nullptr) ||
-            (params.Parameters.Property.Verb != AcxPropertyVerbGet) ||
-            (params.Parameters.Property.Control != nullptr) ||
-            (params.Parameters.Property.ControlCb != 0) ||
-            ((params.Parameters.Property.ValueCb != 0) && (params.Parameters.Property.Value == nullptr)) ||
-            (params.Parameters.Property.ValueCb > (UNICODE_STRING_MAX_BYTES - sizeof(WCHAR)))
-        ),
-        ASSERT(FALSE);
-        status = STATUS_INVALID_PARAMETER;,
-                                          Exit
-    );
-
-    if (circuitContext->AudioIsochronousEngine != nullptr)
+    AudioIsochronousEngine * audioEngine = Ka6OpenProperty(object, request, AcxPropertyVerbGet, c_Ka6None, Ka6Buffer{0, UNICODE_STRING_MAX_BYTES - sizeof(WCHAR)}, params, status);
+    if (audioEngine != nullptr)
     {
         WDFSTRING             asioDeviceString = nullptr;
         UNICODE_STRING        asioDevice{};
@@ -2557,7 +2010,7 @@ VOID EvtUSBAudioAcxDriverGetAsioDevice(
         status = WdfStringCreate(nullptr, &attributes, &asioDeviceString);
         IF_FAILED_JUMP(status, Exit);
 
-        status = circuitContext->AudioIsochronousEngine->GetAsioDevice(asioDeviceString);
+        status = audioEngine->GetAsioDevice(asioDeviceString);
         if (NT_SUCCESS(status) || (status == STATUS_OBJECT_NAME_NOT_FOUND))
         {
             if (NT_SUCCESS(status))
@@ -2570,10 +2023,8 @@ VOID EvtUSBAudioAcxDriverGetAsioDevice(
                 // If the "AsioDevice" value has not been created yet (first call), return an empty string and treat it as a normal completion.
                 //
                 RtlInitUnicodeString(&asioDevice, L"");
-                TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - asio device value has not been created yes (first call).");
                 status = STATUS_SUCCESS;
             }
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - asio device %wZ", &asioDevice);
 
             const ULONG requiredCb = static_cast<ULONG>(asioDevice.Length + sizeof(WCHAR));
             if (params.Parameters.Property.ValueCb == 0)
@@ -2596,10 +2047,9 @@ VOID EvtUSBAudioAcxDriverGetAsioDevice(
             outDataCb = requiredCb;
         }
     }
-Exit:
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS! outDataCb = %llu", status, outDataCb);
 
-    WdfRequestCompleteWithInformation(request, status, outDataCb);
+Exit:
+    Ka6CloseProperty(request, status, outDataCb, "GetAsioDevice");
 }
 
 NONPAGED_CODE_SEG
@@ -2623,14 +2073,12 @@ Arguments:
     request - Request handle
     completionParams - request completion params
 
-
 Return Value:
 
     VOID
 
 --*/
 {
-    NTSTATUS                     status = STATUS_SUCCESS;
     PISOCHRONOUS_REQUEST_CONTEXT requestContext = (PISOCHRONOUS_REQUEST_CONTEXT)context;
     bool                         resent = false;
 
@@ -2650,11 +2098,7 @@ Return Value:
 
     if ((audioIsochronousEngine != nullptr) && (streamObject != nullptr) && (transferObject != nullptr))
     {
-        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Entry, %p", requestContext);
-
         resent = audioIsochronousEngine->IsoRequestCompletionRoutine(completionParams, streamObject, transferObject);
-
-        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
     }
 
     // The references can only be released at PASSIVE_LEVEL, because the last one deletes the objects. After a resend they belong to the new transfer.
@@ -2698,65 +2142,27 @@ Return Value:
 
 --*/
 {
-    NTSTATUS        status = STATUS_UNSUCCESSFUL;
-    PUNICODE_STRING fileName;
-    PFILE_CONTEXT   fileContext;
+    NTSTATUS      status = STATUS_SUCCESS;
+    PFILE_CONTEXT fileContext = GetFileContext(fileObject);
 
     PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Entry");
-
-    fileContext = GetFileContext(fileObject);
-    fileName = WdfFileObjectGetFileName((WDFFILEOBJECT)fileObject);
-
-    if (0 == fileName->Length)
-    {
-        status = STATUS_SUCCESS;
-    }
-    else
-    {
-        ANSI_STRING ansiString;
-        RtlZeroMemory(&ansiString, sizeof(ANSI_STRING));
-        status = RtlUnicodeStringToAnsiString(&ansiString, fileName, TRUE);
-        if (NT_SUCCESS(status))
-        {
-            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - file name = %s", ansiString.Buffer);
-            RtlFreeAnsiString(&ansiString);
-        }
-        status = STATUS_SUCCESS;
-    }
 
     if ((fileContext != nullptr) && (fileContext->DeviceContext != nullptr) && (WdfFileObjectWdmGetFileObject((WDFFILEOBJECT)fileObject) != nullptr))
     {
         PDEVICE_CONTEXT deviceContext = fileContext->DeviceContext;
 
-        if (deviceContext->AudioEngine != nullptr)
+        // Keeps the engine alive while it is used here, see USBAudioAcxDriverEvtDeviceReleaseHardware.
+        if (deviceContext->Ka6ControlLock != nullptr)
         {
-            status = deviceContext->AudioEngine->FileCleanup((WDFFILEOBJECT)fileObject);
+            WdfWaitLockAcquire(deviceContext->Ka6ControlLock, nullptr);
+            if (deviceContext->AudioEngine != nullptr)
+            {
+                status = deviceContext->AudioEngine->FileCleanup((WDFFILEOBJECT)fileObject);
+            }
+            WdfWaitLockRelease(deviceContext->Ka6ControlLock);
         }
     }
-
-    // WdfRequestComplete(request, status);
 
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DEVICE, "%!FUNC! Exit %!STATUS!", status);
 }
 
-PAGED_CODE_SEG
-static _Use_decl_annotations_
-void ReportInternalParameters(
-    PDEVICE_CONTEXT deviceContext
-)
-{
-    PAGED_CODE();
-
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - Interrupt IsValid            %!bool!", deviceContext->InterruptMessageProperty.IsValid);
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - Interrupt InterfaceNumber    %d", deviceContext->InterruptMessageProperty.InterfaceNumber);
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - Interrupt EndpointNumber     0x%d", deviceContext->InterruptMessageProperty.EndpointNumber);
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - Interrupt Interval           %d", deviceContext->InterruptMessageProperty.Interval);
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - NumberOfConfiguredInterfaces %d", deviceContext->NumberOfConfiguredInterfaces);
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - DeviceName                   %ws", deviceContext->DeviceName);
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - SerialNumber                 %ws", deviceContext->SerialNumber);
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - FramesPerMs                  %d", deviceContext->FramesPerMs);
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - DeviceClass                  %d", deviceContext->DeviceClass);
-    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_DEVICE, " - DeviceProtocol               %d", deviceContext->DeviceProtocol);
-}

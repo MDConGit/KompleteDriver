@@ -80,7 +80,7 @@ class MixingEngineThread : public WorkerThread
     __drv_maxIRQL(PASSIVE_LEVEL)
     PAGED_CODE_SEG
     void SetOutputReadyEvent(
-        _In_ PKEVENT outputReadyEvent
+        _In_opt_ PKEVENT outputReadyEvent
     );
 
     static __drv_maxIRQL(PASSIVE_LEVEL)
